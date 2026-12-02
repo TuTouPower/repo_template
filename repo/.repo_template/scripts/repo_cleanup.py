@@ -120,7 +120,8 @@ def classify(name: str, is_dir: bool) -> str | None:
         if name == "node_modules":
             return "node"
         return None
-    if name.endswith((".pyc", ".pyo", ".pyd")):
+    # 只认可再生字节码缓存；.pyd 是 Windows 原生扩展模块（等价 DLL），删除会破坏可导入模块。
+    if name.endswith((".pyc", ".pyo")):
         return "pycache"
     if name.endswith(".log"):
         return "logs"

@@ -85,6 +85,22 @@ def test_scan_default_categories(tree):
     assert "node_modules" not in paths
 
 
+def test_pyd_native_extension_is_not_pycache(tree):
+    """`.pyd` 是可导入的原生扩展，不是字节码缓存；根目录与虚拟环境路径都不得命中。"""
+    assert rc.classify("ext.pyd", False) is None
+    (tree / "native.pyd").write_bytes(b"x")
+    site_packages = tree / ".venv/Lib/site-packages/pkg"
+    site_packages.mkdir(parents=True)
+    (site_packages / "ext.pyd").write_bytes(b"x")
+    (site_packages / "mod.pyc").write_bytes(b"x")
+
+    hits, _ = _collect(tree, ["pycache"])
+    paths = {hit["path"] for hit in hits}
+    assert "native.pyd" not in paths
+    assert ".venv/Lib/site-packages/pkg/ext.pyd" not in paths
+    assert ".venv/Lib/site-packages/pkg/mod.pyc" in paths
+
+
 def test_apply_deletes_only_listed(tree):
     hits, _ = _collect(tree, ["pycache", "pytest", "logs", "os", "editor"])
     deleted = rc.apply_delete(tree, hits)
