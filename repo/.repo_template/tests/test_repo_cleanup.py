@@ -86,19 +86,27 @@ def test_scan_default_categories(tree):
 
 
 def test_pyd_native_extension_is_not_pycache(tree):
-    """`.pyd` 是可导入的原生扩展，不是字节码缓存；根目录与虚拟环境路径都不得命中。"""
+    """`.pyd` 是可导入的原生扩展，不是字节码缓存；根目录与虚拟环境路径都不得命中。
+
+    同一用例锁定 `.pyc` / `.pyo` 的正向分类：二者是可再生字节码缓存，必须命中。
+    `.pyo` 是 Python 2 遗留的优化字节码后缀，Python 3.x 已不再生成，但后缀表仍
+    保留它（兼容旧产物），故须防 `classify` 退化成只认 `.pyc` 的静默回归。
+    """
     assert rc.classify("ext.pyd", False) is None
+    assert rc.classify("mod.pyo", False) == "pycache"
     (tree / "native.pyd").write_bytes(b"x")
     site_packages = tree / ".venv/Lib/site-packages/pkg"
     site_packages.mkdir(parents=True)
     (site_packages / "ext.pyd").write_bytes(b"x")
     (site_packages / "mod.pyc").write_bytes(b"x")
+    (site_packages / "mod.pyo").write_bytes(b"x")
 
     hits, _ = _collect(tree, ["pycache"])
     paths = {hit["path"] for hit in hits}
     assert "native.pyd" not in paths
     assert ".venv/Lib/site-packages/pkg/ext.pyd" not in paths
     assert ".venv/Lib/site-packages/pkg/mod.pyc" in paths
+    assert ".venv/Lib/site-packages/pkg/mod.pyo" in paths
 
 
 def test_apply_deletes_only_listed(tree):
