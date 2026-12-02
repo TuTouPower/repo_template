@@ -4,8 +4,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-PYTHON_VERSION = "3.14.7"
-MIN_PYTHON = (3, 14, 7)
+PYTHON_VERSION = "3.15.2"
+MIN_PYTHON = (3, 15, 2)
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
