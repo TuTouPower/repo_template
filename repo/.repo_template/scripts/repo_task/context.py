@@ -190,9 +190,11 @@ class RepoContext:
 
 VALID_STATUSES = ("backlog", "active", "done", "dropped")
 TERMINAL_STATUSES = ("done", "dropped")
-# 仅活跃状态可 rewind 及其顺序（防 forward）
+# 活跃状态的前向顺序（backlog → active）
 STATUS_ORDER = ("backlog", "active")
-DEFAULT_REWIND = {"active": "backlog"}  # 撤一步映射
+# rewind 的合法来源与目标（唯一来源）；done 不在表内：实现提交不可原子回退。
+REWIND_TARGETS = {"active": ("backlog",), "dropped": ("backlog",)}
+DEFAULT_REWIND = {source: targets[0] for source, targets in REWIND_TARGETS.items()}
 REVIEW_LEVELS = ("full", "single")
 DEFAULT_REVIEW_LEVEL = "full"
 LEDGER_REPORT_STATUSES = ("done", "blocked", "failed")

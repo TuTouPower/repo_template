@@ -3,7 +3,7 @@
 覆盖：
 1. 新条目创建（固定路径 docs/pending/pNNN_slug.md、严格 front matter、bug 模板、slug 推导）
 2. 原位状态流转（todo -> parked -> todo、todo -> closed）
-3. 非法转换拦截（parked -> closed、closed 终态不可逆、todo -> revive 等）
+3. 非法转换拦截（parked -> closed、todo -> revive 等）与 closed 纠正（仅 reopen）
 4. 缺少理由拦截（park / close 必须提供非空 reason）
 5. 批量操作与 dry-run（dry-run 零写入、批量执行、部分失败原子回滚）
 6. 取消自动 git add（验证操作后 index 保持原样）
@@ -221,6 +221,60 @@ def test_close_defaults_to_resolved_without_fix_ref(repo: Path) -> None:
     assert fm["reason"] == "经复核无需处理"
     assert "fix_ref" not in fm
     assert "- 处理：resolution=resolved；reason=经复核无需处理" in body
+
+
+def test_reopen_corrects_closed_to_todo(repo: Path) -> None:
+    """误闭环后可纠正回 todo，原闭环记录与纠正依据都留在正文。"""
+    pending_mod.main(["new", "demo"])
+    pending_mod.main([
+        "close", "p001",
+        "--reason", "误转办",
+        "--resolution", "transferred",
+        "--fix-ref", "t042",
+        "--write",
+    ])
+    pending_mod.main([
+        "reopen", "p001", "--to", "todo", "--reason", "用户决定继续处理", "--write",
+    ])
+
+    fm, body = pending_mod.parse_pending_file(
+        repo / "docs/pending/p001_demo.md", repo=RepoContext.for_root(repo)
+    )
+    assert fm == {"pid": "p001", "slug": "demo", "status": "todo"}
+    assert "- 处理：t042；resolution=transferred；reason=误转办" in body
+    assert "- 状态纠正：closed → todo；原因：用户决定继续处理" in body
+
+
+def test_reopen_corrects_closed_to_parked(repo: Path) -> None:
+    """误闭环后可纠正回 parked，reason 记录纠正依据，resolution/fix_ref 不残留。"""
+    pending_mod.main(["new", "demo"])
+    pending_mod.main([
+        "close", "p001", "--reason", "重复", "--resolution", "duplicate", "--write",
+    ])
+    pending_mod.main([
+        "reopen", "p001", "--to", "parked", "--reason", "等外部依赖", "--write",
+    ])
+
+    fm, body = pending_mod.parse_pending_file(
+        repo / "docs/pending/p001_demo.md", repo=RepoContext.for_root(repo)
+    )
+    assert fm == {
+        "pid": "p001", "slug": "demo", "status": "parked", "reason": "等外部依赖",
+    }
+    assert "- 处理：resolution=duplicate；reason=重复" in body
+    assert "- 状态纠正：closed → parked；原因：等外部依赖" in body
+    assert "- 暂搁：等外部依赖" in body
+
+
+def test_reopen_requires_closed_and_reason(repo: Path) -> None:
+    pending_mod.main(["new", "demo"])
+
+    with pytest.raises(SystemExit, match="只允许 closed"):
+        pending_mod.main(["reopen", "p001", "--to", "todo", "--reason", "x", "--write"])
+
+    pending_mod.main(["close", "p001", "--reason", "done", "--write"])
+    with pytest.raises(SystemExit, match="非空"):
+        pending_mod.main(["reopen", "p001", "--to", "todo", "--reason", "   ", "--write"])
 
 
 def test_illegal_transitions_rejected(repo: Path) -> None:

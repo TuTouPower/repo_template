@@ -37,6 +37,8 @@
 
 task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → 主干，`task.py effective-status` 只读输出有效状态与来源。Task 终生在 `docs/tasks/` 原位流转，生命周期经历 `backlog / active / done / dropped`，无物理搬迁归档机制。done 与 integrated 分开呈现：done 表示实施完成，integrated 表示已合入主干。进行中 task 的状态在其合并前不进主干；`list/show/preflight --ref` 用于只读分支快照，不能据主干旧 backlog 重复 start 或维护。
 
+误 `drop` 后需要继续实施时，用 `python3 .repo_template/scripts/task.py rewind {tid} --reason "..." [--yes]` 将 `dropped` 撤回 `backlog`；只允许目标 `backlog`，并写入 append-only 审计与 `note`。含未合并提交的分支会保留待人工决定。`done` 不可回退；review 失效的修复按 `recovery.md` 处理。
+
 ## task worktree 本地文件
 
 `start`（含 `run-begin`）把主仓任意层级（跳过依赖、缓存与产物目录）的 `.env` 软链进 task worktree；主仓根有 `.worktreeinclude` 时，另把其命中且确被 `.gitignore` 忽略的文件或整目录软链到同相对路径，用于本地配置、证书、容器数据等不入库但测试必需的内容。未被忽略的未跟踪文件（在途工作）、已入库文件与 `.git` 不链接；仓库根 `local/`（用户私有本地文件）默认不链接，`.env` 扫描也不进入，需要时在 `.worktreeinclude` 显式声明 `/local/` 或其子路径；worktree 已有同名路径时跳过。`.gitignore` 以 `/` 结尾的规则（如 `node_modules/`）只匹配目录、不匹配同名软链，脚本对这类链接在 Git 公共目录 `info/exclude` 的托管块追加锚定规则（如 `/node_modules`），保证链接在 worktree 中仍被忽略、不会被暂存；该路径在主仓本已忽略，规则不改变主仓行为。清理、drop、rewind 只删除脚本创建的软链，不触及主仓目标。
@@ -155,6 +157,8 @@ python3 .repo_template/scripts/repo_state.py --help  # 完整工作树 vs baseli
 pending 闭环必须提供非空 `--reason`，说明处理结果、验证依据或转办/去重去向；`--fix-ref` 可选，不要求 task ID，可记录 main、commit、PR、条目或 task。默认 resolution=resolved；转办显式用 `--resolution transferred`，其他类型为 obsolete/duplicate，所有类型均只强制备注，不强制引用。存在 task 时保留 pNNN 与 tid 双向关联；直接在 main 完成时如实写备注，不伪造 task ID。小而低风险的 pending 经用户授权后由 `pending-fix` 在 main 直修，准入与流程见该 skill。
 
 closed 条目的引用变更时，使用 `python3 .repo_template/scripts/pending.py update-ref p001 --fix-ref t086 --reason "原 task 已 drop，转交新 task" --write`。命令保留原闭环记录，在正文追加引用变更及原因；默认 dry-run。关联 task 的来源记录需同步维护。
+
+误闭环（如转办后决定放弃）需要纠正时，使用 `python3 .repo_template/scripts/pending.py reopen p001 --to parked --reason "用户决定放弃转办" --write`；`--to todo` 表示重开为待办。命令只接受 `closed → todo/parked`，必须给出非空理由，保留原闭环记录并在正文追加纠正行；默认 dry-run。
 
 ```bash
 python3 .repo_template/scripts/pending.py close p001 --reason "按用户要求在 main 修复；专项测试通过" --write

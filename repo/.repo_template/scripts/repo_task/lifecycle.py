@@ -1021,31 +1021,31 @@ def cmd_rewind(args):
     worktree_rel = repo.effective_worktree(fm)
     worktree = (repo.root / worktree_rel).resolve()
 
-    # 新 start 不回写 main；从主仓 rewind 时读取登记 worktree 中的 active 状态。
+    # 新 start 不回写 main；从主仓 rewind 时读取登记 worktree 中的 active/dropped 状态。
     if fm["status"] == "backlog" and str(worktree) in worktree_paths(repo=repo):
         worktree_note = worktree / task["dir"] / ctx.PROGRESS_FILE
         if worktree_note.is_file():
             worktree_fm, _ = parse_front_matter(worktree_note)
-            if worktree_fm.get("status") == "active":
+            if worktree_fm.get("status") in ("active", "dropped"):
                 fm = worktree_fm
 
     effective = fm["status"]
     recorded = primary_fm["status"]
-    if effective not in ctx.STATUS_ORDER:
+    if effective == "backlog":
+        sys.exit(f"{args.tid} 已是 backlog，无可撤回")
+    targets = ctx.REWIND_TARGETS.get(effective)
+    if targets is None:
         sys.exit(
-            f"{args.tid} status={effective}；rewind 只处理 {ctx.STATUS_ORDER}。"
-            "done/dropped 不可 rewind；review 失效的修复见 recovery"
+            f"{args.tid} status={effective}；rewind 只处理 {tuple(ctx.REWIND_TARGETS)}。"
+            "done 不可 rewind；review 失效的修复见 recovery"
             "（amend 补审进同一实现 commit），禁止 rewind/reserve 新 attempt。"
         )
-    target = args.to or ctx.DEFAULT_REWIND.get(effective)
-    if target is None:
-        sys.exit(f"{args.tid} 已是 backlog，无可撤回")
-    if target not in ctx.STATUS_ORDER:
-        sys.exit(f"--to {target!r} 非法；须为 {ctx.STATUS_ORDER} 之一")
-    if ctx.STATUS_ORDER.index(target) >= ctx.STATUS_ORDER.index(effective):
-        sys.exit(f"rewind 只向后：{effective} -> {target} 不是撤回（前进用 start；执行受阻不改变 task 状态）")
+    target = args.to or targets[0]
+    if target not in targets:
+        sys.exit(f"{args.tid} status={effective} 只能 rewind 到 {targets}；收到 --to {target!r}")
 
     wt_msg = ""
+    retained_note = ""
     if target == "backlog":
         require_primary_worktree(repo=repo)
         branch = fm.get("branch", "")
@@ -1093,6 +1093,14 @@ def cmd_rewind(args):
                     f"WARNING: 删除分支 {branch!r} 失败（{result.stderr.strip()}）；"
                     f"请手动执行 git branch -D {branch}", file=sys.stderr
                 )
+        elif branch:
+            # 数据安全：不静默删除含未合并提交的分支，留给人工决定复用或删除。
+            retained_note = f"分支 {branch!r} 含未合并提交，已保留待人工处理"
+            print(
+                f"WARNING: {retained_note}；重新 start 前需人工决定复用或删除"
+                f"（git branch -D {branch}）",
+                file=sys.stderr,
+            )
         fm = primary_fm
         body = primary_body
         fm["branch"] = ""
@@ -1109,7 +1117,8 @@ def cmd_rewind(args):
         transition = (
             f"effective={effective} -> {target}（main 记录为 {recorded}）"
         )
-    append_note(fm, f"rewound: {transition}; {args.reason}")
+    note_suffix = f"；{retained_note}" if retained_note else ""
+    append_note(fm, f"rewound: {transition}; {args.reason}{note_suffix}")
     # 审计前移：audit 失败则状态未写（progress.md 仍 active），rewind 可重试。
     # 若先写 front matter 再审计，失败后「状态已迁 + 审计缺失 + 不可重试」（F15）。
     try:
@@ -1143,7 +1152,11 @@ def cmd_rewind(args):
         sys.exit(
             f"rewind 状态写入失败（{error}）；权威状态仍处 {effective}，审计已记录失败标记，请排查原因后重试"
         )
-    print(f"{args.tid} status={target} (rewound from {effective}){'; ' + wt_msg if wt_msg else ''}")
+    print(
+        f"{args.tid} status={target} (rewound from {effective})"
+        f"{'; ' + wt_msg if wt_msg else ''}"
+        f"{'; ' + retained_note if retained_note else ''}"
+    )
 
 @control_locked
 def cmd_finish_unwind(args):

@@ -45,6 +45,31 @@ def test_preflight_warns_when_backlog_covered_by_registered_worktree(git_repo):
     assert "滞后" in result.stdout or "worktree" in result.stdout
     assert "不能据此重复 start" in result.stdout
 
+def test_rewind_dropped_restores_backlog_with_audit(git_repo):
+    """误 drop 后可经 rewind 回到 backlog；只允许目标 backlog，并写审计与 note。"""
+    result = _task_cli(git_repo, "drop", "t001", "--reason", "误终止")
+    assert result.returncode == 0, result.stderr
+
+    rejected = _task_cli(git_repo, "rewind", "t001", "--to", "active", "--reason", "x")
+    assert rejected.returncode != 0
+    assert "只能 rewind 到" in rejected.stderr
+
+    restored = _task_cli(git_repo, "rewind", "t001", "--reason", "用户决定继续")
+    assert restored.returncode == 0, restored.stderr
+    fm, _ = parse_front_matter(git_repo / "docs/tasks/t001_alpha/progress.md")
+    assert fm["status"] == "backlog"
+    assert "dropped -> backlog" in fm["note"]
+    assert "用户决定继续" in fm["note"]
+
+    audit = (git_repo / ".git/repo_template/tasks_audit.log").read_text(encoding="utf-8")
+    rewind_lines = [line for line in audit.splitlines() if "| rewind |" in line]
+    assert any(
+        "tid=t001" in line and "from=dropped" in line and "to=backlog" in line
+        and "reason=用户决定继续" in line
+        for line in rewind_lines
+    )
+
+
 def test_drop_from_main_rejects_stale_backlog_with_active_worktree(git_repo):
     """drop 在主仓探测到 worktree active，拒绝归档过期 backlog。"""
     _start(git_repo)

@@ -11,8 +11,9 @@
   - closed : 闭环（终态，须有非空 reason 与合法 resolution）
 
 状态流转：
-  - todo -> parked -> todo（parked 必须先 revive 回 todo，才能 closed）
-  - todo -> closed（closed 为终态，不可逆）
+  - 正常：todo -> parked -> todo（parked 必须先 revive 回 todo，才能 closed）
+  - 正常：todo -> closed
+  - 纠正：closed -> todo / closed -> parked（仅经 reopen，必须给出理由并保留闭环历史）
 
 用法：
   python3 .repo_template/scripts/pending.py new <slug> [--title TITLE] [--kind {entry,bug}]
@@ -20,6 +21,7 @@
   python3 .repo_template/scripts/pending.py park pNNN ... --reason "..." [--write]
   python3 .repo_template/scripts/pending.py revive pNNN ... [--write]
   python3 .repo_template/scripts/pending.py close pNNN ... --reason "..." [--fix-ref REF] [--resolution RES] [--write]
+  python3 .repo_template/scripts/pending.py reopen pNNN ... --to {todo,parked} --reason "..." [--write]
   python3 .repo_template/scripts/pending.py update-ref pNNN ... --fix-ref REF --reason "..." [--write]
 
 旧仓残留 docs/pending.md 单文件总账时，先用 固定来源 repo_sync.py apply 内置迁移拆成一条目一文件，
@@ -66,6 +68,9 @@ _SCRATCH_TRAILING = ".,;:!?，。；：、！？'\"`)]}>"
 ALLOWED_FM_KEYS = frozenset({"pid", "slug", "status", "resolution", "reason", "fix_ref"})
 VALID_STATUSES = frozenset({"todo", "parked", "closed"})
 VALID_RESOLUTIONS = frozenset({"resolved", "transferred", "obsolete", "duplicate"})
+# 状态机唯一合法性来源：正常流转与终态纠正分开建模。
+NORMAL_TRANSITIONS = frozenset({("todo", "parked"), ("parked", "todo"), ("todo", "closed")})
+CORRECTION_TRANSITIONS = frozenset({("closed", "todo"), ("closed", "parked")})
 
 ENTRY_TEMPLATE = """---
 pid: "{id}"
@@ -111,6 +116,27 @@ def parse_ids(specs: list[str]) -> list[int]:
             raise IdScanError(f"非法编号：{spec!r}（期望 pNNN）")
         out.append(int(match.group(1)))
     return sorted(set(out))
+
+
+def require_transition(
+    number: int,
+    current: str,
+    target: str,
+    *,
+    allowed: frozenset[tuple[str, str]],
+    hints: dict[str, str],
+) -> None:
+    """按状态图裁定转换；拒绝时用命令自己的提示保留可操作信息。"""
+    if (current, target) in allowed:
+        return
+    detail = hints.get(current, f"当前在 {current}；不允许转换到 {target}")
+    raise IdScanError(f"p{number:03d} {detail}")
+
+
+def append_history(body: str, line: str) -> str:
+    """只追加历史行，不覆盖既有闭环/暂搁记录。"""
+    base = body.rstrip()
+    return f"{base}\n- {line}\n" if base else f"- {line}\n"
 
 
 def validate_pending_front_matter(
@@ -480,12 +506,14 @@ def cmd_park(args: argparse.Namespace) -> None:
     plan: list[tuple[int, Path, dict[str, str], str, str, str]] = []
     for number in numbers:
         fm, body, expected_sha, path, current = _entry_snapshot(number, repo=repo)
-        if current != "todo":
-            if current == "parked":
-                raise IdScanError(f"p{number:03d} 当前在 parked；只有 todo 可暂搁")
-            if current == "closed":
-                raise IdScanError(f"p{number:03d} 当前在 closed（终态）；禁止暂搁")
-            raise IdScanError(f"p{number:03d} 当前在 {current}；只有 todo 可暂搁")
+        require_transition(
+            number, current, "parked",
+            allowed=NORMAL_TRANSITIONS,
+            hints={
+                "parked": "当前在 parked；只有 todo 可暂搁",
+                "closed": "当前在 closed（终态）；禁止暂搁；如需纠正请用 reopen --to parked",
+            },
+        )
         new_fm = {
             "pid": fm["pid"],
             "slug": fm["slug"],
@@ -505,12 +533,14 @@ def cmd_revive(args: argparse.Namespace) -> None:
     plan: list[tuple[int, Path, dict[str, str], str, str, str]] = []
     for number in numbers:
         fm, body, expected_sha, path, current = _entry_snapshot(number, repo=repo)
-        if current != "parked":
-            if current == "todo":
-                raise IdScanError(f"p{number:03d} 当前在 todo；只有 parked 可复活")
-            if current == "closed":
-                raise IdScanError(f"p{number:03d} 当前在 closed（终态）；禁止复活")
-            raise IdScanError(f"p{number:03d} 当前在 {current}；只有 parked 可复活")
+        require_transition(
+            number, current, "todo",
+            allowed=NORMAL_TRANSITIONS,
+            hints={
+                "todo": "当前在 todo；只有 parked 可复活",
+                "closed": "当前在 closed（终态）；禁止复活；如需重开请用 reopen --to todo",
+            },
+        )
         new_fm = {
             "pid": fm["pid"],
             "slug": fm["slug"],
@@ -542,12 +572,14 @@ def cmd_close(args: argparse.Namespace) -> None:
     plan: list[tuple[int, Path, dict[str, str], str, str, str]] = []
     for number in numbers:
         fm, body, expected_sha, path, current = _entry_snapshot(number, repo=repo)
-        if current != "todo":
-            if current == "closed":
-                raise IdScanError(f"p{number:03d} 已在 closed；禁止重复闭环")
-            if current == "parked":
-                raise IdScanError(f"p{number:03d} 在 parked（暂搁而非闭环）；如需闭环请先 revive")
-            raise IdScanError(f"p{number:03d} 当前在 {current}；只有 todo 可闭环")
+        require_transition(
+            number, current, "closed",
+            allowed=NORMAL_TRANSITIONS,
+            hints={
+                "closed": "已在 closed；禁止重复闭环",
+                "parked": "在 parked（暂搁而非闭环）；如需闭环请先 revive",
+            },
+        )
         new_fm = {
             "pid": fm["pid"],
             "slug": fm["slug"],
@@ -561,6 +593,39 @@ def cmd_close(args: argparse.Namespace) -> None:
         plan.append((number, path, new_fm, new_body, expected_sha, current))
 
     _apply_state_updates(args.write, plan, note=note, repo=repo)
+
+
+def cmd_reopen(args: argparse.Namespace) -> None:
+    repo = args.repo
+    target = args.to
+    reason = (args.reason or "").strip()
+    if not reason:
+        raise IdScanError("纠正 closed 状态必须提供非空 --reason 说明依据")
+    if "\n" in reason or "\r" in reason:
+        raise IdScanError("reason 不能包含换行符（收到多行输入）")
+    numbers = parse_ids(args.ids)
+    plan: list[tuple[int, Path, dict[str, str], str, str, str]] = []
+    for number in numbers:
+        fm, body, expected_sha, path, current = _entry_snapshot(number, repo=repo)
+        if (current, target) not in CORRECTION_TRANSITIONS:
+            raise IdScanError(
+                f"p{number:03d} 当前在 {current}；reopen 只允许 closed → todo/parked"
+            )
+        new_fm = {
+            "pid": fm["pid"],
+            "slug": fm["slug"],
+            "status": target,
+        }
+        if target == "parked":
+            new_fm["reason"] = reason
+        new_body = append_history(body, f"状态纠正：closed → {target}；原因：{reason}")
+        if target == "parked":
+            new_body = append_history(new_body, f"暂搁：{reason}")
+        plan.append((number, path, new_fm, new_body, expected_sha, current))
+
+    _apply_state_updates(
+        args.write, plan, note=f"纠正：closed → {target}；{reason}", repo=repo
+    )
 
 
 def cmd_update_ref(args: argparse.Namespace) -> None:
@@ -628,6 +693,15 @@ def main(argv: list[str] | None = None, *, repo: RepoContext | None = None) -> N
     close_parser.add_argument("--reason", required=True, help="必填备注：处理结果与闭环依据，不能只填空白")
     close_parser.add_argument("--write", action="store_true", help="落盘（默认 dry-run）")
     close_parser.set_defaults(func=cmd_close)
+
+    reopen_parser = sub.add_parser(
+        "reopen", help="纠正终态：closed → todo/parked（必须给出理由并保留闭环历史）"
+    )
+    reopen_parser.add_argument("ids", nargs="+", metavar="pNNN")
+    reopen_parser.add_argument("--to", choices=("todo", "parked"), required=True, help="纠正目标状态")
+    reopen_parser.add_argument("--reason", required=True, help="必填：纠正依据")
+    reopen_parser.add_argument("--write", action="store_true", help="落盘（默认 dry-run）")
+    reopen_parser.set_defaults(func=cmd_reopen)
 
     ref_parser = sub.add_parser("update-ref", help="更新 closed 条目的引用并记录原因")
     ref_parser.add_argument("ids", nargs="+", metavar="pNNN")

@@ -59,10 +59,11 @@ Task 终生在 `docs/tasks/{tid}_{slug}/` 原位流转，生命周期业务状�
 - `start` / `run-begin` 保持同一相对路径并在所属 worktree 激活；
 - `finish` 验证后原位写 done，生成 `handoff.json` 并提交实现 commit；
 - `drop` 原位写 dropped 并记录原因；
+- `rewind` 可将 active 或 dropped 撤回 backlog，状态变更前写 append-only 审计；done 不可回退；
 - `merge-backlog` 改写依赖图并将非目标来源原位写 dropped；
 - `integrate` 保持所有成员目录在原位，主干记录 `integrated` 事件。
 
-Pending 终生在 `docs/pending/` 原位流转（`todo / parked / closed`）；Spike 终生在 `docs/spikes/` 原位流转（`active / completed / superseded`）；交接快照固定在 `docs/handoff.md` 单文件维护，review 以最近 5 个为保留上限（pre-commit 在新增 review 时检查），且不归档。所有查询和恢复工具均基于规范固定路径，不做多目录或位置推断。
+Pending 终生在 `docs/pending/` 原位流转（`todo / parked / closed`），closed 纠正经 `pending.py reopen`（closed → todo/parked，须理由并保留历史）；Spike 终生在 `docs/spikes/` 原位流转（`active / completed / superseded`）；交接快照固定在 `docs/handoff.md` 单文件维护，review 以最近 5 个为保留上限（pre-commit 在新增 review 时检查），且不归档。所有查询和恢复工具均基于规范固定路径，不做多目录或位置推断。
 
 ### 核心资产所有权
 
