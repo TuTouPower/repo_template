@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -827,6 +828,167 @@ def test_run_begin_binds_and_run_close_done_unbinds_statusline(git_repo):
     assert closed.returncode == 0, closed.stderr
     last = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
     assert last["session"] == session and last["worktree"] == ""
+
+
+@pytest.mark.parametrize(
+    "env_key",
+    [
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "OPENCODE_SESSION_ID",
+        "CLAUDE_CODE_SESSION_ID",
+        "KIMI_SESSION_ID",
+    ],
+)
+def test_run_begin_and_close_auto_bind_from_host_env(git_repo, tmp_path, env_key):
+    """未传 --session-id 时自动读取宿主会话环境变量完成状态行绑定与解绑。"""
+    from test_run_commands import OWNER
+    from task_flow_support import finish_cli, prepare_finish
+
+    empty_kimi_dir = tmp_path / "empty_kimi_sessions"
+    empty_kimi_dir.mkdir()
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in control._HOST_SESSION_ENV_KEYS
+    }
+    env["KIMI_HOST_SESSIONS_DIR"] = str(empty_kimi_dir)
+    session = f"env-session-{env_key.lower()}"
+    env[env_key] = session
+
+    def run_cli(*args):
+        return subprocess.run(
+            [sys.executable, str(git_repo / ".repo_template" / "scripts" / "task.py"), *args],
+            cwd=git_repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=120,
+        )
+
+    begun = run_cli("run-begin", "t001", "--owner-id", OWNER)
+    assert begun.returncode == 0, begun.stderr
+    mapping = state_file(git_repo, "statusline_workdir.jsonl")
+    record = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
+    assert record["session"] == session and record["tid"] == "t001"
+    assert record["worktree"] == str(_worktree(git_repo, "t001").resolve())
+
+    worktree = _worktree(git_repo, "t001")
+    message = prepare_finish(worktree, "t001", "alpha")
+    assert finish_cli(worktree, "t001", OWNER, message).returncode == 0
+    closed = run_cli("run-close", "t001", "--owner-id", OWNER, "--result", "done")
+    assert closed.returncode == 0, closed.stderr
+    last = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
+    assert last["session"] == session and last["worktree"] == ""
+
+
+def test_run_begin_and_close_auto_bind_from_kimi_pid_map(git_repo, tmp_path):
+    """未传 --session-id 且无宿主环境变量时，沿祖先 PID 读取 Kimi 会话映射并完成绑定与解绑。"""
+    from test_run_commands import OWNER
+    from task_flow_support import finish_cli, prepare_finish
+
+    host_pid = os.getpid()
+    ps_info = control._ps_ppid_and_stamp(host_pid)
+    assert ps_info is not None
+    _, host_stamp = ps_info
+
+    kimi_dir = tmp_path / "kimi_sessions"
+    kimi_dir.mkdir()
+    session = "session_kimi_pid_test"
+    (kimi_dir / f"{host_pid}_{host_stamp}.json").write_text(
+        json.dumps({"pid": host_pid, "stamp": host_stamp, "session_id": session}),
+        encoding="utf-8",
+    )
+
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in control._HOST_SESSION_ENV_KEYS
+    }
+    env["KIMI_HOST_SESSIONS_DIR"] = str(kimi_dir)
+    task_script = str(git_repo / ".repo_template" / "scripts" / "task.py")
+
+    def run_via_shell(*args):
+        cmd = " ".join([shlex.quote(sys.executable), shlex.quote(task_script), *(shlex.quote(a) for a in args)])
+        return subprocess.run(
+            ["sh", "-c", f"{cmd}; rc=$?; exit $rc"],
+            cwd=git_repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=120,
+        )
+
+    begun = run_via_shell("run-begin", "t001", "--owner-id", OWNER)
+    assert begun.returncode == 0, begun.stderr
+    mapping = state_file(git_repo, "statusline_workdir.jsonl")
+    record = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
+    assert record["session"] == session and record["tid"] == "t001"
+    assert record["worktree"] == str(_worktree(git_repo, "t001").resolve())
+
+    worktree = _worktree(git_repo, "t001")
+    message = prepare_finish(worktree, "t001", "alpha")
+    assert finish_cli(worktree, "t001", OWNER, message).returncode == 0
+    closed = run_via_shell("run-close", "t001", "--owner-id", OWNER, "--result", "done")
+    assert closed.returncode == 0, closed.stderr
+    last = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
+    assert last["session"] == session and last["worktree"] == ""
+
+
+def test_explicit_session_id_overrides_env_and_empty_skips_binding(git_repo, tmp_path):
+    """显式 --session-id 优先于环境变量；无参数且无环境变量/PID 映射时不产生绑定。"""
+    from test_run_commands import OWNER
+
+    empty_kimi_dir = tmp_path / "empty_kimi_sessions"
+    empty_kimi_dir.mkdir()
+    clean_env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in control._HOST_SESSION_ENV_KEYS
+    }
+    clean_env["KIMI_HOST_SESSIONS_DIR"] = str(empty_kimi_dir)
+    begun_empty = subprocess.run(
+        [
+            sys.executable,
+            str(git_repo / ".repo_template" / "scripts" / "task.py"),
+            "run-begin", "t001", "--owner-id", OWNER,
+        ],
+        cwd=git_repo, capture_output=True, text=True, encoding="utf-8", env=clean_env, timeout=120,
+    )
+    assert begun_empty.returncode == 0, begun_empty.stderr
+    mapping = state_file(git_repo, "statusline_workdir.jsonl")
+    assert not mapping.exists()
+
+    env_with_host = {**clean_env, "ANTIGRAVITY_CONVERSATION_ID": "env-sid"}
+    begun_explicit = subprocess.run(
+        [
+            sys.executable,
+            str(git_repo / ".repo_template" / "scripts" / "task.py"),
+            "run-begin", "t002", "--owner-id", OWNER, "--session-id", "explicit-sid",
+        ],
+        cwd=git_repo, capture_output=True, text=True, encoding="utf-8", env=env_with_host, timeout=120,
+    )
+    assert begun_explicit.returncode == 0, begun_explicit.stderr
+    record = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
+    assert record["session"] == "explicit-sid" and record["tid"] == "t002"
+
+    # recovery 经 attempt claim 恢复时同样读取宿主环境变量绑定
+    assert _task_cli(git_repo, "start", "t003").returncode == 0
+    _reserve(git_repo, "t003")
+    claimed = subprocess.run(
+        [
+            sys.executable,
+            str(git_repo / ".repo_template" / "scripts" / "task.py"),
+            "attempt", "claim", "t003", "--owner-id", OWNER,
+        ],
+        cwd=git_repo, capture_output=True, text=True, encoding="utf-8", env=env_with_host, timeout=120,
+    )
+    assert claimed.returncode == 0, claimed.stderr
+    claimed_rec = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
+    assert claimed_rec["session"] == "env-sid" and claimed_rec["tid"] == "t003"
 
 
 def test_ledger_read_filtered_by_tid_and_fast_allocate(tmp_path):

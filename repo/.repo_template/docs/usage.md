@@ -146,7 +146,7 @@ python3 .repo_template/scripts/repo_state.py --help  # 完整工作树 vs baseli
 
 ## 状态行绑定与执行范围
 
-状态行默认不产生绑定。需要展示时，给 `run-begin` 提供 `--session-id <宿主真实会话ID>`；执行权仍用独立 `--owner-id`。绑定记录保存在 `$GIT_COMMON_DIR/repo_template/statusline_workdir.jsonl`，同时保存 session、owner、attempt 与 execution_id，解析时核对当前 ledger 身份。`run-close --session-id <同一会话ID>` 显式解绑；未提供时终态 ledger 仍使旧绑定失效。宿主配置由消费仓维护，模板不改写 settings。
+状态行绑定优先使用显式 `--session-id <宿主真实会话ID>`；未传时，`run-begin`、`attempt claim` 与 `run-close` 自动读取宿主环境变量（依次为 `ANTIGRAVITY_CONVERSATION_ID`、`OPENCODE_SESSION_ID`、`CLAUDE_CODE_SESSION_ID`、`KIMI_SESSION_ID`），未命中时沿祖先 PID 读取 `~/.local/state/kimi_sessions/<pid>_<stamp>.json`（可用 `KIMI_HOST_SESSIONS_DIR` 覆盖），全部缺失时才跳过绑定；执行权仍用独立 `--owner-id`。绑定记录保存在 `$GIT_COMMON_DIR/repo_template/statusline_workdir.jsonl`，同时保存 session、owner、attempt 与 execution_id，解析时核对当前 ledger 身份。`run-close` 在写入报告与清理后自动解除该会话绑定（也可显式传 `--session-id <同一会话ID>`）；未解除时终态 ledger 仍使旧绑定失效。宿主配置由消费仓或全局配置维护，模板不改写 settings。
 
 模板提供可直接调用的渲染端：在消费仓根运行 `python3 .repo_template/scripts/track_worktree.py render --session <宿主真实会话ID> --project <主仓路径>`，输出对应 worktree 名；未绑定时输出主仓名。只需绝对路径可用 `resolve` 子命令。手动绑定必须同时提供 `bind --session <宿主真实会话ID> --owner-id <执行权ID> --tid <tid> --attempt <attempt> --execution-id <execution_id> --project <主仓路径>`。宿主负责传入真实 session ID，不假定它等于 owner。绑定与渲染失败可诊断，不阻断业务事务；宿主显示效果取决于宿主适配层。
 

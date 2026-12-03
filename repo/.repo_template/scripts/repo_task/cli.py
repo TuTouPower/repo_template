@@ -232,7 +232,10 @@ def main():
     )
     run_begin.add_argument("tid")
     run_begin.add_argument("--owner-id", required=True, help="当前会话唯一标识，写入 ledger claim")
-    run_begin.add_argument("--session-id", help="可选宿主真实 session ID；提供时启用状态行绑定")
+    run_begin.add_argument(
+        "--session-id",
+        help="可选宿主真实 session ID（未传时自动读取宿主环境变量或宿主 PID 映射）；启用状态行绑定",
+    )
     run_begin.add_argument("--base", help="可选上一已完成 task 分支")
     run_begin.set_defaults(func=cmd_run_begin)
 
@@ -242,7 +245,10 @@ def main():
     )
     run_close.add_argument("tid")
     run_close.add_argument("--owner-id", required=True, help="须与 ledger claim 一致")
-    run_close.add_argument("--session-id", help="可选宿主真实 session ID；解除该会话状态行绑定")
+    run_close.add_argument(
+        "--session-id",
+        help="可选宿主真实 session ID（未传时自动读取宿主环境变量或宿主 PID 映射）；解除该会话状态行绑定",
+    )
     run_close.add_argument("--result", required=True, choices=("done", "blocked", "failed"))
     run_close.add_argument("--class", dest="fail_class", choices=ctx.LEDGER_FAIL_CLASSES,
                            help="仅 --result failed")
@@ -264,6 +270,10 @@ def main():
     claim.add_argument("tid")
     _add_identity(claim)
     claim.add_argument("--owner-id", required=True)
+    claim.add_argument(
+        "--session-id",
+        help="可选宿主真实 session ID（未传时自动读取宿主环境变量或宿主 PID 映射）；恢复时绑定状态行",
+    )
     claim.add_argument("--replace-owner")
     claim.add_argument("--confirm-stopped", action="store_true")
     claim.set_defaults(func=cmd_attempt_claim)

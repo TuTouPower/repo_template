@@ -2,8 +2,12 @@
 
 import argparse
 import contextlib
+import hashlib
 import json
+import os
+import subprocess
 import sys
+from pathlib import Path
 
 import repo_task.context as ctx
 
@@ -153,6 +157,86 @@ def _print_json(event: dict) -> None:
 # 展示层账本/绑定记录可能出现合法 JSON 非对象、编码异常等；统一降级为诊断，
 # 不让裸 traceback 打断已完成的业务事务（DS L268）。
 _STATUSLINE_ERRORS = (OSError, ValueError, TypeError, AttributeError)
+_HOST_SESSION_ENV_KEYS = (
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "OPENCODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+    "KIMI_SESSION_ID",
+)
+
+
+def _kimi_sessions_dir() -> Path:
+    override = os.environ.get("KIMI_HOST_SESSIONS_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    xdg = os.environ.get("XDG_STATE_HOME", "").strip()
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local/state"
+    return base / "kimi_sessions"
+
+
+def _ps_ppid_and_stamp(pid: int) -> tuple[int, str] | None:
+    if pid <= 0:
+        return None
+    try:
+        proc = subprocess.run(
+            ["ps", "-o", "ppid=,lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=1.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    parts = proc.stdout.strip().split()
+    if len(parts) < 6:
+        return None
+    try:
+        ppid = int(parts[0])
+    except ValueError:
+        return None
+    lstart = " ".join(parts[1:6])
+    stamp = hashlib.sha256(lstart.encode("utf-8")).hexdigest()[:12]
+    return ppid, stamp
+
+
+def _resolve_kimi_host_session(max_depth: int = 12) -> str:
+    """沿祖先 PID 查找 Kimi hook 静默写入的宿主会话映射，避免依赖环境变量或 prompt 注入。"""
+    sessions_dir = _kimi_sessions_dir()
+    if not sessions_dir.is_dir() or not any(sessions_dir.glob("*.json")):
+        return ""
+    pid = os.getppid()
+    for _ in range(max_depth):
+        info = _ps_ppid_and_stamp(pid)
+        if info is None:
+            return ""
+        ppid, stamp = info
+        candidate = sessions_dir / f"{pid}_{stamp}.json"
+        if candidate.is_file():
+            try:
+                data = json.loads(candidate.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return ""
+            sid = data.get("session_id") if isinstance(data, dict) else None
+            if isinstance(sid, str) and sid.strip():
+                return sid.strip()
+        if ppid <= 1 or ppid == pid:
+            return ""
+        pid = ppid
+    return ""
+
+
+def _resolve_session_id(explicit: str | None) -> str:
+    """显式 --session-id 优先；未传时读取宿主环境变量，最后查 Kimi 宿主 PID 映射。"""
+    value = explicit.strip() if isinstance(explicit, str) else ""
+    if value:
+        return value
+    for key in _HOST_SESSION_ENV_KEYS:
+        candidate = os.environ.get(key, "").strip()
+        if candidate:
+            return candidate
+    return _resolve_kimi_host_session()
 
 
 def _statusline_diagnostic(
@@ -207,9 +291,15 @@ def cmd_attempt_claim(args):
     attempt, execution_id = resolve_identity(
         args.tid, args.attempt, args.execution_id, repo=repo
     )
-    _print_json(claim_execution(args.tid, attempt, execution_id, args.owner_id, repo=repo,
-                               replace_owner=args.replace_owner,
-                               confirm_stopped=args.confirm_stopped))
+    claimed = claim_execution(
+        args.tid, attempt, execution_id, args.owner_id, repo=repo,
+        replace_owner=args.replace_owner,
+        confirm_stopped=args.confirm_stopped,
+    )
+    session_id = _resolve_session_id(getattr(args, "session_id", None))
+    if session_id:
+        _bind_statusline(repo, args.owner_id, args.tid, attempt, execution_id, session_id)
+    _print_json(claimed)
 
 
 @control_locked
@@ -309,8 +399,9 @@ def cmd_run_begin(args):
             f"run-begin 失败于步骤 {step}：{detail}\n"
             f"run-begin 不回滚已完成的步骤；{_recovery_hint(tid)}，勿重复 run-begin"
         )
-    if getattr(args, "session_id", None):
-        _bind_statusline(repo, owner_id, tid, reserved["attempt"], reserved["execution_id"], args.session_id)
+    session_id = _resolve_session_id(getattr(args, "session_id", None))
+    if session_id:
+        _bind_statusline(repo, owner_id, tid, reserved["attempt"], reserved["execution_id"], session_id)
     _print_json({
         "tid": tid,
         "attempt": reserved["attempt"],
@@ -397,8 +488,9 @@ def cmd_run_close(args):
         if args.result == "done":
             print(_cleanup_worktree(tid, attempt, execution_id, repo=repo), file=sys.stderr)
             written.append("cleanup")
-        if getattr(args, "session_id", None):
-            _unbind_statusline(repo, owner_id, tid, args.session_id)
+        session_id = _resolve_session_id(getattr(args, "session_id", None))
+        if session_id:
+            _unbind_statusline(repo, owner_id, tid, session_id)
     except (SystemExit, ctx.TaskDataError, OSError) as error:
         detail = error.code if isinstance(error, SystemExit) else error
         sys.exit(
