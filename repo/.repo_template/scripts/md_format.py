@@ -25,31 +25,11 @@ import sys
 from pathlib import Path
 
 from repo_task.context import RepoContext
+from repo_task.git_ops import controlled_git_env
 
 # 黑名单：不格式化的已跟踪 md（方案 B）。判定按路径段 casefold 比较，
 # macOS/NTFS 大小写不敏感文件系统上 Docs/ARCHIVE 不得绕过。
 BLACKLIST_PREFIXES = ("docs/archive/", ".scratch/")
-
-_GIT_REDIRECT_VARS = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
-    "GIT_CEILING_DIRECTORIES",
-)
-
-
-def _controlled_git_env() -> dict[str, str]:
-    env = dict(os.environ)
-    for key in list(env.keys()):
-        if key in _GIT_REDIRECT_VARS or key.startswith("GIT_CONFIG_KEY_") or key.startswith("GIT_CONFIG_VALUE_"):
-            env.pop(key, None)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    return env
 
 
 class MdFormatError(Exception):
@@ -102,7 +82,7 @@ def _git(*args: str, repo: RepoContext) -> subprocess.CompletedProcess:
             ["git", "-C", str(repo.root), *args],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=30,
-            env=_controlled_git_env(),
+            env=controlled_git_env(),
         )
     except subprocess.TimeoutExpired as error:
         raise MdFormatError(f"git {' '.join(args)} 超时（30s）") from error

@@ -377,16 +377,130 @@ def test_cleanup_does_not_follow_directory_symlink_outside_repo(tmp_path):
     assert sentinel_file.read_text(encoding="utf-8") == "critical outside data\n"
 
 
-def test_cli_apply_expected_count_blocks_on_change(tree):
-    """验证 apply 传入 --expected-count 时若候选数量不符则拒绝执行（Issue #18）。"""
-    # tree 当前存在 src/app/__pycache__
-    r = subprocess.run(
-        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply", "--expected-count", "999"],
+# 原 test_cli_apply_expected_count_blocks_on_change 已随 Issue #102（#38/#83）整体移除：
+# 仅核对数量的 --expected-count 无法防御同数替换，现已彻底废除并升级为绑定分类、keep 与
+# 全部候选路径/内容摘要的 --plan-token（保留免凭证直接 apply 快捷入口）。
+
+
+def _extract_plan_token(scan_stdout: str) -> str:
+    for line in scan_stdout.splitlines():
+        if line.startswith("确认凭证："):
+            return line.split("：", 1)[1].strip()
+    raise AssertionError(f"scan 输出缺少确认凭证行：\n{scan_stdout}")
+
+
+def test_cli_scan_outputs_plan_token_and_apply_accepts_matching_token(tree):
+    scan_res = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "scan"],
         cwd=tree, capture_output=True, text=True, encoding="utf-8",
         env=get_controlled_git_env(),
     )
-    assert r.returncode != 0
-    assert "清理候选数量发生变化" in r.stderr
+    assert scan_res.returncode == 0, scan_res.stderr
+    token = _extract_plan_token(scan_res.stdout)
+    assert len(token) == 64
+
+    apply_res = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply", "--plan-token", token],
+        cwd=tree, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert apply_res.returncode == 0, apply_res.stderr
+    assert not (tree / "src/app/__pycache__").exists()
+    assert not (tree / "scripts/debug.log").exists()
+    assert (tree / "docs/guide.log").exists()
+
+
+def test_cli_apply_plan_token_blocks_same_count_file_swap(tmp_path):
+    """Issue #102 (#38/#83)：同数替换（a.log 消失、unapproved_b.log 新进，总数仍为 1）必须拦截且零删除。"""
+    repo = init_repo(tmp_path / "repo")
+    (repo / "a.log").write_text("approved\n", encoding="utf-8")
+
+    scan_res = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "scan", "logs"],
+        cwd=repo, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert scan_res.returncode == 0, scan_res.stderr
+    token = _extract_plan_token(scan_res.stdout)
+
+    (repo / "a.log").unlink()
+    (repo / "unapproved_b.log").write_text("must_survive\n", encoding="utf-8")
+
+    apply_res = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply", "logs", "--plan-token", token],
+        cwd=repo, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert apply_res.returncode != 0
+    assert "确认凭证不匹配" in apply_res.stderr
+    assert (repo / "unapproved_b.log").is_file()
+
+
+def test_cli_apply_plan_token_blocks_in_place_content_or_dir_change(tree):
+    """scan 后若候选文件内容被改写或目录内新增文件，--plan-token 必须拦截且零删除。"""
+    scan_res = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "scan", "logs", "pycache"],
+        cwd=tree, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert scan_res.returncode == 0, scan_res.stderr
+    token = _extract_plan_token(scan_res.stdout)
+
+    # 同字节长度篡改内容并还原 mtime，仍须由内容摘要检出
+    log_file = tree / "scripts/debug.log"
+    stat_before = log_file.stat()
+    log_file.write_text("NEW\n", encoding="utf-8")
+    os.utime(log_file, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
+
+    apply_res = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply", "logs", "pycache", "--plan-token", token],
+        cwd=tree, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert apply_res.returncode != 0
+    assert "确认凭证不匹配" in apply_res.stderr
+    assert log_file.read_text(encoding="utf-8") == "NEW\n"
+    assert (tree / "src/app/__pycache__").is_dir()
+
+    # 恢复文件后在候选目录内新增子文件，同样必须拦截
+    log_file.write_text("log\n", encoding="utf-8")
+    os.utime(log_file, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
+    (tree / "src/app/__pycache__/extra.pyc").write_bytes(b"new")
+
+    apply_res2 = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply", "logs", "pycache", "--plan-token", token],
+        cwd=tree, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert apply_res2.returncode != 0
+    assert "确认凭证不匹配" in apply_res2.stderr
+    assert (tree / "src/app/__pycache__/extra.pyc").is_file()
+
+
+def test_cli_apply_plan_token_blocks_parameter_mismatch_and_rejects_expected_count(tree):
+    """scan 与 apply 的类别/--keep 不一致时凭证不匹配；已废除的 --expected-count 参数必须报错拒绝。"""
+    scan_res = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "scan", "logs"],
+        cwd=tree, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    token = _extract_plan_token(scan_res.stdout)
+
+    mismatch = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply", "logs", "--keep", "other", "--plan-token", token],
+        cwd=tree, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert mismatch.returncode != 0
+    assert "确认凭证不匹配" in mismatch.stderr
+    assert (tree / "scripts/debug.log").is_file()
+
+    legacy = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply", "--expected-count", "1"],
+        cwd=tree, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert legacy.returncode != 0
     assert (tree / "src/app/__pycache__").is_dir()
 
 

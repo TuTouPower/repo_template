@@ -63,6 +63,14 @@ REVIEW_PROCESS_FILES = (
 TASK_CORE_ASSET_NAMES = {ctx.PROGRESS_FILE, "task.md", "handoff.json"}
 
 
+def is_task_core_asset_name(filename: str) -> bool:
+    """判定文件名是否属于 task 受保护核心资产（单一真相源）。"""
+    return (
+        filename in TASK_CORE_ASSET_NAMES
+        or (filename.startswith("review_") and filename.endswith(".md"))
+    )
+
+
 def validate_task_core_asset_changes(
     before_entries: Mapping[str, tuple[str, str]],
     after_entries: Mapping[str, tuple[str, str]],
@@ -109,11 +117,7 @@ def validate_task_core_asset_changes(
             )
 
         filename = parts[-1]
-        is_core = (
-            filename in TASK_CORE_ASSET_NAMES
-            or (filename.startswith("review_") and filename.endswith(".md"))
-        )
-        if not is_core:
+        if not is_task_core_asset_name(filename):
             continue
 
         if b_entry is None:

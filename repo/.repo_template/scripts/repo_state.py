@@ -41,31 +41,11 @@ require_python()
 
 import argparse
 import fnmatch
-import os
 import subprocess
 import sys
 from pathlib import Path
 
-_GIT_REDIRECT_VARS = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
-    "GIT_CEILING_DIRECTORIES",
-)
-
-
-def _controlled_git_env() -> dict[str, str]:
-    env = dict(os.environ)
-    for key in list(env.keys()):
-        if key in _GIT_REDIRECT_VARS or key.startswith("GIT_CONFIG_KEY_") or key.startswith("GIT_CONFIG_VALUE_"):
-            env.pop(key, None)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    return env
+from repo_task.git_ops import controlled_git_env
 
 
 def _run_git_raw(args: list[str], root: Path | None = None) -> subprocess.CompletedProcess:
@@ -73,7 +53,7 @@ def _run_git_raw(args: list[str], root: Path | None = None) -> subprocess.Comple
         return subprocess.run(
             ["git", "-C", str(root), *args] if root is not None else ["git", *args],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
-            env=_controlled_git_env(),
+            env=controlled_git_env(),
         )
     except subprocess.TimeoutExpired:
         sys.exit(f"git {' '.join(args)} 超时（30s）")

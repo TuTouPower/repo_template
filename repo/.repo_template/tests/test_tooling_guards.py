@@ -124,3 +124,101 @@ def test_git_env_support_module_is_single_source():
     assert callable(git_env_support.git_run)
     assert callable(git_env_support.init_repo)
     assert callable(git_env_support.get_controlled_git_env)
+
+
+# --- Issue #102 (#66–#70, #72)：生产工具链重复规则归一契约 ---
+
+
+def test_production_controlled_git_env_single_source(monkeypatch):
+    """#66/#67/#68：_id_scan / md_format / repo_cleanup / repo_state 统一复用 git_ops.controlled_git_env。"""
+    import _id_scan
+    import md_format
+    import repo_cleanup
+    import repo_state
+    from repo_task import git_ops
+
+    for mod in (_id_scan, md_format, repo_cleanup, repo_state):
+        assert not hasattr(mod, "_GIT_REDIRECT_VARS"), f"{mod.__name__} 仍维护独立 _GIT_REDIRECT_VARS"
+        assert getattr(mod, "controlled_git_env", None) is git_ops.controlled_git_env
+
+    monkeypatch.setenv("GIT_DIR", "/tmp/evil.git")
+    monkeypatch.setenv("GIT_INDEX_FILE", "/tmp/custom.index")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "/tmp/evil")
+
+    default_env = git_ops.controlled_git_env()
+    assert "GIT_DIR" not in default_env
+    assert "GIT_INDEX_FILE" not in default_env
+    assert "GIT_CONFIG_KEY_0" not in default_env
+    assert default_env["GIT_TERMINAL_PROMPT"] == "0"
+
+    hook_env = git_ops.controlled_git_env(preserve_index=True)
+    assert "GIT_DIR" not in hook_env
+    assert hook_env["GIT_INDEX_FILE"] == "/tmp/custom.index"
+
+
+def test_extract_h2_section_lines_single_source():
+    """#72：review.extract_h2_lines 与 render_review_prompts.extract_section 共用 documents.extract_h2_section_lines。"""
+    from repo_task import documents, review
+
+    md = (
+        "## 目标节\n"
+        "普通行\n"
+        "> 引用行\n"
+        "    缩进代码行\n"
+        "```md\n"
+        "## 围栏伪标题\n"
+        "围栏正文\n"
+        "```\n"
+        "## 下一节\n"
+        "不应包含\n"
+    )
+    assert review.extract_h2_lines(md, "## 目标节") == ["普通行"]
+    assert review.extract_h2_lines(md, "## 目标节") == documents.extract_h2_section_lines(
+        md, "## 目标节", keep_code_and_quotes=False
+    )
+    rendered = rrp.extract_section(md, "## 目标节")
+    assert rendered == "\n".join(
+        documents.extract_h2_section_lines(md, "## 目标节", keep_code_and_quotes=True)
+    ).strip()
+    assert "> 引用行" in rendered and "## 围栏伪标题" in rendered and "不应包含" not in rendered
+
+
+def test_validate_core_assets_reuses_member_core_validator(monkeypatch):
+    """#69：integration._validate_core_assets 第二层直接委托 _validate_member_core_from_tips，共享核心资产文件名判定。"""
+    from repo_task import integration, monitoring
+
+    assert callable(monitoring.is_task_core_asset_name)
+    assert monitoring.is_task_core_asset_name("task.md")
+    assert monitoring.is_task_core_asset_name("review_code.md")
+    assert not monitoring.is_task_core_asset_name("helper.py")
+
+    called: list[tuple] = []
+
+    def fake_second_layer(after_entries, names, tips, *, repo):
+        called.append((after_entries, list(names), dict(tips), repo))
+
+    monkeypatch.setattr(integration, "_validate_member_core_from_tips", fake_second_layer)
+    repo_ctx = RepoContext.for_root(Path("/tmp"), primary_root=Path("/tmp"))
+    entries = {"docs/tasks/t001_demo/task.md": ("100644", "abc")}
+    integration._validate_core_assets(entries, entries, ["t001_demo"], {"t001_demo": "deadbeef"}, repo=repo_ctx)
+    assert len(called) == 1
+    assert called[0][1] == ["t001_demo"]
+
+
+def test_spikes_complete_and_supersede_share_entry_validator(tmp_path, monkeypatch):
+    """#70：spikes.py 的 complete 与 supersede 统一复用 load_validated_spike（含替代目标校验）。"""
+    import spikes as spikes_cli
+    from repo_task import spikes as spikes_domain
+
+    assert callable(spikes_domain.load_validated_spike)
+    repo = init_repo(tmp_path / "repo")
+    s1 = repo / "docs/spikes/s001_old"
+    s2 = repo / "docs/spikes/s002_new"
+    s1.mkdir(parents=True)
+    s2.mkdir(parents=True)
+    (s1 / "report.md").write_text('---\nsid: "s001"\nslug: "old"\nstatus: "active"\n---\n# s1\n', encoding="utf-8")
+    (s2 / "report.md").write_text('---\nsid: "s002"\nslug: "tampered"\nstatus: "completed"\n---\n# s2\n', encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="替代目标元数据非法.*slug 与预期不符"):
+        spikes_cli.main(["--root", str(repo), "supersede", "s001", "--by", "s002", "--reason", "upgrade"])

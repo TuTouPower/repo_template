@@ -7,6 +7,7 @@ from .context import FenceState, PROGRESS_FILE, TaskDataError
 from .documents import (
     _INDENTED_CODE_RE,
     extract_ac_statuses,
+    extract_h2_section_lines,
     parse_front_matter as _parse_front_matter,
 )
 
@@ -119,20 +120,8 @@ def regression_rounds(*paths: Path) -> int:
 
 
 def extract_h2_lines(text: str, heading: str) -> list[str]:
-    """返回精确 H2 小节正文，忽略 fenced code 与引用块。"""
-    wanted = heading.removeprefix("## ").strip()
-    section = []
-    collecting = False
-    for line in visible_markdown_lines(text):
-        match = H2_RE.fullmatch(line)
-        if match:
-            if collecting:
-                break
-            collecting = match.group(1).strip() == wanted
-            continue
-        if collecting:
-            section.append(line)
-    return section
+    """返回精确 H2 小节正文，忽略 fenced code、缩进代码与引用块。"""
+    return extract_h2_section_lines(text, heading, keep_code_and_quotes=False)
 
 
 def table_cells(line: str) -> list[str] | None:

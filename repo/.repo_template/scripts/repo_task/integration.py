@@ -46,6 +46,7 @@ from .handoff import validate_handoff
 from .ledger import _ledger_append_safely, ledger_read
 from .monitoring import (
     git_tree_entries,
+    is_task_core_asset_name,
     validate_task_core_asset_changes,
     verify_integrate_ready,
 )
@@ -1054,25 +1055,7 @@ def _validate_core_assets(
     认领路径不得用第一层误报合法合并（改用 _validate_member_core_from_tips 只做第二层）。
     """
     validate_task_core_asset_changes(head_entries, after_entries, set(names))
-    for name in names:
-        tip_sha = tips.get(name)
-        if not tip_sha:
-            continue
-        member_tip_entries = git_tree_entries(tip_sha, repo=repo)
-        prefix = f"docs/tasks/{name}/"
-        core_paths = {
-            p for p in set(member_tip_entries) | set(after_entries)
-            if p.startswith(prefix) and (
-                p.split("/")[-1] in (ctx.PROGRESS_FILE, "task.md", "handoff.json")
-                or (p.split("/")[-1].startswith("review_") and p.split("/")[-1].endswith(".md"))
-            )
-        }
-        for p in sorted(core_paths):
-            if member_tip_entries.get(p) != after_entries.get(p):
-                raise ctx.TaskDataError(
-                    f"成员 {name} 核心资产与已验证实现 tip 不一致：{p}；"
-                    "成员核心资产只能在所属实现提交中变更，不得在 merge 期间修改或覆盖"
-                )
+    _validate_member_core_from_tips(after_entries, names, tips, repo=repo)
 
 
 def _validate_member_core_from_tips(
@@ -1081,11 +1064,11 @@ def _validate_member_core_from_tips(
     tips: dict[str, str],
     *, repo: ctx.RepoContext,
 ) -> None:
-    """认领路径专用：只做核心资产第二层（成员核心资产必须等于已验证 tip）。
+    """核心资产第二层（成员核心资产必须等于已验证 tip），预检与认领共用。
 
     链恢复时部分成员分支已清理，owner 集合不完整，第一层（非成员不变）会把
     已清理成员的合法核心资产误报为「夹带」。篡改拦截由自动合并一致性承担
-    （非冲突路径必须等于 merge-tree 重算结果），此处不再做第一层。
+    （非冲突路径必须等于 merge-tree 重算结果），认领路径单独调用本层。
     """
     for name in names:
         tip_sha = tips.get(name)
@@ -1095,10 +1078,7 @@ def _validate_member_core_from_tips(
         prefix = f"docs/tasks/{name}/"
         core_paths = {
             p for p in set(member_tip_entries) | set(after_entries)
-            if p.startswith(prefix) and (
-                p.split("/")[-1] in (ctx.PROGRESS_FILE, "task.md", "handoff.json")
-                or (p.split("/")[-1].startswith("review_") and p.split("/")[-1].endswith(".md"))
-            )
+            if p.startswith(prefix) and is_task_core_asset_name(p.split("/")[-1])
         }
         for p in sorted(core_paths):
             if member_tip_entries.get(p) != after_entries.get(p):

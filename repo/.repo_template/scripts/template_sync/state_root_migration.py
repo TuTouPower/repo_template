@@ -3,6 +3,7 @@
 import shutil
 from pathlib import Path
 
+from repo_task import file_transaction
 from repo_task.context import common_state_dir
 
 from . import context as ctx
@@ -132,19 +133,13 @@ def _registered_worktrees(sync: ctx.SyncContext) -> list[str]:
 
 
 def _copy_verify(source: Path, target: Path) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if source.is_symlink():
-        target.symlink_to(source.readlink())
-    elif source.is_dir():
-        shutil.copytree(source, target, symlinks=True)
-    else:
-        shutil.copy2(source, target)
+    file_transaction._copy(source, target)
     if source.is_file() and not source.is_symlink():
         if source.read_bytes() != target.read_bytes():
             raise ctx.SyncError(f"迁移校验失败：{source} 与 {target} 字节不一致")
     elif source.is_dir():
         for path in source.rglob("*"):
-            if path.is_file():
+            if path.is_file() and not path.is_symlink():
                 relative = path.relative_to(source)
                 if path.read_bytes() != (target / relative).read_bytes():
                     raise ctx.SyncError(f"迁移校验失败：{path} 与 {(target / relative)} 字节不一致")

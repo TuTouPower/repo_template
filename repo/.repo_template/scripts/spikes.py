@@ -41,36 +41,37 @@ from repo_task.documents import (
 from repo_task.finalization import validate_spike
 from repo_task.spikes import (
     SLUG_RE,
-    SPIKE_SID_RE,
     SpikeMetadataError,
+    _canonical_sid,
     find_spike_dir,
+    load_validated_spike,
+    spike_dir_slug,
     validate_spike_metadata,
 )
 
 PREFIX = "s"
 
 
-def _dir_slug(spike_dir: Path) -> str:
-    """从规范 spike 目录名取 slug；目录名非法直接拒绝，避免文件身份与目录分叉。"""
-    parsed = parse_entry_dir_name(PREFIX, spike_dir.name)
-    if parsed is None:
-        raise IdScanError(f"spike 目录名不符合规范 sNNN_slug：{spike_dir.name}")
-    return parsed[1]
-
-
-def _require_canonical_sid(sid: str) -> int:
-    """sid 须为规范编号（s001 而非 s0001）：正则 + 零填充双校验。"""
-    if not SPIKE_SID_RE.match(sid):
-        raise IdScanError(f"spike sid 格式应为 sNNN，收到 {sid!r}")
+def _load_spike_or_exit(
+    root: Path, sid: str, *, as_successor: bool = False
+) -> tuple[Path, Path, dict, str]:
+    """委托 load_validated_spike 完成入口校验，按主条目或替代目标语义映射 CLI 退出文案。"""
     try:
-        number = int(sid[1:])
-    except ValueError as error:
-        raise IdScanError(f"spike sid 格式非法：{sid!r}") from error
-    if sid != f"s{number:03d}":
-        raise IdScanError(
-            f"spike sid 须为规范编号（s{number:03d}，不允许 s0001 这类非规范 padding）：收到 {sid!r}"
-        )
-    return number
+        return load_validated_spike(root, sid)
+    except FileNotFoundError as err:
+        if as_successor:
+            sys.exit(f"错误: 替代目标{err}")
+        sys.exit(f"错误: {err}")
+    except SpikeMetadataError as err:
+        if as_successor and ("未找到 spike" in str(err) or "缺目录 docs/spikes" in str(err)):
+            sys.exit(f"错误: 替代目标 {sid} 不存在")
+        if as_successor:
+            sys.exit(f"错误: 替代目标元数据非法：{err}")
+        sys.exit(f"错误: {err}")
+    except Exception as err:
+        if as_successor:
+            sys.exit(f"错误: 替代目标元数据非法：{err}")
+        sys.exit(f"错误: {err}")
 
 
 def cmd_new(args: argparse.Namespace) -> None:
@@ -130,7 +131,7 @@ def cmd_list(args: argparse.Namespace) -> None:
                 validate_spike_metadata(
                     fm,
                     expected_sid=f"s{parse_entry_dir_name(PREFIX, path.name)[0]:03d}",
-                    expected_slug=_dir_slug(path),
+                    expected_slug=spike_dir_slug(path),
                 )
                 status = fm.get("status", "unknown")
             except Exception as error:
@@ -155,26 +156,7 @@ def cmd_list(args: argparse.Namespace) -> None:
 def cmd_complete(args: argparse.Namespace) -> None:
     repo = args.repo
     sid = args.sid
-    try:
-        _require_canonical_sid(sid)
-    except IdScanError as err:
-        sys.exit(f"错误: {err}")
-    try:
-        spike_dir = find_spike_dir(repo.root, sid)
-    except SpikeMetadataError as err:
-        sys.exit(f"错误: {err}")
-    _assert_no_symlink(repo.root, spike_dir)
-
-    report = spike_dir / "report.md"
-    if report.is_symlink() or not report.is_file():
-        sys.exit(f"错误: 缺 {report.relative_to(repo.root).as_posix()}")
-    _assert_no_symlink(repo.root, report)
-
-    try:
-        fm, body = parse_front_matter(report)
-        validate_spike_metadata(fm, expected_sid=sid, expected_slug=_dir_slug(spike_dir))
-    except Exception as err:
-        sys.exit(f"错误: {err}")
+    spike_dir, report, fm, body = _load_spike_or_exit(repo.root, sid)
 
     current_status = fm.get("status")
     if current_status == "completed":
@@ -192,10 +174,7 @@ def cmd_complete(args: argparse.Namespace) -> None:
         return
 
     with id_lock(repo.root):
-        _assert_no_symlink(repo.root, spike_dir)
-        _assert_no_symlink(repo.root, report)
-        fm, body = parse_front_matter(report)
-        validate_spike_metadata(fm, expected_sid=sid, expected_slug=_dir_slug(spike_dir))
+        spike_dir, report, fm, body = _load_spike_or_exit(repo.root, sid)
         if fm.get("status") == "completed":
             sys.exit(f"错误: spike {sid} 已处于 completed 状态")
         if fm.get("status") == "superseded":
@@ -244,13 +223,13 @@ def cmd_supersede(args: argparse.Namespace) -> None:
     repo = args.repo
     sid = args.sid
     try:
-        _require_canonical_sid(sid)
-    except IdScanError as err:
+        _canonical_sid(sid)
+    except SpikeMetadataError as err:
         sys.exit(f"错误: {err}")
     successor_sid = args.by
     try:
-        _require_canonical_sid(successor_sid)
-    except IdScanError:
+        _canonical_sid(successor_sid)
+    except SpikeMetadataError:
         sys.exit(f"错误: --by 参数格式应为 sNNN，收到 {successor_sid!r}")
 
     if not args.reason or not args.reason.strip():
@@ -262,44 +241,13 @@ def cmd_supersede(args: argparse.Namespace) -> None:
     if sid == successor_sid:
         sys.exit(f"错误: 严禁自引用：{sid} 不能替代自身")
 
-    try:
-        spike_dir = find_spike_dir(repo.root, sid)
-    except SpikeMetadataError as err:
-        sys.exit(f"错误: {err}")
-    _assert_no_symlink(repo.root, spike_dir)
-
-    report = spike_dir / "report.md"
-    if report.is_symlink() or not report.is_file():
-        sys.exit(f"错误: 缺 {report.relative_to(repo.root).as_posix()}")
-    _assert_no_symlink(repo.root, report)
-
-    try:
-        fm, body = parse_front_matter(report)
-        validate_spike_metadata(fm, expected_sid=sid, expected_slug=_dir_slug(spike_dir))
-    except Exception as err:
-        sys.exit(f"错误: {err}")
-
+    spike_dir, report, fm, body = _load_spike_or_exit(repo.root, sid)
     if fm.get("status") == "superseded":
         sys.exit(f"错误: spike {sid} 已处于 superseded 状态")
 
-    try:
-        succ_dir = find_spike_dir(repo.root, successor_sid)
-    except SpikeMetadataError:
-        sys.exit(f"错误: 替代目标 {successor_sid} 不存在")
-    _assert_no_symlink(repo.root, succ_dir)
-
-    succ_report = succ_dir / "report.md"
-    if succ_report.is_symlink() or not succ_report.is_file():
-        sys.exit(f"错误: 替代目标缺 report.md：{succ_dir.name}")
-    _assert_no_symlink(repo.root, succ_report)
-
-    try:
-        succ_fm, _ = parse_front_matter(succ_report)
-        validate_spike_metadata(
-            succ_fm, expected_sid=successor_sid, expected_slug=_dir_slug(succ_dir)
-        )
-    except Exception as err:
-        sys.exit(f"错误: 替代目标元数据非法：{err}")
+    succ_dir, _succ_report, succ_fm, _ = _load_spike_or_exit(
+        repo.root, successor_sid, as_successor=True
+    )
 
     # 循环引用检查：若将 sid 替代为 successor_sid，检测是否存在反向或传递循环
     check_supersede_cycle(repo.root, sid, successor_sid)
@@ -319,19 +267,12 @@ def cmd_supersede(args: argparse.Namespace) -> None:
         return
 
     with id_lock(repo.root):
-        _assert_no_symlink(repo.root, spike_dir)
-        _assert_no_symlink(repo.root, report)
-        _assert_no_symlink(repo.root, succ_dir)
-        _assert_no_symlink(repo.root, succ_report)
-        fm, body = parse_front_matter(report)
-        validate_spike_metadata(fm, expected_sid=sid, expected_slug=_dir_slug(spike_dir))
+        spike_dir, report, fm, body = _load_spike_or_exit(repo.root, sid)
         if fm.get("status") == "superseded":
             sys.exit(f"错误: spike {sid} 已处于 superseded 状态")
         check_supersede_cycle(repo.root, sid, successor_sid)
-        succ_dir = find_spike_dir(repo.root, successor_sid)
-        succ_fm, _ = parse_front_matter(succ_dir / "report.md")
-        validate_spike_metadata(
-            succ_fm, expected_sid=successor_sid, expected_slug=_dir_slug(succ_dir)
+        succ_dir, _succ_report, succ_fm, _ = _load_spike_or_exit(
+            repo.root, successor_sid, as_successor=True
         )
         if succ_fm.get("status") != "completed":
             sys.exit(

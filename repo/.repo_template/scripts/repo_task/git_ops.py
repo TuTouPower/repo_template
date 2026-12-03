@@ -1,5 +1,6 @@
 """Canonical git_ops implementation for the task toolchain."""
 
+import os
 import re
 import subprocess
 import sys
@@ -7,6 +8,45 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import repo_task.context as ctx
+
+# 宿主 GIT_* 透传会把 git 重定向到错误仓库或注入任意配置（hook/IDE 环境）：生产入口统一剥离。
+GIT_REDIRECT_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CEILING_DIRECTORIES",
+)
+
+
+def is_git_redirect_var(key: str, *, preserve_index: bool = False) -> bool:
+    """判定环境变量是否属于需剥离的宿主 Git 仓库重定向或动态配置变量。"""
+    if preserve_index and key == "GIT_INDEX_FILE":
+        return False
+    return (
+        key in GIT_REDIRECT_VARS
+        or key.startswith("GIT_CONFIG_KEY_")
+        or key.startswith("GIT_CONFIG_VALUE_")
+    )
+
+
+def controlled_git_env(*, preserve_index: bool = False) -> dict[str, str]:
+    """返回剥离仓库重定向变量并禁用交互提示后的 git 子进程环境（单一真相源）。
+
+    普通 CLI 清除 GIT_INDEX_FILE 以防宿主注入；hook 由 Git 设置该变量指向
+    `git commit --only` 的临时 index，传入 preserve_index=True 保留以校验实际提交树。
+    """
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not is_git_redirect_var(key, preserve_index=preserve_index)
+    }
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
 
 
 def _git(

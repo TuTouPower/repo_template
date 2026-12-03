@@ -43,6 +43,7 @@ from pathlib import Path, PurePosixPath
 from repo_task.locks import TASK_ID_LOCK_NAME, git_common_lock
 from repo_task.context import TaskDataError
 from repo_task.entity_schema import SCHEMA_PATH, current_schema, validate_schema
+from repo_task.git_ops import controlled_git_env, is_git_redirect_var
 
 LOCK_NAME = TASK_ID_LOCK_NAME
 
@@ -78,35 +79,6 @@ _CANONICAL_NUMBER = r"(?:0[0-9]{2}|[1-9][0-9]{2,})"
 _O_EXCL_FLAGS = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
 _O_NOFOLLOW_READ = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
 
-# 宿主 GIT_* 透传会把 git 重定向到错误仓库（hook/IDE 环境）：生产入口统一剥离。
-_GIT_REDIRECT_VARS = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
-    "GIT_CEILING_DIRECTORIES",
-)
-
-
-def _controlled_git_env(*, preserve_index: bool = False) -> dict[str, str]:
-    """返回剥离仓库重定向变量后的 git 子进程环境。
-
-    普通 CLI 清除 GIT_INDEX_FILE 以防宿主注入；hook 由 Git 设置该变量指向
-    `git commit --only` 的临时 index，必须保留以校验实际提交树。
-    """
-    env = dict(os.environ)
-    for key in list(env.keys()):
-        if key in _GIT_REDIRECT_VARS or key.startswith("GIT_CONFIG_KEY_") or key.startswith("GIT_CONFIG_VALUE_"):
-            if preserve_index and key == "GIT_INDEX_FILE":
-                continue
-            env.pop(key, None)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    return env
-
 
 def _fsync_dir(dir_path: Path) -> None:
     """fsync 目录项，保证 rename/新建掉电后可见；失败抛 IdScanError。"""
@@ -137,7 +109,7 @@ def _run_git(repo_root: Path, args: list[str], *, preserve_index: bool = False) 
             errors="replace",
             check=True,
             timeout=30,
-            env=_controlled_git_env(preserve_index=preserve_index),
+            env=controlled_git_env(preserve_index=preserve_index),
         )
     except subprocess.CalledProcessError as e:
         stderr = (e.stderr or "").strip()
@@ -162,7 +134,7 @@ def id_lock(repo_root: Path):
     """
     saved_redirect: dict[str, str] = {}
     for key in list(os.environ.keys()):
-        if key in _GIT_REDIRECT_VARS or key.startswith("GIT_CONFIG_KEY_") or key.startswith("GIT_CONFIG_VALUE_"):
+        if is_git_redirect_var(key):
             saved_redirect[key] = os.environ.pop(key)
     saved_prompt = os.environ.get("GIT_TERMINAL_PROMPT")
     os.environ["GIT_TERMINAL_PROMPT"] = "0"

@@ -269,3 +269,32 @@ def test_empty_directory_target_is_rejected(consumer):
     sync = ctx.SyncContext.for_consumer(consumer)
     with pytest.raises(ctx.SyncError, match="目标 common 状态目录已有文件"):
         migrate_state_root(sync)
+
+
+def test_state_root_copy_verify_delegates_to_file_transaction_copy(tmp_path, monkeypatch):
+    """Issue #102 (#71)：_copy_verify 复用 file_transaction._copy，自身只承担字节一致性校验。"""
+    from repo_task import file_transaction
+
+    calls: list[tuple[Path, Path]] = []
+    real_copy = file_transaction._copy
+
+    def spy_copy(source: Path, target: Path) -> None:
+        calls.append((source, target))
+        real_copy(source, target)
+
+    monkeypatch.setattr(file_transaction, "_copy", spy_copy)
+    src = tmp_path / "src.jsonl"
+    dst = tmp_path / "nested/dst.jsonl"
+    src.write_text('{"ok": true}\n', encoding="utf-8")
+
+    state_root_migration._copy_verify(src, dst)
+    assert calls == [(src, dst)]
+    assert dst.read_bytes() == src.read_bytes()
+
+    def corrupt_copy(source: Path, target: Path) -> None:
+        real_copy(source, target)
+        target.write_bytes(b"corrupted")
+
+    monkeypatch.setattr(file_transaction, "_copy", corrupt_copy)
+    with pytest.raises(ctx.SyncError, match="字节不一致"):
+        state_root_migration._copy_verify(src, tmp_path / "bad.jsonl")

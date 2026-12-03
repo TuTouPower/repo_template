@@ -147,3 +147,25 @@ def find_spike_dir(repo_root: Path, sid: str) -> Path:
     found = matches[0]
     _assert_no_symlink(repo_root, found)
     return found
+
+
+def spike_dir_slug(spike_dir: Path) -> str:
+    """从规范 spike 目录名提取 slug；非法目录名拒绝，防止文件身份与目录分叉。"""
+    if not ENTRY_DIR_RE.match(spike_dir.name):
+        raise SpikeMetadataError(f"spike 目录名不符合规范 sNNN_slug：{spike_dir.name}")
+    return spike_dir.name.split("_", 1)[1]
+
+
+def load_validated_spike(repo_root: Path, sid: str) -> tuple[Path, Path, dict, str]:
+    """定位 spike 目录、校验软链边界、读取 report.md 并核验 sid/slug 元数据（单一入口校验）。"""
+    _canonical_sid(sid)
+    spike_dir = find_spike_dir(repo_root, sid)
+    _assert_no_symlink(repo_root, spike_dir)
+    report = spike_dir / "report.md"
+    if report.is_symlink() or not report.is_file():
+        rel = report.relative_to(repo_root).as_posix()
+        raise FileNotFoundError(f"缺 {rel}")
+    _assert_no_symlink(repo_root, report)
+    fm, body = parse_front_matter(report)
+    validate_spike_metadata(fm, expected_sid=sid, expected_slug=spike_dir_slug(spike_dir))
+    return spike_dir, report, fm, body

@@ -20,8 +20,8 @@ docs/ 下仅 os/editor 类放行；src/tests/schemas/
 config/scripts/.agents/.claude 下的类别命中垃圾可清（文件本身不因「目录」被误删）。
 
 用法：
-  repo_cleanup.py scan [CATEGORIES...] [--keep REL...]      # 只列，不删
-  repo_cleanup.py apply [CATEGORIES...] [--keep REL...]     # 删除列表内路径
+  repo_cleanup.py scan [CATEGORIES...] [--keep REL...]                      # 只列，输出确认凭证
+  repo_cleanup.py apply [CATEGORIES...] [--keep REL...] [--plan-token TOK]  # 删除列表内路径
 
 默认不 commit；本脚本不写 git index / 不 commit。
 """
@@ -32,6 +32,8 @@ require_python()
 
 import argparse
 import fnmatch
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -44,6 +46,7 @@ from pathlib import Path
 from pending import open_scratch_references
 from repo_task.context import RepoContext, TaskDataError
 from repo_task.documents import parse_front_matter_text
+from repo_task.git_ops import controlled_git_env
 from repo_task.locks import CONTROL_LOCK_NAME, LockBusyError, git_common_lock
 
 DEFAULT_CATEGORIES = ("pycache", "pytest", "logs", "os", "editor", "scratch")
@@ -66,27 +69,6 @@ HARD_PROTECTED = {
 # 仓库根下整树保护的目录：用户私有本地文件，scan 不进入、apply 不删除。
 PROTECTED_ROOT_DIRS = ("local",)
 
-_GIT_REDIRECT_VARS = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
-    "GIT_CEILING_DIRECTORIES",
-)
-
-
-def _controlled_git_env() -> dict[str, str]:
-    env = dict(os.environ)
-    for key in list(env.keys()):
-        if key in _GIT_REDIRECT_VARS or key.startswith("GIT_CONFIG_KEY_") or key.startswith("GIT_CONFIG_VALUE_"):
-            env.pop(key, None)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    return env
-
 
 class CleanupError(Exception):
     pass
@@ -98,7 +80,7 @@ def repo_root(timeout: int = 30) -> Path:
             ["git", "rev-parse", "--show-toplevel"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=timeout,
-            env=_controlled_git_env(),
+            env=controlled_git_env(),
         )
     except subprocess.TimeoutExpired as err:
         raise CleanupError(f"git rev-parse 超时（{timeout}s）") from err
@@ -464,7 +446,79 @@ def _table(rows: list[list[str]]) -> list[str]:
     return lines
 
 
-def _print_scan(categories: list[str], result: ScanResult) -> None:
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(65536):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _entry_identity(path: Path, *, include_bytes: bool) -> list:
+    """生成单个候选路径（含目录子项）的确定性身份快照，不跟随软链。"""
+    try:
+        st = path.lstat()
+    except OSError as error:
+        return ["missing", str(error)]
+    if path.is_symlink():
+        return ["symlink", os.fsdecode(os.fsencode(os.readlink(path)))]
+    if path.is_file():
+        info: list = ["file", st.st_mode & 0o7777, st.st_size, st.st_mtime_ns]
+        if include_bytes:
+            info.append(_file_sha256(path))
+        return info
+    if path.is_dir():
+        children: list = []
+        for walk_root, dirs, files in os.walk(path, topdown=True, followlinks=False):
+            dirs.sort()
+            files.sort()
+            base = Path(walk_root)
+            for name in (*dirs, *files):
+                child = base / name
+                rel_child = child.relative_to(path).as_posix()
+                try:
+                    cst = child.lstat()
+                except OSError as error:
+                    children.append([rel_child, "missing", str(error)])
+                    continue
+                if child.is_symlink():
+                    children.append([rel_child, "symlink", os.fsdecode(os.fsencode(os.readlink(child)))])
+                elif child.is_dir():
+                    children.append([rel_child, "dir", cst.st_mode & 0o7777])
+                else:
+                    entry: list = [rel_child, "file", cst.st_mode & 0o7777, cst.st_size, cst.st_mtime_ns]
+                    if include_bytes:
+                        entry.append(_file_sha256(child))
+                    children.append(entry)
+        return ["dir", st.st_mode & 0o7777, children]
+    return ["other", st.st_mode]
+
+
+def compute_plan_token(
+    repo: Path, categories: list[str], keeps: list[str], result: ScanResult
+) -> str:
+    """绑定类别、--keep 与全部候选路径及文件/目录树状态的唯一确认凭证。"""
+    payload = {
+        "categories": sorted(set(categories)),
+        "keeps": sorted({k.strip().rstrip("/") for k in keeps if k.strip()}),
+        "scratch_skipped": bool(result.scratch_note),
+        "hits": [
+            {
+                "path": hit["path"],
+                "category": hit["category"],
+                "kind": hit["kind"],
+                "identity": _entry_identity(
+                    repo / hit["path"], include_bytes=(hit["category"] != "node")
+                ),
+            }
+            for hit in result.hits
+        ],
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _print_scan(categories: list[str], result: ScanResult, plan_token: str) -> None:
     print("## repo-cleanup 预览（未删除）")
     print("模式：dry-run")
     print(f"类别：{', '.join(categories)}")
@@ -487,6 +541,7 @@ def _print_scan(categories: list[str], result: ScanResult) -> None:
             print(line)
     print()
     print(f"合计：{len(result.hits)} 项")
+    print(f"确认凭证：{plan_token}")
     if result.protected:
         print("保留（在用）：")
         for item in result.protected:
@@ -497,7 +552,7 @@ def _print_scan(categories: list[str], result: ScanResult) -> None:
         print("跳过（--keep 引用保护）：")
         for path in user_skipped:
             print(f"- {path}")
-    print("下一步：确认后 `/repo-cleanup apply`（或带类别）。")
+    print(f"下一步：确认后运行 apply --plan-token {plan_token}（保持相同类别与 --keep）。")
 
 
 def _print_apply(deleted: list[str], result: ScanResult) -> None:
@@ -533,15 +588,16 @@ def _resolve_categories(args) -> list[str]:
 
 def _execute(args, repo: Path, categories: list[str]) -> None:
     result = scan_repository(repo, categories, args.keep)
+    token = compute_plan_token(repo, categories, args.keep, result)
     if args._mode == "scan":
-        _print_scan(categories, result)
+        _print_scan(categories, result, token)
         return
-    if getattr(args, "expected_count", None) is not None:
-        if len(result.hits) != args.expected_count:
-            raise CleanupError(
-                f"清理候选数量发生变化（预期 {args.expected_count}，实际 {len(result.hits)}）；"
-                "请重新运行 scan 确认后再执行 apply"
-            )
+    expected_token = getattr(args, "plan_token", None)
+    if expected_token is not None and token != expected_token.strip():
+        raise CleanupError(
+            "确认凭证不匹配（scan 后候选清单、文件内容或类别/--keep 参数已变化）；"
+            "未删除任何文件，请重新运行 scan 确认后再执行 apply"
+        )
     effective_keeps = [*args.keep, *[item["path"] for item in result.protected]]
     deleted = apply_delete(repo, result.hits, effective_keeps)
     _print_apply(deleted, result)
@@ -557,8 +613,8 @@ def main(argv: list[str] | None = None) -> None:
         p.add_argument("--keep", action="append", default=[], metavar="REL",
                        help="相对仓库根路径（glob 或前缀），排除不删（人工保留）")
         if cmd == "apply":
-            p.add_argument("--expected-count", type=int, default=None,
-                           help="核对候选总数；scan 到 apply 期间若候选变化则拒绝删除")
+            p.add_argument("--plan-token", default=None, metavar="TOKEN",
+                           help="核对 scan 输出的确认凭证；候选集合、内容或参数变化时零删除拒绝")
         p.set_defaults(_mode=cmd)
     args = parser.parse_args(argv)
     try:
