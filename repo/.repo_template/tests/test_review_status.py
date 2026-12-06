@@ -13,6 +13,7 @@ from repo_task.review import (
     AC_ROW_RE,
     ReviewDataError,
     disposition_stats,
+    disposed_findings,
     extract_verdicts,
     parse_front_matter,
     regression_rounds,
@@ -259,6 +260,40 @@ def test_disposition_stats_rejects_foreign_or_duplicate_finding(tmp_path):
     )
     with pytest.raises(ReviewDataError, match="重复"):
         disposition_stats(duplicate)
+
+
+def test_disposition_stats_accepts_same_finding_across_rounds(tmp_path):
+    """多轮账本：同一 finding 跨轮各记一行合法，统计取最后一轮状态。"""
+    p = tmp_path / "task.md"
+    p.write_text(
+        "---\ntid: t001\n---\n\n## Review 处置\n\n"
+        "### Round 1 (2026-12-01T10:00:00+08:00)\n\n"
+        "| finding_id | severity | status | rationale | fix_ref |\n"
+        "|---|---|---|---|---|\n"
+        "| t001_code_f001 | critical | 遗留 | 未修 | p001 |\n\n"
+        "### Round 2 (2026-12-02T10:00:00+08:00)\n\n"
+        "| finding_id | severity | status | rationale | fix_ref |\n"
+        "|---|---|---|---|---|\n"
+        "| t001_code_f001 | critical | 已修 | 已修 | review.py:227 |\n"
+        "| t001_code_f002 | minor | 撤回 | 举证不成立 | - |\n",
+        encoding="utf-8",
+    )
+    assert disposition_stats(p) == {"已修": 1, "遗留": 0, "撤回": 1}
+    assert disposed_findings(p) == {"t001_code_f001", "t001_code_f002"}
+
+
+def test_disposition_stats_rejects_duplicate_within_same_round(tmp_path):
+    """同一轮内拆成两张表重复记账同一 finding → 仍拒绝（唯一性按轮成立）。"""
+    p = tmp_path / "task.md"
+    p.write_text(
+        "---\ntid: t001\n---\n\n## Review 处置\n\n"
+        "### Round 1 (2026-12-01T10:00:00+08:00)\n\n"
+        "| finding_id | status |\n|---|---|\n| t001_code_f001 | 已修 |\n\n"
+        "| finding_id | status |\n|---|---|\n| t001_code_f001 | 撤回 |\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ReviewDataError, match="同一轮处置表内 finding_id 重复"):
+        disposition_stats(p)
 
 
 def test_disposition_stats_ignores_fenced_table(tmp_path):
@@ -596,6 +631,43 @@ def test_main_pass_requires_matching_scope(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "overall=PASS" in out
     assert "review_scope=ok" in out
+
+
+def test_main_accepts_finding_redisposed_in_later_round(tmp_path, monkeypatch, capsys):
+    """Round 1 遗留、Round 2 已修：跨轮重复记账不阻断 review-status PASS。"""
+    task_dir = _scope_task_dir(
+        tmp_path, monkeypatch, f"reviewed_scope: {SCOPE}\n"
+    )
+    progress = task_dir / "progress.md"
+    progress.write_text(
+        progress.read_text()
+        + "\n### Round 1 (2026-12-01T10:00:00+08:00)\n\n"
+        "| finding_id | severity | status | rationale | fix_ref |\n"
+        "|---|---|---|---|---|\n"
+        "| t001_gen_f001 | important | 遗留 | 未修 | p001 |\n\n"
+        "### Round 2 (2026-12-02T10:00:00+08:00)\n\n"
+        "| finding_id | severity | status | rationale | fix_ref |\n"
+        "|---|---|---|---|---|\n"
+        "| t001_gen_f001 | important | 已修 | 已修 | review.py:227 |\n",
+        encoding="utf-8",
+    )
+    report = task_dir / "review_general.md"
+    report.write_text(
+        report.read_text()
+        + "\n| finding_id | severity | 说明 |\n|---|---|---|\n"
+        "| t001_gen_f001 | important | a |\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        crs, "current_scope_fingerprint", lambda *args, **kwargs: SCOPE
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["task.py", "--task-dir", str(task_dir)]
+    )
+    crs.main()
+    out = capsys.readouterr().out
+    assert "overall=PASS" in out
+    assert "next_action=finalize" in out
 
 
 def test_main_pass_stale_scope_fails(tmp_path, monkeypatch, capsys):

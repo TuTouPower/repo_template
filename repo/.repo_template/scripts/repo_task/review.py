@@ -21,6 +21,8 @@ REVIEW_SCOPE_RE = re.compile(
 # 宽容解析仍失败但文本提及 reviewed_scope → 判定格式错误（format_error），区分于缺失。
 REVIEW_SCOPE_HINT_RE = re.compile(r"reviewed_scope", re.IGNORECASE)
 ROUND_HEADER_RE = re.compile(r"^##\s+Round\s+([0-9]+)(?:\s|$)", re.MULTILINE)
+# progress.md 处置表的轮次小节标题：H2 小节已被 extract_h2_lines 截断，实际是 H3 起。
+ROUND_SECTION_HEADING_RE = re.compile(r"^#{2,6}[ \t]+Round[ \t]+([0-9]+)\b")
 H2_RE = re.compile(r"^##[ \t]+(.+?)[ \t]*$")
 FINDING_RE = re.compile(r"^(t[0-9]+)_(?:code|test|gen)_f[0-9]+$")
 # AC 复验行（J2/J3）：`- AC-NNN：TICK-VALID|TICK-VOID，re_verified|trust_prior。<证据>`。
@@ -165,18 +167,27 @@ def is_separator_row(cells: list[str]) -> bool:
     return bool(cells) and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
 
 
-def _parse_disposition_rows(task_md: Path) -> tuple[dict[str, int], set[str]]:
-    """扫描 Review 处置表，返回 (status 统计, 已处置 finding 集合)。结构错误直接拒绝。"""
-    stats = dict.fromkeys(STATUSES, 0)
-    seen = set()
+def _parse_dispositions(task_md: Path) -> dict[str, str]:
+    """扫描 Review 处置表，返回 {finding_id: 最后一轮 status}。结构错误直接拒绝。
+
+    文档模型是多轮账本：`## Review 处置` 下每个 `### Round N` 各写一张表，同一
+    finding 可在后续轮再次记账（复核仍存在 / 已修 / 撤回），以最后一轮状态为准。
+    唯一性只在单轮内成立；跨轮重复是正常历史记录，不是数据损坏。
+    """
+    dispositions: dict[str, str] = {}
     fm = parse_front_matter(task_md)
     task_tid = fm.get("tid", "")
     if not re.fullmatch(r"t[0-9]+", task_tid):
         raise ReviewDataError(f"{task_md}: missing or invalid front matter tid")
 
     lines = extract_h2_lines(read(task_md), "## Review 处置")
+    round_seen: set[str] = set()
     index = 0
     while index < len(lines):
+        if ROUND_SECTION_HEADING_RE.match(lines[index]):
+            round_seen = set()
+            index += 1
+            continue
         header = table_cells(lines[index])
         if not header or "finding_id" not in header or "status" not in header:
             index += 1
@@ -213,8 +224,11 @@ def _parse_disposition_rows(task_md: Path) -> tuple[dict[str, int], set[str]]:
                 raise ReviewDataError(
                     f"finding_id {finding_id!r} 不属于 task {task_tid}"
                 )
-            if finding_id in seen:
-                raise ReviewDataError(f"finding_id 重复：{finding_id}")
+            if finding_id in round_seen:
+                raise ReviewDataError(
+                    f"同一轮处置表内 finding_id 重复：{finding_id}。"
+                    "同一 finding 可在后续轮的表里再次记账，但一张表内只写一行"
+                )
             if status not in STATUSES:
                 raise ReviewDataError(f"status 非法：{status!r}")
             if status == "遗留":
@@ -228,20 +242,22 @@ def _parse_disposition_rows(task_md: Path) -> tuple[dict[str, int], set[str]]:
                         f"status=遗留 的 {finding_id} fix_ref 非法：{fix_value!r}"
                         "（须 pNNN 或 follow-up tid）"
                     )
-            seen.add(finding_id)
-            stats[status] += 1
+            round_seen.add(finding_id)
+            dispositions[finding_id] = status
             index += 1
-    return stats, seen
+    return dispositions
 
 
 def disposition_stats(task_md: Path) -> dict[str, int]:
-    stats, _ = _parse_disposition_rows(task_md)
+    """按每个 finding 最后一轮的处置状态计数。"""
+    stats = dict.fromkeys(STATUSES, 0)
+    for status in _parse_dispositions(task_md).values():
+        stats[status] += 1
     return stats
 
 
 def disposed_findings(task_md: Path) -> set[str]:
-    _, seen = _parse_disposition_rows(task_md)
-    return seen
+    return set(_parse_dispositions(task_md))
 
 
 def reported_findings(task_tid: str, *paths: Path) -> set[str]:
@@ -404,7 +420,7 @@ def evaluate_review(
                 "no_spec" if expected is None else "ok")
     overall = ("INCOMPLETE" if "MISSING" in effective else
                "FAIL" if "FAIL" in effective else "PASS")
-    stats, disposed = _parse_disposition_rows(task_dir / PROGRESS_FILE)
+    disposed = disposed_findings(task_dir / PROGRESS_FILE)
     reported = reported_findings(fm.get("tid", ""), *reports)
     missing = sorted(reported - disposed)
     scopes = [reviewed_scope(report) for report in reports]
