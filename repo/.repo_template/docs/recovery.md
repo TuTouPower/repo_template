@@ -45,7 +45,7 @@
 
 ## 状态恢复与升级
 
-升级到单块门禁策略前，须人工收敛 `docs/blueprint/testing.md` 中各门禁章节的 bash/sh 块，步骤见[同步规程](sync.md)「testing.md 单块门禁迁移」。该文件由消费仓维护，同步不自动覆盖。若 start、preflight、finish 或 apply 报多块错误，先按迁移步骤修正文档；同步失败还须核对持久事务和实际 diff，必要时按同步恢复流程 rollback。`--skip-tests` 不绕过策略校验。
+升级到单块门禁策略前，须人工收敛 `docs/blueprint/testing.md` 中各门禁章节的 bash/sh 块，步骤见[同步规程](sync.md)「testing.md 单块门禁迁移」。该文件由消费仓维护，同步不自动覆盖。若 start、preflight、finish 或 apply 报多块错误，先按迁移步骤修正文档；同步失败还须核对持久事务和实际 diff，若 `transaction status` 显示未提交 `applied` 事务或半写入现场，先按同步恢复流程 rollback。`--skip-tests` 不绕过策略校验。
 
 各 task worktree 私有 Git 目录的 `repo-task-execution.json` 留存原 reserve identity，ledger 丢失时用于 fail-closed 诊断，不代替 ledger、不入库。
 

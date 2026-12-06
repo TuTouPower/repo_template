@@ -1,6 +1,8 @@
 # 实施审阅处置（074de1e..1b090f6）
 
-评估对象：`.scratch/review_impl_20261110.md`。本文件记录逐条核对、结论与实施状态。消费仓仅只读核对，本轮只改工厂仓。
+> **记录时间**：`2026-11-10T13:26:02+08:00`。后续演进：下表 B4 涉及的 `privacy-audit` 已于 [`../../decision_log.md`](../../decision_log.md) L79 移除；B5 所述编号已归入 `decision_log.md` L72–L77；独立 `migrate` 子命令已收敛进单事务 `repo_sync.py apply`（见 [`../../../repo/.repo_template/docs/sync.md`](../../../repo/.repo_template/docs/sync.md)）。
+
+评估对象：[`review.md`](review.md)（原 `.scratch/review_impl_20261110.md`）。本文件记录逐条核对、结论与实施状态。消费仓仅只读核对，本轮只改工厂仓。
 
 ## 结论总表
 

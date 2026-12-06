@@ -1,11 +1,13 @@
 # 四线合并审阅处置
 
+> **后续状态演进（`2026-11-12` 标注）**：下文第 14 项与 F14 涉及的路径隐私门禁及 `privacy-audit` 已于 commit `fda80eb`（[`../../decision_log.md`](../../decision_log.md) L79）整体移除。
+
 - 评估时间：2026-11-10T03:30:04+08:00。
 - 代码基线：`1471b132031d80e3cc0c041ff6430ef47e8ff919`，评估开始时工作区干净。
 - 来源：[四线合并审阅报告原文](combined.md)。原文未修改；下文「第 n 项」按原文出现顺序编号 1–41。
 - 本文状态：处置裁决与实施方案。F01–F14 已于 2026-11-10 实施并合入 main；工厂全量 `1610 passed, 1 skipped`。各包实现与验证记录见 git 历史及本文件验收项。
 - 用户裁决：第 8 项选「维持现状，只修措辞」；第 14 项采用评估建议；第 33 项不做。其余项为技术裁决。
-- 文档边界：现行契约仍以 `repo/AGENTS.md`、`repo/.repo_template/docs/`、`repo/docs/blueprint/` 为准；跨文档治理状态见 [decision_log.md](../../decision_log.md) L69–L71。
+- 文档边界：现行契约仍以 `repo/AGENTS.md`、`repo/.repo_template/docs/`、`repo/docs/blueprint/` 为准；跨文档治理状态见 [decision_log.md](../../decision_log.md) L69–L71、L79。
 
 ## 最终结论
 

@@ -87,12 +87,32 @@ def test_format_rejects_blacklist(repo):
         "docs/./archive/keep.md",
         "docs/archive/../archive/keep.md",
         "docs/pending/../archive/keep.md",
+        "factory_docs/reviews/r1.md",
+        "factory_docs/reflections/f1.md",
+        "factory_docs/audits/a1.md",
+        "Factory_Docs/REVIEWS/r1.md",
     ],
 )
 def test_format_rejects_blacklist_prefix_bypass(repo, bypass):
-    """先 resolve 再判定黑名单：./、../ 与绝对路径都不得绕过（DS L255）。"""
+    """先 resolve 再判定黑名单：./、../、大小写变体与工厂历史证据目录均不得绕过（DS L255）。"""
     with pytest.raises(mdf.MdFormatError, match="黑名单"):
         mdf.format_paths([bypass], repo=RepoContext.for_root(repo))
+
+
+def test_collect_all_excludes_factory_evidence_dirs(repo):
+    for sub in ("archive", "reviews", "reflections", "audits"):
+        target = repo / "factory_docs" / sub / "note.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("historical\n", encoding="utf-8")
+    (repo / "factory_docs" / "README.md").write_text("# factory\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "add factory docs")
+    rels = mdf.collect_all(repo=RepoContext.for_root(repo))
+    assert "factory_docs/README.md" in rels
+    assert not any(
+        rel.startswith(("factory_docs/archive/", "factory_docs/reviews/", "factory_docs/reflections/", "factory_docs/audits/"))
+        for rel in rels
+    )
 
 
 def test_format_rejects_absolute_blacklist_path(repo):

@@ -27,9 +27,16 @@ from pathlib import Path
 from repo_task.context import RepoContext
 from repo_task.git_ops import controlled_git_env
 
-# 黑名单：不格式化的已跟踪 md（方案 B）。判定按路径段 casefold 比较，
-# macOS/NTFS 大小写不敏感文件系统上 Docs/ARCHIVE 不得绕过。
-BLACKLIST_PREFIXES = ("docs/archive/", ".scratch/")
+# 黑名单：不格式化的已跟踪历史证据目录与草稿目录（方案 B）。判定按路径段 casefold 比较，
+# macOS/NTFS 大小写不敏感文件系统上 Docs/ARCHIVE 等变体不得绕过。
+BLACKLIST_PREFIXES = (
+    "docs/archive/",
+    ".scratch/",
+    "factory_docs/archive/",
+    "factory_docs/reviews/",
+    "factory_docs/reflections/",
+    "factory_docs/audits/",
+)
 
 
 class MdFormatError(Exception):
@@ -63,12 +70,8 @@ def _canonical_rel(rel: str, *, repo: RepoContext) -> str:
 
 def _is_blacklisted(rel: str, *, repo: RepoContext) -> bool:
     canon = _canonical_rel(rel, repo=repo)
-    parts = [segment.casefold() for segment in canon.split("/")]
-    if len(parts) >= 2 and parts[0] == "docs" and parts[1] == "archive":
-        return True
-    if parts and parts[0] == ".scratch":
-        return True
-    return canon.startswith(BLACKLIST_PREFIXES)
+    folded = "/".join(segment.casefold() for segment in canon.split("/")) + "/"
+    return any(folded.startswith(prefix) for prefix in BLACKLIST_PREFIXES)
 
 
 def _is_staging_tmp(rel: str) -> bool:

@@ -17,7 +17,7 @@
 
     目标必须不存在或为空；已有 `core.hooksPath` 时默认不覆盖（确需覆盖时在目标仓显式运行 `repo_sync.py install-hooks --force`），按命令输出的 husky/lefthook 片段人工接入，此时 `install-hooks` 退出码为 2（0 已安装、1 错误、2 未安装需人工接入）；bootstrap 遇退出码 2 会继续完成其余步骤并输出未完成提示。失败即停止，按输出检查现场或删除目标重来。
 
-2. 替换本文件与 `AGENTS.md` 项目区介绍。
+2. 替换本文件与 `AGENTS.md` 项目区介绍（Claude Code 默认只自动加载 `CLAUDE.md`；若宿主全局未配置读取 `AGENTS.md`，可在消费仓根自建 `CLAUDE.md` 引入 `@AGENTS.md`）。
 
 3. 保持软链：`.claude/skills/*` 与 `.agents/skills/*` 指向 `.repo_template/skills/*`。
 
@@ -41,6 +41,8 @@
 - 模板同步、升级与降级：[`.repo_template/docs/sync.md`](.repo_template/docs/sync.md)
 - 项目约定：[`docs/blueprint/conventions.md`](docs/blueprint/conventions.md)
 - 测试方法：[`docs/blueprint/testing.md`](docs/blueprint/testing.md)
+
+在消费仓根查看工具链子命令（需 Python 3.15.2+）：
 
 ```bash
 python3 .repo_template/scripts/task.py --help

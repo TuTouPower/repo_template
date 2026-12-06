@@ -1,6 +1,8 @@
 # 实施审阅意见（基线 1b090f6）
 
-审阅对象：`docs_repo/plans/plan_state_ownership_and_workflow.md` 的工厂实施（`074de1e..1b090f6`）。
+> **阅读说明（`2026-11-10T13:26:02+08:00` 收录）**：本文保留实施阶段的原始评审意见，逐条采纳与提交记录见 [`adoption.md`](adoption.md) 及 [`../../decision_log.md`](../../decision_log.md) L72–L77。
+
+审阅对象：当时 `plan_state_ownership_and_workflow.md` 的工厂实施（`074de1e..1b090f6`）。
 证据来自读代码与对本机 12 个消费仓的只读核对。全量 `1529 passed, 1 skipped` 已通过，以下问题都在现有 fixture 之外。
 编号用于处置回复，请逐条给出：采纳 / 拒绝 / 需用户决策，附理由；结论前先自行核对代码与证据。
 

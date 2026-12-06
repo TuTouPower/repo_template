@@ -1,5 +1,7 @@
 # 本路模型标识
 
+> **阅读说明（`2026-11-04T07:50:16+08:00` 收录）**：本文保留宏观改造合并 diff 的原始评审快照；文中提及的「证据 commit（D2）」随后已在同目录 [`adoption.md`](adoption.md) D01 及 [`../../decision_log.md`](../../decision_log.md) L53 撤销。正文不作为现行规则。
+
 Muse Spark (muse-spark-1.3-contributor)
 
 # 审阅范围

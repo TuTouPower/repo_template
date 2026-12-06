@@ -1,5 +1,7 @@
 # 审阅结果决策
 
+> **记录时间**：`2026-11-10T20:43:01+08:00`。本文保留状态收口后的深度审阅采纳裁决；现行契约见 [`../../../repo/AGENTS.md`](../../../repo/AGENTS.md) 与 [`../../../repo/.repo_template/docs/sync.md`](../../../repo/.repo_template/docs/sync.md)，跨文档状态见 [`../../decision_log.md`](../../decision_log.md)。
+
 ## 目录
 
 factory_docs/reviews/review_20261110_203124

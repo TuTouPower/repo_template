@@ -1,8 +1,10 @@
 # Intensive Review：状态所有权收口与工作流换代（1471b13..947665a9）
 
+> **阅读说明（`2026-11-10T20:32:21+08:00` 收录）**：本文保留当时合并审阅原文，采纳处置见 [`adoption_decision.md`](adoption_decision.md)；文中提及的 `commit-msg` 隐私检查随后已于 [`../../decision_log.md`](../../decision_log.md) L79 移除。
+
 ## 范围与方法
 
-- 起止 commit：`1471b132031d80e3cc0c041ff6430ef47e8ff919`（上次审阅止点）→ `947665a9ecc1cb4053279b5cb4fef7abbfac9253`（当前 HEAD，2026-11-10 17:57:50 +0800）。已核实 1471b13 是 HEAD 的祖先。
+- 起止 commit：`1471b132031d80e3cc0c041ff6430ef47e8ff919`（上次审阅止点）→ `947665a9ecc1cb4053279b5cb4fef7abbfac9253`（当前 HEAD，`2026-11-10T17:57:50+08:00`）。已核实 1471b13 是 HEAD 的祖先。
 - 规模（`git diff --stat` 实数）：90 个提交、250 个文件、+14296/−7197。
 - 主线：F01–F14 审阅修复、G1–G7/WP6 收口、状态所有权收口（运行态迁出工作区到 Git common dir）、specs_index 退役、AGENTS 两区协议、.gitignore 托管块、repo_hygiene 退役、docs_repo 改名 factory_docs、factory_tests 按主题拆分。
 - 方法：按主题通读全部 diff（脚本、hooks、契约测试、消费侧模板与文档、factory_docs），每处按「改动目的 → 是否符合目的 → 漏洞/不一致/风险」核对；关键结论均回到 HEAD 源码定点复核（文件:行见正文）。

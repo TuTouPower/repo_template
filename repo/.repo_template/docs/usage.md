@@ -107,7 +107,7 @@ review 指纹绑定实际交付内容（包含当前 task 的 spec、新文件�
 
 ## 数据迁移
 
-消费仓旧布局与旧 schema 升级、各类型迁移命令及维护窗口规程统一见 [sync.md](sync.md)「数据迁移」。
+消费仓旧布局与旧 schema 升级、各类型内置迁移及事务规程统一见 [sync.md](sync.md)「apply 内置迁移」。
 
 Git 原生 integrate 的内容校验依赖 `git merge-tree --write-tree --name-only`，最低要求 Git 2.38；工具会在执行 `git merge --no-commit` 前检查，版本不足时不会留下 pending merge。
 
@@ -138,7 +138,7 @@ python3 .repo_template/scripts/repo_state.py --help  # 完整工作树 vs baseli
 |系统|macOS、Linux 的 POSIX/Bash 路径；WSL/Git Bash 须自行验证软链与 shell，原生 Windows 全流程未验证|
 |基础工具|Python 3.15.2+、Git 2.38+、pytest、Bash；Markdown 使用 md_kx（发行名 md-kx）|
 |工厂测试|Node 22；工厂全量 pytest，消费默认 contract 不运行全部 Git 集成场景|
-|Claude|依赖用户 `/` 入口、文件读取与工具权限；使用 disable-model-invocation 和内部 user-invocable=false|
+|Claude|原生加载 `CLAUDE.md`，须由宿主全局配置加载 `AGENTS.md` 或在消费仓根自建 `CLAUDE.md` 引入 `@AGENTS.md`；依赖用户 `/` 入口、文件读取与工具权限；使用 disable-model-invocation 和内部 user-invocable=false|
 |Kimi Code|使用显式入口与文件读取；原生 Skill 禁用字段兼容性须按安装版本实测|
 |OpenCode|使用 metadata.opencode/autoinvoke=false，公开命令由 link-skills 生成；不依赖 v2 兼容别名|
 |可选能力|后台子代理不支持时顺序执行；goal 仅宿主支持时使用；hooks 需显式 install-hooks|

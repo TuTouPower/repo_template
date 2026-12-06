@@ -1,9 +1,11 @@
 # 宏观审阅与改进方案：工作流、目录、分发与工厂治理
 
+> **后续状态演进（`2026-11-12` 标注）**：下文 S4（状态收口）、S5（两区协议与所有权）、S6（取消 specs 归档、ADR 拆分、reviews 上限与 `repo-hygiene` 退役）、S7（关联 spec 与 `finish` 不重复测）、S8（`task-integrate` 公开、`task-combine` 更名、`export --bootstrap`、`healthcheck`）与 S9（产物文档去历史化、`factory_tests/` 分目录、`factory_docs/` 更名）随后已裁决落地，详见 [`../decision_log.md`](../decision_log.md) L72–L78；路径隐私机制后于 L79 移除。下文保留当时宏观审阅原貌。
+
 - 审阅时间：2026-11-10T08:36:12+08:00。
 - 代码基线：`7dcb9193e59197a3c6b27139b483e1349920f8b3`，审阅期间工作区干净。文件阅读主要发生在 `1081146`；其后 6 个 commit 经 diff 核对不影响下文结论，量化数据均按基线重测。
 - 审阅方：Claude（Fable 5）。应用户要求从宏观设计角度审阅，不评估代码细节。
-- 本文状态：审阅意见与改进提议。第 4–6 节的全部提议**未裁决、未实施**。裁决后在 [decision_log.md](../decision_log.md) 加行，本文不承载裁决状态。
+- 当时状态：审阅意见与改进提议（审阅时第 4–6 节尚未裁决实施）。裁决记录见 [decision_log.md](../decision_log.md)。
 - 复核修订：2026-11-10T09:02:32+08:00。依据独立复核补充 S1 现状/目标口径与预算拆分、S3 阶段一耦合、S4 状态迁移、S6 两阶段拆分、S7 门禁配置保护；按现场校正在途 worktree 数量。修订不改变原文的总体判断。
 - 文档边界：现行契约仍以 `repo/AGENTS.md`、`repo/.repo_template/docs/`、`repo/docs/blueprint/` 为准。
 - 证据边界：
@@ -31,7 +33,7 @@
 |工具链脚本|22,182 行；其中 `template_sync/` 4,954 行，迁移相关 6 个模块 2,358 行|`git ls-files` 加 `wc -l`|
 |同口径历史值|14,852 行（消费仓内 `988fd06` 的副本）|同上|
 |产物树|197 个文件，约 1.45MB；契约测试 6,584 行|`git ls-files repo`|
-|CLI 面|`task.py` 32 个子命令（[11-04 宏观方案](../archive/plan_macro_overhaul_2026_11.md)记录 26 个）；skill 16 个|`task.py --help`、`registry.json`|
+|CLI 面|`task.py` 32 个子命令（11-04 宏观方案 `plan_macro_overhaul_2026_11.md` 记录 26 个，详见 [`decision_log.md`](../decision_log.md) L40–L52）；skill 16 个|`task.py --help`、`registry.json`|
 |常驻文档|`usage.md` 26.4KB（宏观方案记录拆分前 22.8KB、拆分后 17.1KB）；`architecture.md` 13.3KB（宏观方案记录 6.6KB）|`wc -c`|
 |提交构成|共 531 个 commit，无 tag；2026-11-04 起 183 个，其中 78 个 `fix`|`git log`、`git tag`|
 |工厂测试|59 个测试文件，21,481 行；全量 `1610 passed, 1 skipped`（宏观方案记录 691）|`wc -l`；结果引自 adoption.md|

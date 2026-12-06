@@ -1,6 +1,8 @@
 # agent_rank 隔离迁移演练
 
-- 日期：2026-11-10T12:25+08:00
+> **阅读说明（2026-11-10T12:26:26+08:00 收录；2026-11-11T05:05:09+08:00 修订）**：本文保留状态收口阶段的隔离迁移演练过程与当时结论。后续独立 `migrate` 子命令已收敛进单事务 `repo_sync.py apply`（见 [`../../repo/.repo_template/docs/sync.md`](../../repo/.repo_template/docs/sync.md)），治理裁决见 [`../decision_log.md`](../decision_log.md) L71–L77。
+
+- 日期：`2026-11-10T12:25:00+08:00`
 - 来源：`repo_template_wt_pilot_agent_rank`，分支 `pilot/agent-rank`，commit `53eabd2093187fc3318e3230b28fcc7c1ce9f93f`
 - 目标：只读演练 `/Users/karson/kar/code/agent_rank` 的数据迁移，不修改原仓、不提交原仓。
 - 临时副本根：`/var/folders/gy/lhhdcfps1r9426vydlnn1gnc0000gn/T/tmp.3uD6lZQ7hi`（`mktemp -d`，未放在 `~/kar/code`）
@@ -140,7 +142,7 @@ mv .git/repo_template/sync_transaction \
 
 ## 修复后复跑
 
-- 日期：2026-11-10T13:05+08:00
+- 日期：`2026-11-10T13:05:00+08:00`
 - 来源：`repo_template_wt_pilot_agent_rank_rerun`，分支 `pilot/agent-rank-rerun`，commit `052c475f9fdfc394765855323898f47de63ea8a5`（含修复 `791dcbb`）
 - 临时副本根：`/var/folders/gy/lhhdcfps1r9426vydlnn1gnc0000gn/T/agent_rank_rerun.pDAqKC`（`mktemp -d`，未放在 `~/kar/code`）
 - 原仓仍只读：HEAD `1db997807a75f4b38a3f9b8673c07a63904177dc`、`git status --short` 空、仅主 worktree、`core.hooksPath=.repo_template/hooks`；无 `entity_schema.json`、无 `.git/repo_template/`，`.scratch/repo_sync_rollback/transaction.json` 仍为 `applied`。

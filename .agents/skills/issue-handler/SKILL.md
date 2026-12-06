@@ -1,20 +1,23 @@
 ---
 name: issue-handler
-description: 模板仓（工厂仓）处理 GitHub 上报的模板问题。优先读取远程 GitHub Issues，必要时回退扫描消费仓本地交接报告；复现并定位根因，向用户报告问题分析与修复计划，批准后改 repo/ 产物树内的模板文件执行修复并跑测试。当有模板仓 GitHub issue、消费仓上报或用户让「处理/修复模板仓 issue」时调用。仅在模板仓本体运行，不进消费仓产物。
+description: 模板仓（工厂仓）处理 GitHub 上报的模板问题。优先读取远程 GitHub Issues，gh 不可用或未登录时回退扫描消费仓本地交接报告；复现并定位根因，向用户报告问题分析与修复计划，批准后改 repo/ 产物树内的模板文件执行修复并跑测试。仅限用户在模板仓本体显式调用，不进消费仓产物。
+disable-model-invocation: true
+metadata:
+  opencode/autoinvoke: "false"
 ---
 
 # issue-handler
 
 模板仓（工厂仓）的**实现方** skill：消费仓 agent 通过 `template-issue-report` 写交接报告（只描述现象与期望），本 skill 接手——复现、定位根因、定方案、执行修复。
 
-**本 skill 只在模板仓本体（工厂仓，cwd = `repo_template` 工厂根）运行**。它是工厂仓私有工具，不进 `repo/` 产物，不随模板分发到消费仓。
+**本 skill 只在模板仓本体（工厂仓，cwd = `repo_template` 工厂根）由用户显式调用运行**。它是工厂仓私有工具，不进 `repo/` 产物，不随模板分发到消费仓。
 
 ## 分工对照
 
-| 角色 | skill | 职责 |
-| --- | --- | --- |
-| 需求方 | 消费仓 `template-issue-report` | 观察现象、写报告，不定位根因、不给方案 |
-| 实现方 | 本 skill（模板仓） | 复现、读实现、定位根因、报告计划、修复 |
+|角色|skill|职责|
+|---|---|---|
+|需求方|消费仓 `template-issue-report`|观察现象、写报告，不定位根因、不给方案|
+|实现方|本 skill（模板仓）|复现、读实现、定位根因、报告计划、修复|
 
 消费仓报告只到「期望行为」为止；根因与方案由本 skill 补全。GitHub Issue 是主交接渠道，本地 `.scratch/repo_template_issues/` 仅作离线回退和复现补充。
 
@@ -29,7 +32,7 @@ description: 模板仓（工厂仓）处理 GitHub 上报的模板问题。优�
 
 ### 1. 扫描远程 GitHub Issues（主入口）
 
-先确认模板仓远程地址和 `gh` 登录状态：
+在工厂仓根确认模板仓远程地址和 `gh` 登录状态（`<owner>/<repo>` 取 `git remote get-url origin` 对应的 GitHub 仓库标识）：
 
 ```bash
 git remote get-url origin
@@ -44,14 +47,17 @@ gh issue list --repo <owner>/<repo> --state open --limit 50 --json number,title,
 
 ### 1.1 GitHub 不可用时回退本地报告
 
-仅当 `gh` 不可用、未登录，或用户明确要求核对本地交接时，才扫描消费仓本地报告：
+仅当 `gh` 不可用、未登录，或用户明确要求核对本地交接时，才扫描消费仓本地报告。运行前由用户或当前会话通过环境变量 `REPO_TEMPLATE_CONSUMERS_DIR` 指定本机存放各消费仓的父目录绝对路径（未设置则退出提示，不硬编码个人目录）：
 
 ```bash
-python3 - <<'PY'
-import pathlib, re
+REPO_TEMPLATE_CONSUMERS_DIR="<消费仓父目录绝对路径>" python3 - <<'PY'
+import os, pathlib, re, sys
+raw_dir = os.environ.get("REPO_TEMPLATE_CONSUMERS_DIR", "").strip()
+if not raw_dir or raw_dir.startswith("<"):
+    sys.exit("请设置 REPO_TEMPLATE_CONSUMERS_DIR 为本机消费仓父目录绝对路径")
 valid = re.compile(r"^https://github\.com/[^/\s]+/[^/\s]+/issues/[1-9][0-9]*$")
 files = []
-for p in pathlib.Path("~/kar/code").expanduser().glob("*/.scratch/repo_template_issues/*.md"):
+for p in pathlib.Path(raw_dir).expanduser().glob("*/.scratch/repo_template_issues/*.md"):
     if not p.is_file() or p.name.endswith(".issue.md"):
         continue
     parts = p.read_text(encoding="utf-8", errors="replace").split("---", 2)
@@ -67,11 +73,11 @@ for p in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True):
 PY
 ```
 
-只列未发布（`issue` 字段为空或格式非法）的完整版，已发布报告跳过；读取不带 `.issue.md` 的文件。列清单（路径 + 修改时间），已含「## 处理结果」段的报告默认跳过。未发布报告 3 天未修改可能被 `repo-cleanup` 清理，处理前先核对。若 GitHub 和本地同时存在，以 GitHub Issue 为准，本地文件只用于补充复现上下文。
+只列未发布（`issue` 字段为空或格式非法）的完整版，已发布报告跳过；读取不带 `.issue.md` 的文件。列清单（路径 + 修改时间），已含「## 处理结果」段的报告默认跳过。未发布报告 3 天未修改会被 `repo-cleanup` 清理，处理前先核对。若 GitHub 和本地同时存在，以 GitHub Issue 为准，本地文件只用于补充复现上下文。
 
 ### 2. 读 Issue / 报告
 
-理解：分类（`bug` / `需求`）、问题概述、现象（触发操作 + 报错原文）、涉及模板仓组成部分、期望行为。GitHub Issue 正文优先；必要时读取对应消费仓本地完整版补充真实路径和状态。
+理解：分类（`bug` / `需求`）、问题概述、现象（触发操作 + 报错原文）、涉及模板仓组成部分、期望行为。GitHub Issue 正文优先；仅当脱敏正文缺少复现所需真实路径或状态细节且用户已提供消费仓路径时，读取对应消费仓本地完整版补充。
 
 ### 3. 复现
 
@@ -99,11 +105,13 @@ PY
 
 ### 7. 验证
 
+在工厂根运行（前置：Python 3.15.2+，PATH 中有 `pytest`、`pytest-xdist` 与 `md_kx`）：
+
 ```bash
 pytest repo/.repo_template/tests factory_tests -q -n auto -p no:cacheprovider --basetemp "$TMPDIR/repo_template_basetemp"
 ```
 
-全量耗时本机 2 worker 实测 7 分 17 秒（需 pytest-xdist；worker 数依机器与负载变化），`--basetemp` 用系统临时目录下的固定路径 `"$TMPDIR/repo_template_basetemp"`，pytest 每次运行前清空，跨运行不累积；不用仓内 `.scratch/`。需要保留失败现场时临时改用 `$(mktemp -d)`。需要快速信号时先跑契约子集 `pytest repo/.repo_template/tests -q -m contract`。失败 → 修到绿，不提交。
+`--basetemp` 用系统临时目录下的固定路径 `"$TMPDIR/repo_template_basetemp"`，pytest 每次运行前清空，跨运行不累积；不用仓内 `.scratch/`。需要保留失败现场时临时改用 `$(mktemp -d)`。需要快速信号时先跑契约子集 `pytest repo/.repo_template/tests -q -m contract`。改动 Markdown 时一并运行 `python3 repo/.repo_template/scripts/md_format.py --root repo --all --check` 与 `python3 repo/.repo_template/scripts/md_format.py --root . --all --check`。失败 → 修到绿，不提交。
 
 ### 8. 回执
 

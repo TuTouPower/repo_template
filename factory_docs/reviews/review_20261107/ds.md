@@ -1,3 +1,7 @@
+# DeepSeek 审阅意见（2026-11-07）
+
+> **阅读说明（`2026-11-07T14:12:41+08:00` 收录）**：本文保留原始评审摘录，处置见 [`adoption.md`](adoption.md) 及 [`../../decision_log.md`](../../decision_log.md)（其中路径隐私门禁已于 L79 移除）。
+
 1. 中高 baseline 解析重复实现且已分歧
 render_review_prompts.py:163-188 硬编码分支名 main，而 git_ops.default_branch() 支持 origin/HEAD、init.defaultBranch、master 探测，store.load_task_backlog_baseline() 也走 default_branch()。默认分支非 main 的消费仓中，契约 drift 基线会退化为 diff_anchor，主干 backlog 权威读取失败，drift 检查静默跳过。另外这里用 "status: backlog" in stdout 子串判断，与 store 的 front matter 解析严格性不一致。建议复用 store 的解析逻辑，消除第二真相源。
 2. 中 宽泛吞掉 TaskDataError
