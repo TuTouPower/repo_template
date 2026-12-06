@@ -75,7 +75,7 @@ def test_finish_is_rejected_outside_the_task_worktree(git_repo):
     )
 
     assert primary.returncode != 0
-    assert "status=backlog" in primary.stderr
+    assert "status=todo" in primary.stderr
 
 
 def test_done_in_active_dir_is_not_executable_and_listed_as_done(git_repo):
@@ -512,7 +512,7 @@ def test_auto_conflict_resolution_preserves_conflict_when_main_edits_definition_
 
 def test_auto_conflict_resolution_accepts_authorized_review_upgrade_and_limits(git_repo):
     """A06：分支经授权执行 review-upgrade 与 limits 调大时，三方比较认可合法演进。"""
-    from repo_task.integration import _is_pure_backlog_to_done_member_conflict
+    from repo_task.integration import _is_pure_todo_to_done_member_conflict
 
     first, first_branch, _ = _prepare_done(git_repo, "t001", "alpha")
     _cleanup(git_repo, "t001", first)
@@ -543,7 +543,7 @@ def test_auto_conflict_resolution_accepts_authorized_review_upgrade_and_limits(g
         git_repo, "run-close", "t004", "--owner-id", OWNER, "--result", "done"
     ).returncode == 0
 
-    assert _is_pure_backlog_to_done_member_conflict(
+    assert _is_pure_todo_to_done_member_conflict(
         "t004_delta", ["t001_alpha", "t004_delta"], "docs/tasks/t004_delta/progress.md",
         repo=RepoContext.for_root(git_repo),
     )

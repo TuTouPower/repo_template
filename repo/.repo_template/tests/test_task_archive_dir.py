@@ -1,7 +1,7 @@
 """task.py 目录扫描与原位状态一致性。
 
 通过 monkeypatch 把 task.py 全局路径指向 tmp_path 下临时目录，
-不依赖真实仓库结构、不触发 git。task 状态（backlog/active/done/dropped）
+不依赖真实仓库结构、不触发 git。task 状态（todo/active/done/dropped）
 原位表达在 docs/tasks/，不迁入 archive。
 """
 import json
@@ -35,7 +35,7 @@ def fake_repo(tmp_path):
     # 模板目录必须含 progress.md，scan_tasks 跳过 task_template/
     write_front_matter(
         template / "progress.md",
-        {"tid": "t000", "slug": "example", "status": "backlog"},
+        {"tid": "t000", "slug": "example", "status": "todo"},
         "模板正文\n",
     )
     return tmp_path
@@ -87,7 +87,7 @@ def test_scan_finds_done_and_dropped_tasks(fake_repo, repo_ctx):
 
 
 def test_scan_rejects_invalid_tid(fake_repo, repo_ctx):
-    _make_task(repo_ctx.tasks_dir, "x99", "bad", "backlog")
+    _make_task(repo_ctx.tasks_dir, "x99", "bad", "todo")
     with pytest.raises(TaskDataError, match="tid 非法"):
         scan_tasks(repo=repo_ctx)
 
@@ -97,7 +97,7 @@ def test_scan_rejects_dirname_mismatch(fake_repo, repo_ctx):
     d.mkdir()
     write_front_matter(
         d / "progress.md",
-        {"tid": "t003", "slug": "right", "status": "backlog"},
+        {"tid": "t003", "slug": "right", "status": "todo"},
         "x\n",
     )
     with pytest.raises(TaskDataError, match="目录名与 front matter 不符"):
@@ -111,13 +111,13 @@ def test_scan_rejects_invalid_status(fake_repo, repo_ctx):
 
 
 def test_scan_all_valid_statuses_in_tasks_dir(fake_repo, repo_ctx):
-    _make_task(repo_ctx.tasks_dir, "t001", "a", "backlog")
+    _make_task(repo_ctx.tasks_dir, "t001", "a", "todo")
     _make_task(repo_ctx.tasks_dir, "t002", "b", "active")
     _make_task(repo_ctx.tasks_dir, "t003", "c", "done")
     _make_task(repo_ctx.tasks_dir, "t004", "d", "dropped")
     rows = scan_tasks(repo=repo_ctx)
     assert [(r["tid"], r["status"]) for r in rows] == [
-        ("t001", "backlog"), ("t002", "active"), ("t003", "done"), ("t004", "dropped")
+        ("t001", "todo"), ("t002", "active"), ("t003", "done"), ("t004", "dropped")
     ]
 
 
@@ -138,7 +138,7 @@ def test_scan_accepts_dropped_in_tasks_dir(fake_repo, repo_ctx):
 
 
 def test_scan_detects_dup_tid(fake_repo, repo_ctx):
-    _make_task(repo_ctx.tasks_dir, "t006", "eps", "backlog")
+    _make_task(repo_ctx.tasks_dir, "t006", "eps", "todo")
     d = repo_ctx.tasks_dir / "t006_dup"
     d.mkdir()
     write_front_matter(
@@ -151,9 +151,9 @@ def test_scan_detects_dup_tid(fake_repo, repo_ctx):
 
 
 def test_scan_orders_by_tid_numerically(fake_repo, repo_ctx):
-    _make_task(repo_ctx.tasks_dir, "t010", "ten", "backlog")
-    _make_task(repo_ctx.tasks_dir, "t002", "two", "backlog")
-    _make_task(repo_ctx.tasks_dir, "t100", "hundred", "backlog")
+    _make_task(repo_ctx.tasks_dir, "t010", "ten", "todo")
+    _make_task(repo_ctx.tasks_dir, "t002", "two", "todo")
+    _make_task(repo_ctx.tasks_dir, "t100", "hundred", "todo")
     rows = scan_tasks(repo=repo_ctx)
     tids = [r["tid"] for r in rows]
     assert tids == ["t002", "t010", "t100"]
@@ -255,7 +255,7 @@ def test_list_is_readonly_and_never_writes_index(fake_repo, repo_ctx, capsys):
     """A14：task 文件是唯一权威；list 只读，不生成任何派生索引文件（DS L294）。"""
     import argparse
 
-    _make_task(repo_ctx.tasks_dir, "t001", "alpha", "backlog")
+    _make_task(repo_ctx.tasks_dir, "t001", "alpha", "todo")
     before = _docs_snapshot(fake_repo)
     lifecycle.cmd_list(argparse.Namespace(status=None, ref=None, json=False, repo=repo_ctx))
     capsys.readouterr()
@@ -268,7 +268,7 @@ def test_list_json_exports_to_stdout_without_writing(fake_repo, repo_ctx, capsys
     """A14：机器可读导出只到 stdout，不落盘（DS L294）。"""
     import argparse
 
-    _make_task(repo_ctx.tasks_dir, "t001", "alpha", "backlog")
+    _make_task(repo_ctx.tasks_dir, "t001", "alpha", "todo")
     before = _docs_snapshot(fake_repo)
     lifecycle.cmd_list(argparse.Namespace(status=None, ref=None, json=True, repo=repo_ctx))
     payload = json.loads(capsys.readouterr().out)
@@ -289,7 +289,7 @@ def test_purge_tombstone_cleanup_failure_warns_and_completes_purge(fake_repo, re
 
     monkeypatch.setattr("repo_task.locks.git_common_lock", noop_lock)
 
-    d = _make_task(repo_ctx.tasks_dir, "t001", "alpha", "backlog")
+    d = _make_task(repo_ctx.tasks_dir, "t001", "alpha", "todo")
     monkeypatch.setattr(lifecycle, "require_primary_worktree", lambda **kwargs: None)
     monkeypatch.setattr(lifecycle, "task_schedule_references", lambda tid, **kwargs: [])
     monkeypatch.setattr(lifecycle, "tracked_anywhere", lambda p, **kwargs: False)
@@ -326,7 +326,7 @@ def test_purge_audit_failure_restores_directory(fake_repo, repo_ctx, monkeypatch
 
     monkeypatch.setattr("repo_task.locks.git_common_lock", noop_lock)
 
-    d = _make_task(repo_ctx.tasks_dir, "t001", "alpha", "backlog")
+    d = _make_task(repo_ctx.tasks_dir, "t001", "alpha", "todo")
 
     monkeypatch.setattr(lifecycle, "require_primary_worktree", lambda **kwargs: None)
     monkeypatch.setattr(lifecycle, "task_schedule_references", lambda tid, **kwargs: [])

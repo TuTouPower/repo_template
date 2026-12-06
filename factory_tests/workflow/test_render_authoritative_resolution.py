@@ -72,11 +72,11 @@ def test_render_cli_resolves_active_task_from_main_cwd(render_repo):
         assert "落点仓库校验失败" not in prompt
 
 
-def test_render_cli_rejects_stale_backlog_copy(render_repo):
-    """backlog 主仓副本不是执行期权威：明确拒绝且提示滞后快照。"""
+def test_render_cli_rejects_stale_todo_copy(render_repo):
+    """todo 主仓副本不是执行期权威：明确拒绝且提示滞后快照。"""
     result = _render_cli(render_repo, "t001")
     assert result.returncode != 0
-    assert "无登记 worktree" in result.stderr or "backlog" in result.stderr
+    assert "无登记 worktree" in result.stderr or "todo" in result.stderr
 
 
 def test_render_cli_allows_done_task_for_review_repair(render_repo):

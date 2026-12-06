@@ -272,7 +272,7 @@ def reserve_attempt(
     # reserve 在 start 前执行会在 start 失败时留下无 worktree 的 running 记录，
     # 阻塞该 tid 后续执行。effective 状态（登记 worktree / 未合并分支 / main）为
     # active 即表示 start 已发生且 worktree 已登记——start 只写 worktree 副本，
-    # main 视角恒为 backlog，不能用 scan_tasks()。
+    # main 视角恒为 todo，不能用 scan_tasks()。
     worktree = None
     if repo.tasks_dir.is_dir():
         from .store import discover_effective_tasks

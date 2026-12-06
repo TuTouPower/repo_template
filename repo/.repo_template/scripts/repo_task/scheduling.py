@@ -99,12 +99,12 @@ def compute_schedule(tasks: dict | None = None, *, repo) -> dict:
         key=tid_sort_key,
     )
     active_set = set(active_list)
-    backlog_tasks = {tid: task for tid, task in tasks.items() if task["status"] == "backlog"}
+    todo_tasks = {tid: task for tid, task in tasks.items() if task["status"] == "todo"}
 
     ready: list[str] = []
     waiting_deps: list[tuple[str, str]] = []
     blocked_conflicts: list[tuple[str, str]] = []
-    for tid in sorted(backlog_tasks, key=tid_sort_key):
+    for tid in sorted(todo_tasks, key=tid_sort_key):
         missing = [dep for dep in dependencies.get(tid, []) if dep not in effective_done_set]
         if missing:
             waiting_deps.extend((dep, tid) for dep in sorted(missing, key=tid_sort_key))
@@ -128,7 +128,7 @@ def compute_schedule(tasks: dict | None = None, *, repo) -> dict:
         "dropped_set": dropped_set,
         "active_list": active_list,
         "active_set": active_set,
-        "backlog_tasks": backlog_tasks,
+        "todo_tasks": todo_tasks,
         "ready": ready,
         "waiting_deps": waiting_deps,
         "blocked_conflicts": blocked_conflicts,

@@ -207,3 +207,8 @@ Claude 的禁用字段与 OpenCode 的 metadata 语义已对照官方文档核�
 
 
 | 审查复核 | P1：契约测试版本校验退到运行期，模板文档一致性迁工厂测试（消费仓 README 由项目定制）；P2：恢复手写解包保留原始 linkname 与 resolve 边界，补 `dir/../file` 回归；P3：`require_python()` 前移到 16 个入口顶部、业务 import 之前，6 处 PEP 701 f-string 改低版本可解析，3.9.6 / 3.12.14 实测明确提示并 exit 2。 |
+
+## Task 初始状态 `backlog -> todo` 更名（2026-12-06）
+
+- **状态枚举与接口统一**：task 生命周期四态由 `backlog / active / done / dropped` 更名为 `todo / active / done / dropped`（与 `pending` 的 `todo` 口径一致，目录隔离无冲突）。按零兼容原则同步更名耦合 CLI、JSON 与看板键：`task.py merge-backlog -> merge-todo`、`preflight --allow-backlog -> --allow-todo`、`rewind --to` choices 改为 `todo / active`、`plan --json` / `view_server` `summary.backlog -> summary.todo`、`scheduling.py` `backlog_tasks -> todo_tasks`、看板 `CAT.todo.label` 统一为「待办」。
+- **协议与迁移边界**：`entity_schema.json` 保持 `{"version": 1}` 不变；`workflow-schema` 扩展自动将消费仓 `docs/tasks/*/progress.md` 中 `status: backlog` 迁移为 `status: "todo"`，`preflight.py` 将 `workflow_writes` 透传至 `entity_storage_migration_status` / `validate_current_entities`（通过 `scan_tasks(..., overrides=...)`），消除含存量 `backlog` 的 v1 消费仓在只读预检阶段误报 `entity-storage` schema 失败；同时阻断状态为 `backlog` / `dropped` 的未合入 `tNNN_*` 分支。

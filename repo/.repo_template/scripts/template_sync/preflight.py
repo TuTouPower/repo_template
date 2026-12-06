@@ -35,13 +35,16 @@ def sync_preflight(src: Path, sync: ctx.SyncContext) -> SyncPreflight:
     for migration in MIGRATIONS:
         try:
             if migration.kind == "entity-storage":
+                wf_writes = _workflow_writes(sync, src)
                 try:
                     entity_plan = build_migration_plan(
-                        sync, workflow_writes=_workflow_writes(sync, src)
+                        sync, workflow_writes=wf_writes
                     )
                 except (ctx.SyncError, ctx.TaskDataError, ValueError, OSError):
                     entity_plan = None
-                findings = entity_storage_migration_status(sync, plan=entity_plan)
+                findings = entity_storage_migration_status(
+                    sync, plan=entity_plan, workflow_writes=wf_writes
+                )
             else:
                 findings = migration.findings(sync, src)
         except (ctx.SyncError, ctx.TaskDataError, OSError, ValueError) as error:

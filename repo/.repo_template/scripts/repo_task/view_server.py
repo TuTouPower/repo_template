@@ -175,7 +175,7 @@ def _resolve_task_doc(tasks: dict[str, dict], tid: str, doc: str, *, repo) -> Pa
 def _read_task_doc(schedule: dict, sources: dict, tid: str, doc: str, *, repo) -> bytes:
     """按有效状态来源读取任务文档：worktree 读该 worktree 文件、branch 用 git show、main 读主仓。
 
-    task 状态权威在其 worktree/未合并分支：主仓副本可能是过期 backlog，归档路径甚至不存在。
+    task 状态权威在其 worktree/未合并分支：主仓副本可能是过期 todo，归档路径甚至不存在。
     """
     tasks = schedule["tasks"]
     entry = sources.get(tid) or {}

@@ -11,7 +11,7 @@
 |路径|用途|写权归属|
 |---|---|---|
 |`docs/specs/<slug>.md`|需求级 spec；front matter `slug/status/tasks` 派生清单|task 收尾时累积更新；废弃置 `status: retired`，不迁移目录|
-|`docs/tasks/{tid}_{slug}/`|task 终生固定工作区兼**状态权威**（backlog 起即存在，原位表达 `backlog / active / done / dropped`，不迁入 archive）；含执行回执 `handoff.json`|`task.md` / `progress.md` 正文由实现侧写；执行回执由 `finish` 生成，不手写；`progress.md` front matter 只经 `.repo_template/scripts/task.py`；reviewer 写 `review_code.md` / `review_test.md`（`single` 级写 `review_general.md`）|
+|`docs/tasks/{tid}_{slug}/`|task 终生固定工作区兼**状态权威**（todo 起即存在，原位表达 `todo / active / done / dropped`，不迁入 archive）；含执行回执 `handoff.json`|`task.md` / `progress.md` 正文由实现侧写；执行回执由 `finish` 生成，不手写；`progress.md` front matter 只经 `.repo_template/scripts/task.py`；reviewer 写 `review_code.md` / `review_test.md`（`single` 级写 `review_general.md`）|
 |`docs/handoff.md`|项目交接记录（固定维护当前上下文，历史由 Git 保存）|记录须含 branch 与交出时 head_commit|
 |`docs/pending/pNNN_{slug}.md`|待办总账（一条目一文件，统一`pNNN`，原位表达 `todo / parked / closed`，不进 Archive）|条目创建与状态维护只经`.repo_template/scripts/pending.py`；skill 流程见`.repo_template/docs/usage.md`「skill 调用」|
 |`docs/findings/dNNN_{slug}.md`|已验证的技术发现（一条目一文件，跨 task 复用，`dNNN`）|条目创建只经`.repo_template/scripts/findings.py`；只新增与就地修订，不迁 archive；spike 收尾或日常验证出的事实写入|
@@ -37,7 +37,7 @@
 - 每个 task 恰好一个实现 commit；review 失效的修复见 `.repo_template/docs/recovery.md`；创建期和状态维护 commit 分开。每个 commit 必须独立可验证，有工程意义。
 - 发现 commit 混入不属于当前工作的改动时，立即停止工作并向用户汇报；未经用户确认，不继续提交、合并或修正。
 - 使用 `.repo_template` 提供的工具链、skills、hooks、模板文件时发现缺陷，不静默处理、不自行绕过或修改，报告用户决定。
-- task 状态：`backlog` / `active` / `done` / `dropped`。
+- task 状态：`todo` / `active` / `done` / `dropped`。
 - 开发工作流的设计见 `.repo_template/docs/architecture.md`，使用见 `.repo_template/docs/usage.md`，多会话恢复见 `.repo_template/docs/recovery.md`，模板同步与升级见 `.repo_template/docs/sync.md`。
 
 <!-- repo-template:end -->

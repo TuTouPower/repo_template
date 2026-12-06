@@ -23,7 +23,7 @@ def _git(repo, *args):
     )
 
 
-def _write_task(tasks_dir, tid, slug, *, status="backlog", depends_on="", conflicts_with=""):
+def _write_task(tasks_dir, tid, slug, *, status="todo", depends_on="", conflicts_with=""):
     task_dir = tasks_dir / f"{tid}_{slug}"
     task_dir.mkdir(parents=True)
     write_front_matter(
@@ -48,7 +48,7 @@ def schedule_repo(tmp_path):
     archive.mkdir(parents=True)
     write_front_matter(
         template / "progress.md",
-        {"tid": "t000", "slug": "task_template", "title": "template", "status": "backlog"},
+        {"tid": "t000", "slug": "task_template", "title": "template", "status": "todo"},
         "# template\n",
     )
     _git(repo, "init", "-b", "main")
@@ -88,7 +88,7 @@ def test_dependency_controls_readiness(schedule_repo):
     assert schedule["waiting_deps"] == [("t001", "t002")]
 
 
-def test_backlog_conflict_is_hint_not_tie_break(schedule_repo):
+def test_todo_conflict_is_hint_not_tie_break(schedule_repo):
     _write_task(schedule_repo.tasks_dir, "t001", "alpha", conflicts_with="t002")
     _write_task(schedule_repo.tasks_dir, "t002", "beta")
     schedule = compute_schedule(repo=schedule_repo)

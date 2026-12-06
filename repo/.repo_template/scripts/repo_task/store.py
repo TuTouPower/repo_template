@@ -129,7 +129,10 @@ def _validate_task_records(tasks: list[dict]) -> list[dict]:
     return tasks
 
 def _scan_tasks_in_directory(
-    tasks_dir: Path, *, template_name: str = "task_template",
+    tasks_dir: Path,
+    *,
+    template_name: str = "task_template",
+    overrides: dict[Path, str] | None = None,
 ) -> list[dict]:
     tasks = []
     if not tasks_dir.is_dir():
@@ -138,11 +141,13 @@ def _scan_tasks_in_directory(
         if not directory.is_dir() or directory.name == template_name:
             continue
         note_md = directory / ctx.PROGRESS_FILE
-        if not note_md.is_file():
+        if overrides and note_md in overrides:
+            raw_text = overrides[note_md]
+        elif note_md.is_file():
+            raw_text = note_md.read_text(encoding="utf-8")
+        else:
             raise ctx.TaskDataError(f"{note_md.parent}: 缺 {ctx.PROGRESS_FILE}")
-        fm, _ = parse_front_matter_text(
-            note_md.read_text(encoding="utf-8"), source=str(note_md)
-        )
+        fm, _ = parse_front_matter_text(raw_text, source=str(note_md))
         tasks.append(task_record(
             fm,
             directory=f"docs/tasks/{directory.name}",
@@ -150,10 +155,14 @@ def _scan_tasks_in_directory(
         ))
     return _validate_task_records(tasks)
 
-def scan_tasks(*, repo: ctx.RepoContext) -> list[dict]:
+def scan_tasks(
+    *,
+    repo: ctx.RepoContext,
+    overrides: dict[Path, str] | None = None,
+) -> list[dict]:
     """扫描当前工作区 task，按 tid 升序返回状态记录。"""
     return _scan_tasks_in_directory(
-        repo.tasks_dir, template_name=repo.template_dir.name
+        repo.tasks_dir, template_name=repo.template_dir.name, overrides=overrides,
     )
 
 def scan_tasks_in_worktree(root: Path) -> list[dict]:
@@ -394,12 +403,12 @@ def load_owner_task_at_ref(
 def task_effective_state(
     tid: str, primary_fm: dict, *, repo: ctx.RepoContext,
 ) -> str | None:
-    """main 副本为 backlog 时，探测其被 worktree/未合并分支覆盖的有效状态。
+    """main 副本为 todo 时，探测其被 worktree/未合并分支覆盖的有效状态。
 
-    返回覆盖证据描述；无覆盖返回 None。main 中非 backlog 状态以 main 为准，
-    同样返回 None。只读，供 edit/drop 在主仓拒绝操作过期 backlog 副本。
+    返回覆盖证据描述；无覆盖返回 None。main 中非 todo 状态以 main 为准，
+    同样返回 None。只读，供 edit/drop 在主仓拒绝操作过期 todo 副本。
     """
-    if primary_fm.get("status") != "backlog":
+    if primary_fm.get("status") != "todo":
         return None
     wt_rel = repo.worktree_rel(tid)
     wt_path = (repo.primary_root / wt_rel).resolve()
@@ -410,7 +419,7 @@ def task_effective_state(
         if wt_note.is_file():
             wt_fm, _ = parse_front_matter(wt_note)
             wt_status = wt_fm.get("status", "")
-            if wt_status != "backlog":
+            if wt_status != "todo":
                 return (
                     f"登记 worktree {wt_rel} 中 status={wt_status}"
                     f"（分支 {registered!r}）"
@@ -424,7 +433,7 @@ def task_effective_state(
         except ctx.TaskDataError:
             return f"本地分支 {branch!r} 未合并默认分支"
         ref_status = ref_fm.get("status", "")
-        if ref_status != "backlog":
+        if ref_status != "todo":
             return f"未合并分支 {branch!r} 中 status={ref_status}"
     return None
 
@@ -707,11 +716,11 @@ def _discover_effective_entries(
             sources[owner_tid] = ("branch", branch)
             continue
         main_task = effective.get(owner_tid)
-        # rewind 保留的分支状态过时：main 已显式回 backlog 时，分支 active 不覆盖。
+        # rewind 保留的分支状态过时：main 已显式回 todo 时，分支 active 不覆盖。
         # worktree 从 start 到 finish 一直存在，无登记 worktree 的 active 分支只来自 rewind。
         if (
             main_task is not None
-            and main_task["status"] == "backlog"
+            and main_task["status"] == "todo"
             and branch_task["status"] == "active"
         ):
             continue
@@ -853,22 +862,22 @@ def _owner_bundle_at_ref(
     return record, fm, body
 
 
-def load_task_backlog_baseline(
+def load_task_todo_baseline(
     tid: str, *, root: Path | None = None,
     repo: ctx.RepoContext,
 ) -> tuple[dict, dict, str, str]:
-    """解析 task 启动时的初始 backlog 定义 (task, fm, body, source_commit_sha)。
+    """解析 task 启动时的初始 todo 定义 (task, fm, body, source_commit_sha)。
 
-    Issue #90：主干 default_branch 是所有 backlog task 创建与调度维护的唯一权威。
-    只从主干 backlog 单源读取并锁定主干 commit SHA；
+    Issue #90：主干 default_branch 是所有 todo task 创建与调度维护的唯一权威。
+    只从主干 todo 单源读取并锁定主干 commit SHA；
     缺失、状态不符和数据损坏明确报错，不回退到代码 anchor。
     """
     primary_branch, primary_sha = _resolve_primary_commit(root=root, repo=repo)
     task, fm, body = _owner_bundle_at_ref(tid, primary_sha, root=root, repo=repo)
-    if fm.get("status") != "backlog":
+    if fm.get("status") != "todo":
         raise ctx.TaskDataError(
             f"{tid} 在主干 {primary_branch!r} ({primary_sha[:12]}) 中 "
-            f"status={fm.get('status')!r} 非 backlog"
+            f"status={fm.get('status')!r} 非 todo"
         )
     return task, fm, body, primary_sha
 
@@ -879,7 +888,7 @@ def resolve_baseline_spec_text(
     """解析 spec 的契约基线文本与来源 commit SHA，供 render_review_prompts 与监控共用（A04/C90）。
 
     Issue #90：读取启动时锁定的固定来源 commit SHA (spec_source_sha)；
-    验证该位置的初始 backlog 状态；缺失、空值、非 backlog、Git 故障或数据损坏明确报错，
+    验证该位置的初始 todo 状态；缺失、空值、非 todo、Git 故障或数据损坏明确报错，
     不回退到 diff_anchor 猜测。仓库身份必须由调用方显式传入，不读 CWD。
     """
     if not spec_source_sha or not isinstance(spec_source_sha, str):
@@ -917,9 +926,9 @@ def resolve_baseline_spec_text(
 
     source_text = prog_bytes.decode("utf-8", errors="replace")
     source_fm, _ = parse_front_matter_text(source_text, source=f"{source_sha}:{progress_path}")
-    if source_fm.get("status") != "backlog":
+    if source_fm.get("status") != "todo":
         raise ctx.TaskDataError(
-            f"spec_source_sha {source_sha[:12]} 处 {tid} status={source_fm.get('status')!r} 非 backlog"
+            f"spec_source_sha {source_sha[:12]} 处 {tid} status={source_fm.get('status')!r} 非 todo"
         )
 
     if spec_rel not in blobs:

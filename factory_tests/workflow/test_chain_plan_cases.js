@@ -17,6 +17,8 @@ function check(name, actual, expected) {
 }
 
 check('isUnfinished active', ChainPlan.isUnfinished('active'), true);
+check('isUnfinished todo', ChainPlan.isUnfinished('todo'), true);
+check('isUnfinished backlog', ChainPlan.isUnfinished('backlog'), false);
 check('isUnfinished done', ChainPlan.isUnfinished('done'), false);
 check('chainName 0', ChainPlan.chainName(0), '链 A');
 check('chainName 25', ChainPlan.chainName(25), '链 Z');

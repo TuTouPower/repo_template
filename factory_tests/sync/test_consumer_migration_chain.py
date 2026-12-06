@@ -176,6 +176,15 @@ def _build_988fd06_consumer(tmp_path: Path) -> Path:
 def test_consumer_migration_chain_from_988fd06_layout(tmp_path: Path, monkeypatch) -> None:
     """真实历史来源 + 当前产物，一次 apply 后只提交一次，hooks 不改写。"""
     consumer = _build_988fd06_consumer(tmp_path)
+    _write(consumer / "docs/tasks/t002_beta/task.md", "# t002 beta\n\n实现 beta。\n")
+    _write(
+        consumer / "docs/tasks/t002_beta/progress.md",
+        '---\ntid: "t002"\nslug: "beta"\ntitle: "beta"\nstatus: "backlog"\n'
+        'branch: ""\nworktree: ""\nreview_level: "full"\ndiff_anchor: ""\nnote: ""\n'
+        "---\n# Task 进展\n\n## 实施笔记\n\n无\n",
+    )
+    _git(consumer, "add", "docs/tasks/t002_beta")
+    _git(consumer, "commit", "--no-verify", "-m", "chore: 添加旧 backlog task")
     source = tmp_path / "source"
     result = _run(["git", "clone", "--shared", str(FACTORY_ROOT), str(source)])
     assert result.returncode == 0, result.stderr
@@ -207,6 +216,7 @@ def test_consumer_migration_chain_from_988fd06_layout(tmp_path: Path, monkeypatc
         assert not (consumer / rel).exists()
         assert (state / "sync_transaction" / rel / "transaction.json").exists()
     assert (consumer / "docs/tasks/t001_alpha/progress.md").is_file()
+    assert 'status: "todo"' in (consumer / "docs/tasks/t002_beta/progress.md").read_text(encoding="utf-8")
     assert (consumer / "docs/pending/p001_fix_cli.md").is_file()
     assert not (consumer / "docs/archive/tasks").exists()
     assert not (consumer / "docs/archive/handoff.md").exists()

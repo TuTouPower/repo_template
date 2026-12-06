@@ -15,7 +15,7 @@ var CAT = {
   runnable:          { label: '可运行', l: { fill: '#D1FAE5', stroke: '#10B981', text: '#065F46' }, d: { fill: '#06392B', stroke: '#10B981', text: '#6EE7B7' } },
   blocked_deps:      { label: '依赖阻塞', l: { fill: '#FFEDD5', stroke: '#F97316', text: '#9A3412' }, d: { fill: '#3E2410', stroke: '#F97316', text: '#FDBA74' } },
   blocked_conflict:  { label: '冲突阻塞', l: { fill: '#FEE2E2', stroke: '#EF4444', text: '#991B1B' }, d: { fill: '#3B1212', stroke: '#EF4444', text: '#FCA5A5' } },
-  backlog:           { label: '待规划', l: { fill: '#E7E5E4', stroke: '#A8A29E', text: '#44403C' }, d: { fill: '#292524', stroke: '#78716C', text: '#D6D3D1' } },
+  todo:              { label: '待办', l: { fill: '#E7E5E4', stroke: '#A8A29E', text: '#44403C' }, d: { fill: '#292524', stroke: '#78716C', text: '#D6D3D1' } },
   done:              { label: '已完成', l: { fill: '#F5F5F4', stroke: '#D6D3D1', text: '#78716C' }, d: { fill: '#1C1917', stroke: '#44403C', text: '#78716C' } },
   dropped:           { label: '已放弃', l: { fill: '#FAFAF9', stroke: '#E7E5E4', text: '#A8A29E' }, d: { fill: '#1C1917', stroke: '#292524', text: '#57534E' } },
 };
@@ -122,7 +122,7 @@ function showToast(msg) {
 }
 
 function catStyle(cat) {
-  var meta = CAT[cat] || CAT.backlog;
+  var meta = CAT[cat] || CAT.todo;
   return state.dark ? meta.d : meta.l;
 }
 

@@ -670,9 +670,9 @@ def verify_integrate_ready(
         _, source_fm, _ = load_task_at_ref(tid, source_sha, repo=repo)
     except ctx.TaskDataError as error:
         return "contract", "provenance", f"spec_source_sha {source_sha[:12]} 处 task 无法读取或损坏：{error}"
-    if source_fm.get("status") != "backlog":
+    if source_fm.get("status") != "todo":
         return "contract", "provenance", (
-            f"spec_source_sha {source_sha[:12]} 处 task status={source_fm.get('status')!r} 非 backlog"
+            f"spec_source_sha {source_sha[:12]} 处 task status={source_fm.get('status')!r} 非 todo"
         )
     base_level = source_fm.get("review_level")
     if base_level not in ctx.REVIEW_LEVELS:

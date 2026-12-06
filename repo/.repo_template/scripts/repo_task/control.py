@@ -72,7 +72,7 @@ def cmd_view(args):
         dropped_set = schedule["dropped_set"]
         active_list = schedule["active_list"]
         active_set = schedule["active_set"]
-        backlog_tasks = schedule["backlog_tasks"]
+        todo_tasks = schedule["todo_tasks"]
         selected = schedule["selected"]
         waiting_deps = schedule["waiting_deps"]
         blocked_conflicts = schedule["blocked_conflicts"]
@@ -84,14 +84,14 @@ def cmd_view(args):
                 peers = sorted(conflicts[tid] & active_set, key=tid_sort_key)
                 peers += sorted(
                     (peer for peer in conflicts[tid] if peer not in active_set
-                     and tasks[peer]["status"] == "backlog"),
+                     and tasks[peer]["status"] == "todo"),
                     key=tid_sort_key,
                 )
                 tag = f"  conflicts: {', '.join(peers)}" if peers else ""
                 lines.append(f"  {tid}  {task['title']}{tag}")
         else:
             lines.append("  -")
-        lines.extend(["", f"[待运行] backlog {len(backlog_tasks)}"])
+        lines.extend(["", f"[待办] todo {len(todo_tasks)}"])
         selected_set = set(selected)
         ready_conflicts = sorted(
             {
@@ -351,13 +351,13 @@ def _recovery_hint(tid: str) -> str:
 
 
 def _require_fresh_run(tid: str, *, repo: ctx.RepoContext) -> None:
-    """run-begin 只接受从未执行过的 backlog task；既有现场一律交给 recovery。"""
+    """run-begin 只接受从未执行过的 todo task；既有现场一律交给 recovery。"""
     hint = _recovery_hint(tid)
     task = discover_effective_tasks(repo=repo).get(tid)
     if task is None:
         sys.exit(f"run-begin 拒绝：{tid} 不存在")
-    if task["status"] != "backlog":
-        sys.exit(f"run-begin 拒绝：{tid} 有效状态为 {task['status']}（仅 backlog 可新启动）；{hint}，不做隐式恢复")
+    if task["status"] != "todo":
+        sys.exit(f"run-begin 拒绝：{tid} 有效状态为 {task['status']}（仅 todo 可新启动）；{hint}，不做隐式恢复")
     if attempts_for_tid(tid, ledger_read(tid=tid, repo=repo)):
         sys.exit(f"run-begin 拒绝：{tid} 已有 attempt 记录；{hint}，不做隐式恢复")
     rel = repo.worktree_rel(tid)

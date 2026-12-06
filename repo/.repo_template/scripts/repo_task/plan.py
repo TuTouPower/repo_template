@@ -25,14 +25,14 @@ CHAIN_COLORS = [
 ]
 CHAIN_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 UNFINISHED = frozenset({
-    "active", "runnable", "blocked_deps", "blocked_conflict", "backlog",
+    "active", "runnable", "blocked_deps", "blocked_conflict", "todo",
 })
 CATEGORIES = (
     "active",
     "runnable",
     "blocked_deps",
     "blocked_conflict",
-    "backlog",
+    "todo",
     "done",
     "dropped",
 )
@@ -89,7 +89,7 @@ def classify_node(
     """节点分类：与 view_server 看板同源。"""
     task = tasks.get(tid)
     if not task:
-        return "backlog"
+        return "todo"
     status = task["status"]
     if status == "active":
         return "active"
@@ -105,7 +105,7 @@ def classify_node(
         blocked_tids = {row[0] for row in schedule["blocked_conflicts"]}
     if tid in blocked_tids:
         return "blocked_conflict"
-    return "backlog"
+    return "todo"
 
 
 def build_board_model(schedule: dict | None = None, *, repo) -> dict:
@@ -529,13 +529,13 @@ def compute_serial_plan(data: dict, queue: list[str] | None = None) -> dict:
     unfinished = [
         node for node in data["nodes"] if is_unfinished(node["category"])
     ]
-    # 可进串行队列：active 或未完成 backlog 类
+    # 可进串行队列：active 或未完成 todo 类
     eligible = []
     for node in unfinished:
         cat = node["category"]
         if cat == "active":
             eligible.append(node["id"])
-        elif cat in {"runnable", "blocked_deps", "blocked_conflict", "backlog"}:
+        elif cat in {"runnable", "blocked_deps", "blocked_conflict", "todo"}:
             eligible.append(node["id"])
     eligible_set = set(eligible)
 

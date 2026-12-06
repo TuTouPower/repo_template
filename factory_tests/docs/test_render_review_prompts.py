@@ -215,7 +215,7 @@ def _make_task_dir(tmp_path, level="full", contract="AC1", context="策略"):
     task_dir = tmp_path / "t001_foo"
     task_dir.mkdir()
     (task_dir / "progress.md").write_text(
-        f'---\ntid: t001\nslug: foo\nstatus: backlog\ndiff_anchor: "abc1234"\nspec_source_sha: "abc1234"\nreview_level: "{level}"\n---\nbody\n',
+        f'---\ntid: t001\nslug: foo\nstatus: todo\ndiff_anchor: "abc1234"\nspec_source_sha: "abc1234"\nreview_level: "{level}"\n---\nbody\n',
         encoding="utf-8",
     )
     (task_dir / "task.md").write_text(
@@ -439,7 +439,7 @@ def test_no_drift_notice_when_only_ac_checkbox_checked(tmp_path, monkeypatch):
 
 
 # 原 test_drift_check_skipped_outside_git_repo 固化了已废弃的「基线读取失败仍返回空字符串并成功渲染」降级契约；
-# 按 A04 整体替换为基线读取失败阻断、非 main 主干、正文伪造 status: backlog 与无历史契约小节测试。
+# 按 A04 整体替换为基线读取失败阻断、非 main 主干、正文伪造 status: todo 与无历史契约小节测试。
 
 
 def test_drift_check_fails_closed_outside_git_repo_or_on_git_error(tmp_path, monkeypatch):
@@ -454,8 +454,8 @@ def test_drift_check_fails_closed_outside_git_repo_or_on_git_error(tmp_path, mon
 def test_drift_baseline_uses_non_main_default_branch_and_rejects_body_spoofing(
     tmp_path, monkeypatch, primary_branch
 ):
-    """A04：master/自定义主干下旧链分叉且 anchor 缺 task 时，从真实主干 backlog 读取基线；
-    正文伪造 `status: backlog` 不得欺骗解析器；损坏 front matter 直接阻断。
+    """A04：master/自定义主干下旧链分叉且 anchor 缺 task 时，从真实主干 todo 读取基线；
+    正文伪造 `status: todo` 不得欺骗解析器；损坏 front matter 直接阻断。
     """
     _set_templates(_make_prompts_dir(tmp_path))
     _git(tmp_path, "init", "-b", primary_branch)
@@ -473,12 +473,12 @@ def test_drift_baseline_uses_non_main_default_branch_and_rejects_body_spoofing(
     _git(tmp_path, "commit", "-m", "chain commit")
     chain_anchor = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
 
-    # 回到非 main 主干创建 t002_new（status: backlog）
+    # 回到非 main 主干创建 t002_new（status: todo）
     _git(tmp_path, "checkout", primary_branch)
     task_dir = tmp_path / "docs/tasks/t002_new"
     task_dir.mkdir(parents=True)
     (task_dir / "progress.md").write_text(
-        "---\ntid: t002\nslug: new\ntitle: new\nstatus: backlog\nbranch: \"\"\n"
+        "---\ntid: t002\nslug: new\ntitle: new\nstatus: todo\nbranch: \"\"\n"
         "worktree: \"\"\nreview_level: single\ndiff_anchor: \"\"\n"
         "depends_on: t001\nconflicts_with: \"\"\nnote: \"\"\n---\nbody\n",
         encoding="utf-8",
@@ -516,11 +516,11 @@ def test_drift_baseline_uses_non_main_default_branch_and_rejects_body_spoofing(
     assert "契约区 drift 警告" in out_drifted["general_review_prompt.md"]
     assert "被篡改契约" in out_drifted["general_review_prompt.md"]
 
-    # 正文伪造 `status: backlog` 而 front matter 为 status: done 时，不得当作 backlog 基线换源
+    # 正文伪造 `status: todo` 而 front matter 为 status: done 时，不得当作 todo 基线换源
     (task_dir / "progress.md").write_text(
         "---\ntid: t002\nslug: new\ntitle: new\nstatus: done\nbranch: \"\"\n"
         "worktree: \"\"\nreview_level: single\ndiff_anchor: \"\"\n"
-        "depends_on: t001\nconflicts_with: \"\"\nnote: \"\"\n---\nstatus: backlog\n",
+        "depends_on: t001\nconflicts_with: \"\"\nnote: \"\"\n---\nstatus: todo\n",
         encoding="utf-8",
     )
     _git(tmp_path, "add", str(task_dir / "progress.md"))

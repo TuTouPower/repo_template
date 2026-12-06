@@ -20,7 +20,7 @@ from .control import (
 )
 from .goal import cmd_goal, cmd_goal_check
 from .recovery import cmd_recovery, cmd_ledger_import, cmd_finish_txn_clear
-from .graph import cmd_merge_backlog, cmd_graph_transaction
+from .graph import cmd_merge_todo, cmd_graph_transaction
 from .plan import cmd_plan
 from .review_status import cmd_review_status
 from .specs import cmd_specs_list
@@ -62,14 +62,14 @@ def main():
     recovery.add_argument("tid")
     recovery.set_defaults(func=cmd_recovery)
 
-    add = sub.add_parser("add", help="新增 backlog task")
+    add = sub.add_parser("add", help="新增 todo task")
     add.add_argument("--title", required=True)
     add.add_argument("--slug", required=True)
     add.add_argument("--note", default="")
     add.add_argument("--review-level", choices=ctx.REVIEW_LEVELS, default=ctx.DEFAULT_REVIEW_LEVEL)
     add.set_defaults(func=cmd_add)
 
-    edit = sub.add_parser("edit", help="修改 backlog task")
+    edit = sub.add_parser("edit", help="修改 todo task")
     edit.add_argument("tid")
     edit.add_argument("--title")
     edit.add_argument("--note")
@@ -83,12 +83,12 @@ def main():
     edit.add_argument("--conflicts-remove")
     edit.set_defaults(func=cmd_edit)
 
-    merge_backlog = sub.add_parser("merge-backlog", help="原子合并 backlog 图并将来源标为 dropped；保留硬依赖并拒绝环")
-    merge_backlog.add_argument("tid", help="保留或新建的目标 tid")
-    merge_backlog.add_argument("--sources", required=True, help="逗号分隔来源 tid")
-    merge_backlog.set_defaults(func=cmd_merge_backlog)
+    merge_todo = sub.add_parser("merge-todo", help="原子合并 todo 图并将来源标为 dropped；保留硬依赖并拒绝环")
+    merge_todo.add_argument("tid", help="保留或新建的目标 tid")
+    merge_todo.add_argument("--sources", required=True, help="逗号分隔来源 tid")
+    merge_todo.set_defaults(func=cmd_merge_todo)
 
-    graph_recover = sub.add_parser("graph-transaction", help="查询或恢复中断的 backlog 图事务")
+    graph_recover = sub.add_parser("graph-transaction", help="查询或恢复中断的 todo 图事务")
     graph_recover.add_argument("action", choices=("status", "rollback"))
     graph_recover.add_argument("--confirm-restore", action="store_true")
     graph_recover.set_defaults(func=cmd_graph_transaction)
@@ -98,15 +98,15 @@ def main():
     upgrade.add_argument("--reason", required=True)
     upgrade.set_defaults(func=cmd_review_upgrade)
 
-    start = sub.add_parser("start", help="backlog -> active：创建 task branch/worktree")
+    start = sub.add_parser("start", help="todo -> active：创建 task branch/worktree")
     start.add_argument("tid")
     start.add_argument("--base", help="可选上一已完成 task 分支")
     start.set_defaults(func=cmd_start)
 
     preflight = sub.add_parser("preflight", help="开干前门禁")
     preflight.add_argument("tid")
-    preflight.add_argument("--allow-backlog", action="store_true")
-    preflight.add_argument("--creation", action="store_true", help="只验 backlog 创建有效性；已分类 BLOCKING 不阻断创建")
+    preflight.add_argument("--allow-todo", action="store_true")
+    preflight.add_argument("--creation", action="store_true", help="只验 todo 创建有效性；已分类 BLOCKING 不阻断创建")
     preflight.add_argument("--ref")
     preflight.add_argument("--require-verified", action="store_true")
     preflight.add_argument("--owner-id", help="当前会话执行权，须与 ledger claim 一致")
@@ -142,7 +142,7 @@ def main():
 
     rewind = sub.add_parser("rewind", help="状态撤回")
     rewind.add_argument("tid")
-    rewind.add_argument("--to", choices=("backlog", "active"))
+    rewind.add_argument("--to", choices=("todo", "active"))
     rewind.add_argument("--yes", action="store_true")
     rewind.add_argument("--reason", required=True)
     rewind.set_defaults(func=cmd_rewind)
@@ -156,7 +156,7 @@ def main():
     _add_identity(unwind)
     unwind.set_defaults(func=cmd_finish_unwind)
 
-    purge = sub.add_parser("purge", help="删除误建 backlog task")
+    purge = sub.add_parser("purge", help="删除误建 todo task")
     purge.add_argument("tid")
     purge.add_argument("--reason", required=True)
     purge.set_defaults(func=cmd_purge)
@@ -326,7 +326,7 @@ def main():
     goal.add_argument(
         "--reset",
         action="store_true",
-        help="按依赖拓扑重建 backlog ∪ active 默认队列并覆盖已有快照（与显式 tid / --clear 互斥）",
+        help="按依赖拓扑重建 todo ∪ active 默认队列并覆盖已有快照（与显式 tid / --clear 互斥）",
     )
     goal.add_argument(
         "--clear",

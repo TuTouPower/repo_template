@@ -36,17 +36,17 @@ from test_task_start_flow import (
 )
 
 
-def test_preflight_warns_when_backlog_covered_by_registered_worktree(git_repo):
-    """T3：main 显 backlog 但 worktree 已 active 时，preflight 给出滞后警告。"""
+def test_preflight_warns_when_todo_covered_by_registered_worktree(git_repo):
+    """T3：main 显 todo 但 worktree 已 active 时，preflight 给出滞后警告。"""
     _start(git_repo)
 
-    result = _task_cli(git_repo, "preflight", "t001", "--allow-backlog")
+    result = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
 
     assert "滞后" in result.stdout or "worktree" in result.stdout
     assert "不能据此重复 start" in result.stdout
 
-def test_rewind_dropped_restores_backlog_with_audit(git_repo):
-    """误 drop 后可经 rewind 回到 backlog；只允许目标 backlog，并写审计与 note。"""
+def test_rewind_dropped_restores_todo_with_audit(git_repo):
+    """误 drop 后可经 rewind 回到 todo；只允许目标 todo，并写审计与 note。"""
     result = _task_cli(git_repo, "drop", "t001", "--reason", "误终止")
     assert result.returncode == 0, result.stderr
 
@@ -57,21 +57,21 @@ def test_rewind_dropped_restores_backlog_with_audit(git_repo):
     restored = _task_cli(git_repo, "rewind", "t001", "--reason", "用户决定继续")
     assert restored.returncode == 0, restored.stderr
     fm, _ = parse_front_matter(git_repo / "docs/tasks/t001_alpha/progress.md")
-    assert fm["status"] == "backlog"
-    assert "dropped -> backlog" in fm["note"]
+    assert fm["status"] == "todo"
+    assert "dropped -> todo" in fm["note"]
     assert "用户决定继续" in fm["note"]
 
     audit = (git_repo / ".git/repo_template/tasks_audit.log").read_text(encoding="utf-8")
     rewind_lines = [line for line in audit.splitlines() if "| rewind |" in line]
     assert any(
-        "tid=t001" in line and "from=dropped" in line and "to=backlog" in line
+        "tid=t001" in line and "from=dropped" in line and "to=todo" in line
         and "reason=用户决定继续" in line
         for line in rewind_lines
     )
 
 
-def test_drop_from_main_rejects_stale_backlog_with_active_worktree(git_repo):
-    """drop 在主仓探测到 worktree active，拒绝归档过期 backlog。"""
+def test_drop_from_main_rejects_stale_todo_with_active_worktree(git_repo):
+    """drop 在主仓探测到 worktree active，拒绝归档过期 todo。"""
     _start(git_repo)
 
     result = _task_cli(git_repo, "drop", "t001", "--reason", "x")
@@ -81,9 +81,9 @@ def test_drop_from_main_rejects_stale_backlog_with_active_worktree(git_repo):
     # main 副本未被归档
     assert (git_repo / "docs/tasks/t001_alpha/progress.md").exists()
     fm, _ = parse_front_matter(git_repo / "docs/tasks/t001_alpha/progress.md")
-    assert fm["status"] == "backlog"
+    assert fm["status"] == "todo"
 
-def test_drop_from_main_rejects_stale_backlog_with_unmerged_done_branch(git_repo):
+def test_drop_from_main_rejects_stale_todo_with_unmerged_done_branch(git_repo):
     """drop 探测到未合并 done 分支，拒绝重复标 dropped。"""
     _start(git_repo)
     _finish_commit_cleanup(git_repo, "t001", "alpha")
@@ -93,8 +93,8 @@ def test_drop_from_main_rejects_stale_backlog_with_unmerged_done_branch(git_repo
     assert result.returncode != 0
     assert "滞后" in result.stderr or "status=done" in result.stderr
 
-def test_drop_allows_genuine_fresh_backlog(git_repo):
-    """未 start 的真 backlog 仍可正常 drop；原位写 dropped，不生成派生索引。"""
+def test_drop_allows_genuine_fresh_todo(git_repo):
+    """未 start 的真 todo 仍可正常 drop；原位写 dropped，不生成派生索引。"""
     result = _task_cli(git_repo, "drop", "t001", "--reason", "不需要了")
 
     assert result.returncode == 0, result.stderr
@@ -116,8 +116,8 @@ def test_drop_keeps_task_in_place_without_archive(git_repo):
     assert (git_repo / "docs/tasks/t001_alpha").is_dir()
     assert not (git_repo / "docs/archive/tasks/t001_alpha").exists()
 
-def test_edit_rejects_stale_backlog_with_active_worktree(git_repo):
-    """edit 拒绝在 main 过期 backlog 上操作。"""
+def test_edit_rejects_stale_todo_with_active_worktree(git_repo):
+    """edit 拒绝在 main 过期 todo 上操作。"""
     _start(git_repo)
 
     result = _task_cli(git_repo, "edit", "t001", "--review-level", "single")
@@ -125,8 +125,8 @@ def test_edit_rejects_stale_backlog_with_active_worktree(git_repo):
     assert result.returncode != 0
     assert "滞后" in result.stderr
 
-def test_edit_allows_fresh_backlog(git_repo):
-    """真 backlog 可正常 edit。"""
+def test_edit_allows_fresh_todo(git_repo):
+    """真 todo 可正常 edit。"""
     result = _task_cli(git_repo, "edit", "t001", "--review-level", "single")
 
     assert result.returncode == 0, result.stderr
@@ -158,7 +158,7 @@ def test_scan_tasks_at_ref_ignores_nested_task_md(git_repo):
     nested.mkdir(parents=True)
     write_front_matter(
         nested / "progress.md",
-        {"tid": "t999", "slug": "fake", "status": "backlog"},
+        {"tid": "t999", "slug": "fake", "status": "todo"},
         "nested attachment\n",
     )
     _git(worktree, "add", "-A")
@@ -195,7 +195,7 @@ def test_scan_tasks_at_ref_detects_duplicate_tid_across_active_and_archive(git_r
     t001_b.mkdir(parents=True, exist_ok=True)
     write_front_matter(
         t001_a / "progress.md",
-        {"tid": "t001", "slug": "dup", "status": "backlog"},
+        {"tid": "t001", "slug": "dup", "status": "todo"},
         "active t001\n",
     )
     write_front_matter(

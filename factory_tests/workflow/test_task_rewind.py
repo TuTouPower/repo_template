@@ -42,7 +42,7 @@ def test_rewind_discards_uncommitted_activation_and_removes_empty_branch(git_rep
 
     lifecycle.cmd_rewind(
         argparse.Namespace(
-            tid="t001", to="backlog", reason="撤回", yes=True,
+            tid="t001", to="todo", reason="撤回", yes=True,
             repo=ctx.RepoContext.for_root(git_repo),
         )
     )
@@ -50,10 +50,10 @@ def test_rewind_discards_uncommitted_activation_and_removes_empty_branch(git_rep
     assert not worktree.exists()
     assert _git(git_repo, "branch", "--list", "t001_alpha").stdout.strip() == ""
     fm, _ = parse_front_matter(git_repo / "docs/tasks/t001_alpha/progress.md")
-    assert fm["status"] == "backlog"
+    assert fm["status"] == "todo"
     assert fm["worktree"] == ""
-    assert "rewound: effective=active -> backlog" in fm["note"]
-    assert "main 记录为 backlog" in fm["note"]
+    assert "rewound: effective=active -> todo" in fm["note"]
+    assert "main 记录为 todo" in fm["note"]
 
 def test_rewind_keeps_branch_with_own_commits_and_guides(git_repo, capsys):
     """T1：rewind 后分支有 task commit 时保留分支并输出恢复指引。"""
@@ -68,7 +68,7 @@ def test_rewind_keeps_branch_with_own_commits_and_guides(git_repo, capsys):
     assert _git(git_repo, "branch", "--list", "t001_alpha").stdout.strip() == "t001_alpha"
     assert not worktree.exists()
     fm, _ = parse_front_matter(git_repo / "docs/tasks/t001_alpha/progress.md")
-    assert fm["status"] == "backlog"
+    assert fm["status"] == "todo"
     assert fm["branch"] == ""
 
 def test_rewind_without_yes_warns_branch_kept_and_recovery(git_repo, monkeypatch, capsys):
@@ -86,14 +86,14 @@ def test_rewind_without_yes_warns_branch_kept_and_recovery(git_repo, monkeypatch
     assert "git branch -D t001_alpha" in err
     assert "git worktree add" in err
 
-def test_rewind_backlog_not_covered_by_stale_branch(git_repo):
-    """A31：rewind 保留分支后，view 读到 main 的 backlog，而非旧分支 active。"""
+def test_rewind_todo_not_covered_by_stale_branch(git_repo):
+    """A31：rewind 保留分支后，view 读到 main 的 todo，而非旧分支 active。"""
     _start(git_repo)
     worktree = _worktree_path(git_repo)
     _git(worktree, "add", "-A")
     _git(worktree, "commit", "-m", "checkpoint")
     _rewind(git_repo, "t001")
-    # 分支保留（own commit），main 已显式回 backlog
+    # 分支保留（own commit），main 已显式回 todo
     assert _git(git_repo, "branch", "--list", "t001_alpha").stdout.strip() == "t001_alpha"
     assert not worktree.exists()
 
@@ -132,7 +132,7 @@ def test_rewind_audit_failure_persists_trace_and_reports_real_state(git_repo, mo
         )
     note = git_repo / "docs/tasks/t001_alpha/progress.md"
     fm, body = parse_front_matter(note)
-    assert fm["status"] == "backlog"
+    assert fm["status"] == "todo"
     assert "rewind audit failed" in fm["note"]
     assert not (git_repo / "worktrees/t001_alpha").exists()
 

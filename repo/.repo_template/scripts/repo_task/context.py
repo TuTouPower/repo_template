@@ -188,12 +188,12 @@ class RepoContext:
         return fm.get("worktree") or self.worktree_rel(fm["tid"])
 
 
-VALID_STATUSES = ("backlog", "active", "done", "dropped")
+VALID_STATUSES = ("todo", "active", "done", "dropped")
 TERMINAL_STATUSES = ("done", "dropped")
-# 活跃状态的前向顺序（backlog → active）
-STATUS_ORDER = ("backlog", "active")
+# 活跃状态的前向顺序（todo → active）
+STATUS_ORDER = ("todo", "active")
 # rewind 的合法来源与目标（唯一来源）；done 不在表内：实现提交不可原子回退。
-REWIND_TARGETS = {"active": ("backlog",), "dropped": ("backlog",)}
+REWIND_TARGETS = {"active": ("todo",), "dropped": ("todo",)}
 DEFAULT_REWIND = {source: targets[0] for source, targets in REWIND_TARGETS.items()}
 REVIEW_LEVELS = ("full", "single")
 DEFAULT_REVIEW_LEVEL = "full"

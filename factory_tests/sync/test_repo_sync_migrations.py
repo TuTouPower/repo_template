@@ -358,7 +358,7 @@ def test_workflow_migration_blocks_unintegrated_done_branch(env, directory):
     assert errors == []
     force_migrate_workflow_tasks(set(), sync=env["sync"])
 
-@pytest.mark.parametrize('status', ['active', 'backlog'])
+@pytest.mark.parametrize('status', ['active', 'todo'])
 def test_workflow_migration_ignores_unmerged_non_done_branch(env, status):
     consumer = env['consumer']
     _install_current_workflow_templates(consumer)
@@ -368,6 +368,52 @@ def test_workflow_migration_ignores_unmerged_non_done_branch(env, status):
     _, _, errors = workflow_migration_status(env['src'], sync=env["sync"])
     assert errors == []
     force_migrate_workflow_tasks(set(), sync=env["sync"])
+
+
+@pytest.mark.parametrize('status', ['backlog', 'dropped'])
+def test_workflow_migration_blocks_unmerged_legacy_backlog_or_dropped_branch(env, status):
+    consumer = env['consumer']
+    _install_current_workflow_templates(consumer)
+    _commit_consumer_baseline(consumer)
+    branch = _task_branch(consumer, 't001', 'old', status)
+
+    _, _, errors = workflow_migration_status(env['src'], sync=env["sync"])
+    assert any(branch in error for error in errors)
+    with pytest.raises(ctx.SyncError, match=branch):
+        force_migrate_workflow_tasks(set(), sync=env["sync"])
+
+
+def test_workflow_migration_upgrades_legacy_backlog_status_and_preflight_passes(env):
+    from repo_task import store as task_store
+    from template_sync.preflight import sync_preflight
+
+    consumer = env['consumer']
+    _install_current_workflow_templates(env['src'])
+    current_spec, current_task = _install_current_workflow_templates(consumer)
+    (consumer / '.repo_template/entity_schema.json').write_text('{"version": 1}\n', encoding='utf-8')
+    task_dir = consumer / 'docs/tasks/t001_legacy'
+    task_dir.mkdir(parents=True)
+    (task_dir / 'task.md').write_text(current_spec, encoding='utf-8')
+    (task_dir / 'progress.md').write_text(
+        current_task
+        .replace('tid: t000', 'tid: t001', 1)
+        .replace('slug: example_slug', 'slug: legacy', 1)
+        .replace('status: todo', 'status: backlog  # legacy', 1),
+        encoding='utf-8',
+    )
+    _commit_consumer_baseline(consumer)
+
+    pf = sync_preflight(env['src'], env['sync'])
+    assert pf.error is None
+    kinds = [kind for kind, _ in pf.migrations]
+    assert 'workflow-schema' in kinds
+    assert 'entity-storage' not in kinds
+
+    changed: set[Path] = set()
+    reports = force_migrate_workflow_tasks(changed, sync=env['sync'])
+    assert any('docs/tasks/t001_legacy/progress.md' in r for r in reports)
+    tasks = task_store._scan_tasks_in_directory(consumer / 'docs/tasks')
+    assert [(t['tid'], t['status']) for t in tasks] == [('t001', 'todo')]
 
 def test_workflow_migration_lists_every_unintegrated_done_branch(env):
     consumer = env['consumer']

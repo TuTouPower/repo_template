@@ -8,7 +8,7 @@
 
 |路径|用途|写权归属|
 |---|---|---|
-|`docs/tasks/{tid}_{slug}/`|task 需求规格、进展与评审证据|终生在 `docs/tasks/` 原位流转（`backlog/active/done/dropped`），不进 `archive/`。`task.md`、`progress.md`、`handoff.json`、`review_*.md` 属于受保护核心资产，禁止跨 task 篡改|
+|`docs/tasks/{tid}_{slug}/`|task 需求规格、进展与评审证据|终生在 `docs/tasks/` 原位流转（`todo/active/done/dropped`），不进 `archive/`。`task.md`、`progress.md`、`handoff.json`、`review_*.md` 属于受保护核心资产，禁止跨 task 篡改|
 |`docs/specs/<slug>.md`|需求级 spec；front matter `slug/status/tasks` 派生清单|task 收尾时更新 tasks；废弃置 `status: retired`，不迁移目录|
 |`docs/pending/`|待办条目（`pNNN_{slug}.md`）|终生在 `docs/pending/` 原位流转（`todo/parked/closed`），不进 `archive/`|
 |`docs/spikes/{sid}_{slug}/`|技术 spike 报告与实验代码|终生在 `docs/spikes/` 原位流转（`active/completed/superseded`），不进 `archive/`|
@@ -35,9 +35,9 @@
 
 ## task 状态读取
 
-task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → 主干，`task.py effective-status` 只读输出有效状态与来源。Task 终生在 `docs/tasks/` 原位流转，生命周期经历 `backlog / active / done / dropped`，无物理搬迁归档机制。done 与 integrated 分开呈现：done 表示实施完成，integrated 表示已合入主干。进行中 task 的状态在其合并前不进主干；`list/show/preflight --ref` 用于只读分支快照，不能据主干旧 backlog 重复 start 或维护。
+task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → 主干，`task.py effective-status` 只读输出有效状态与来源。Task 终生在 `docs/tasks/` 原位流转，生命周期经历 `todo / active / done / dropped`，无物理搬迁归档机制。done 与 integrated 分开呈现：done 表示实施完成，integrated 表示已合入主干。进行中 task 的状态在其合并前不进主干；`list/show/preflight --ref` 用于只读分支快照，不能据主干旧 todo 重复 start 或维护。
 
-误 `drop` 后需要继续实施时，用 `python3 .repo_template/scripts/task.py rewind {tid} --reason "..." [--yes]` 将 `dropped` 撤回 `backlog`；只允许目标 `backlog`，并写入 append-only 审计与 `note`。含未合并提交的分支会保留待人工决定。`done` 不可回退；review 失效的修复按 `recovery.md` 处理。
+误 `drop` 后需要继续实施时，用 `python3 .repo_template/scripts/task.py rewind {tid} --reason "..." [--yes]` 将 `dropped` 撤回 `todo`；只允许目标 `todo`，并写入 append-only 审计与 `note`。含未合并提交的分支会保留待人工决定。`done` 不可回退；review 失效的修复按 `recovery.md` 处理。
 
 ## task worktree 本地文件
 
@@ -50,7 +50,7 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 ## 命名与格式
 
 - `AGENTS.md`、`README.md` 是工具入口例外。
-- task 编号：占位 `{tid}`，值小写 `t001`、`t042`…。目录 / 分支 / finding / worktree：`docs/tasks/{tid}_{slug}/`、`{tid}_{slug}`、`{tid}_code_fNNN`、`../{repo}_{tid}`。`{repo}` 取消费仓目录名。Task 终生在 `docs/tasks/` 原位流转，状态（`backlog / active / done / dropped`）就地在 `progress.md` 更新，不迁入 `archive/`。
+- task 编号：占位 `{tid}`，值小写 `t001`、`t042`…。目录 / 分支 / finding / worktree：`docs/tasks/{tid}_{slug}/`、`{tid}_{slug}`、`{tid}_code_fNNN`、`../{repo}_{tid}`。`{repo}` 取消费仓目录名。Task 终生在 `docs/tasks/` 原位流转，状态（`todo / active / done / dropped`）就地在 `progress.md` 更新，不迁入 `archive/`。
 - spike 编号：占位 `{sid}`，值小写 `s001`、`s003`…。目录：`docs/spikes/{sid}_{slug}/`。Spike 由 `.repo_template/scripts/spikes.py new` 锁内分配，终生在 `docs/spikes/` 内原位表达 `active / completed / superseded`，报告与实验代码一起保留，不迁入 `archive/`。
 - 总账编号：task / 待办 / 发现 / spike 四类分别递增，路径为 `docs/tasks/tNNN_{slug}/`、`docs/pending/pNNN_{slug}.md`、`docs/findings/dNNN_{slug}.md`、`docs/spikes/sNNN_{slug}/`，编号来自路径。四类只经 `task.py add` / `pending.py new` / `findings.py new` / `spikes.py new` 创建——四个入口共用 `$GIT_COMMON_DIR` 的 `TASK_ID_LOCK_NAME` 排他锁，锁内扫描本机已有的本地分支、远端跟踪分支 `refs/remotes/*`、tag、全部登记 worktree 可达的 commit 历史、分支 tip、工作区磁盘与 index，取该类别最大已占编号加一；进入过 Git 历史的编号不复用，既不在历史也不在当前工作区/index 的编号自然回收，全程不联网、不处理独立 clone 间并发。运行中发现同号多处直接报错并要求手动修改消除；存量 `d`/`p`/`s` 重复由 `repo_sync.py apply` 的 entity-storage 内置迁移一次性检查、一次性改号消除（见 `sync.md`）。`pNNN` 在 `docs/pending/` 原位表达 `todo / parked / closed`；`dNNN` 在 `docs/findings/` 递增保存技术发现；均不迁入 `archive/`，不维护索引文件。交接快照固定在 `docs/handoff.md`，单文件维护当前状态，不迁入 `archive/`，历史由 Git 提交保留。
 - AC 编号：spec 验收标准每条行为 AC 用 `AC-NNN`（三位十进制，task 内从 1 顺序编号）。编号一旦分配永久归属，删除后不复用（允许断号，不强制连续），新增用下一个编号。创建时均为未勾选（`- [ ]`），实施验证通过后由实施 Agent 就地打勾（`- [x]`），Review Agent 独立复核打勾真实性（报告「AC 复验方式」逐条判 `TICK-VALID` / `TICK-VOID`，未打勾记 `TICK-VOID`；`task.py review-status` 门禁：任一 `TICK-VOID` 判 FAIL，AC 行与 `task.md` 编号不一致或格式错判 INCOMPLETE，完整格式见 `.repo_template/docs/review_prompts/share_prompt.txt`）。合入时门禁机械检查全部 AC 是否勾选完成——未打勾阻断合入。编号规范属 task 模板门禁，见 `.repo_template/docs/task_template/task.md`。
@@ -99,7 +99,7 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 
 父流程直接读取 `.repo_template/skills/{child}/SKILL.md` 执行正文，禁止通过原生 Skill 工具嵌套调用。只接受注册调用边，主路径传 tid、owner_id、写域与授权；attempt / execution_id 仅在 recovery 显式指定 exact identity 时传。父流程授权不扩大，缺少所需授权时停止；`analysis-only` 不含 task 立项或 commit，merge 必须另行授权。自然语言匹配 description 不构成显式授权。
 
-CLI/reviewer 接口与 skill 调用图分开：创建有效性用 `preflight {tid} --creation`；执行就绪仍用 `preflight {tid} --allow-backlog`，执行期严格验证用 `preflight --require-verified --owner-id ...`。创建有效性不能替代后两者。reviewer 只读，checker 的 PASS/FAIL/INCOMPLETE 和 next_action 是机械判定，不授予写权。
+CLI/reviewer 接口与 skill 调用图分开：创建有效性用 `preflight {tid} --creation`；执行就绪仍用 `preflight {tid} --allow-todo`，执行期严格验证用 `preflight --require-verified --owner-id ...`。创建有效性不能替代后两者。reviewer 只读，checker 的 PASS/FAIL/INCOMPLETE 和 next_action 是机械判定，不授予写权。
 
 多会话 owner_id、claim、接管与 `task.py recovery` 诊断、`review_limit` / `verify_limit` 上限见 `recovery.md`。
 
@@ -115,7 +115,7 @@ Git 原生 integrate 的内容校验依赖 `git merge-tree --write-tree --name-o
 
 `/task-create` → `/task-schedule` → `task.py plan`（本波链）/ `view --serve` → 一个或多个会话 `/task-run`（多会话手动并发各跑一段；状态变后重跑 `plan` 得下一批）。单个 task 的 `/task-run` 主路径只传 `tid` 与 `owner_id`：主仓 `run-begin` → `render_review_prompts.py --tid {tid}`（位置由状态机裁决，主仓或 worktree 均可调用，只读 active task 的登记 worktree）/ worktree 内 `preflight` / `task.py review-status` / `finish` → 主仓 `run-close --result done`；merge 经授权后 `integrate {tid}` 与 `integrate {tid} --continue`。阻塞或失败用 `run-close --result blocked|failed`；`recovery` 与原语子命令只在恢复时使用。goal 模式自治跑队列：先 `task.py goal` 冻结队列并粘贴其输出的 `/goal` 行，终态以 `task.py goal-check` marker 判定。
 
-`/task-integrate` 是公开入口：无参运行 `task.py integrate` 只列待合单体/链尾候选并等待授权；显式 tid 用 `integrate {tid}`，多成员链用 `integrate-chain {tail_tid}`，只授权该范围。`/task-combine` 合并范围重叠或拆得过细的 backlog task；未点名时只提出候选等待确认，不自行决定合并范围。两者都不自动执行 Git merge、不 push；`task-combine` 的 backlog 图改写只在用户确认来源范围后执行。
+`/task-integrate` 是公开入口：无参运行 `task.py integrate` 只列待合单体/链尾候选并等待授权；显式 tid 用 `integrate {tid}`，多成员链用 `integrate-chain {tail_tid}`，只授权该范围。`/task-combine` 合并范围重叠或拆得过细的 todo task；未点名时只提出候选等待确认，不自行决定合并范围。两者都不自动执行 Git merge、不 push；`task-combine` 的 todo 图改写只在用户确认来源范围后执行。
 
 goal 快照是主仓级单份文件（现行 schema `version: 2`，含 `edges` 冻结拓扑；旧版快照由 `repo_sync.py apply` 升版，运行期不兼容旧版）；多会话不要互相覆盖队列。无参已有快照只展示；`--reset` 直接重建并覆盖，`--clear` 仅清除快照，显式 tid 改变队列时需确认（`--yes` 表示已确认）。覆盖前保存需要保留的队列，成员与顺序无法确认时停止。默认新队列复用 `plan --serial` 的依赖拓扑；显式 tid 保留输入顺序。队列分链、base 与阻塞规则见[执行拓扑](architecture.md#%E6%89%A7%E8%A1%8C%E6%8B%93%E6%89%91)。`goal-check` 输出 execution_complete、integrated 和 awaiting_merge tid；COMPLETE 仅表示执行闭环，不表示已合主干。`goal-check` 的退出码为 COMPLETE=0、STOPPED=3、INCOMPLETE=2，快照错误为 1；合法停止不等于全部完成。
 

@@ -131,7 +131,7 @@ def test_independent_worktree_operations_do_not_interfere(
     assert wt_a.is_dir()
     assert (wt_a / ".git").is_file()  # worktree gitfile
 
-    # 2. 检查此时 repo_b 仍然干净且处于 backlog
+    # 2. 检查此时 repo_b 仍然干净且处于 todo
     res_b_branches = git_run(repo_b, "branch", "--list")
     assert "t001_alpha" not in res_b_branches.stdout
     assert not (tmp_path / "repo_b_t001").exists()

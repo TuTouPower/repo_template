@@ -254,7 +254,7 @@ def test_r06_handoff_json_reported_and_never_written(tmp_path: Path) -> None:
     task_dir = root / "docs/tasks/t001_probe"
     task_dir.mkdir(parents=True)
     (task_dir / "progress.md").write_text(
-        '---\ntid: "t001"\nslug: "probe"\ntitle: "probe"\nstatus: "backlog"\n---\n'
+        '---\ntid: "t001"\nslug: "probe"\ntitle: "probe"\nstatus: "done"\n---\n'
         "## 实施笔记\n\n无\n",
         encoding="utf-8",
     )

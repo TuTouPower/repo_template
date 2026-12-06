@@ -11,7 +11,7 @@ main ─┬─ t001 ── t003 ── t004   链 1：三者经依赖或冲突�
       └─ t002                   链 2：与其它成员无关
 ```
 
-链内后继因此继承前置成果。每个成员的链编号与 base 由 `task.py plan --serial --json [tid ...]` 的 `members[]` 给出，默认队列与显式 tid 队列共用同一计算；队列中依赖排在依赖者之后时拒绝。队列外依赖须在 `start` 前已 done（未合入主干时须位于单条祖先链，或显式以链尾分支为 `--base`）；在主干新建或更新调度图并已提交的 backlog task 可直接以未合并链尾分支为 `--base` 起步，`start` 从主干权威同步该 task 目录到新 worktree。`run-begin`（内含 start）同时检查：
+链内后继因此继承前置成果。每个成员的链编号与 base 由 `task.py plan --serial --json [tid ...]` 的 `members[]` 给出，默认队列与显式 tid 队列共用同一计算；队列中依赖排在依赖者之后时拒绝。队列外依赖须在 `start` 前已 done（未合入主干时须位于单条祖先链，或显式以链尾分支为 `--base`）；在主干新建或更新调度图并已提交的 todo task 可直接以未合并链尾分支为 `--base` 起步，`start` 从主干权威同步该 task 目录到新 worktree。`run-begin`（内含 start）同时检查：
 
 - `depends_on` 的有效状态均为 done；
 - 实际 base 包含每个依赖的实现 SHA；
@@ -33,7 +33,7 @@ run-begin(start → reserve → claim) → task-work(finish) → run-close(termi
 
 执行权由 ledger 的 execution_claimed 事件表达，在 ledger 锁内比较并交换；owner_id 属于会话，identity 属于 attempt，两者不可混用。没有自动过期；跨会话接管须确认原会话停止并提供旧 owner。start、图维护、集成和模板同步共用 Git common dir 控制面锁，避免互相读写半途状态。
 
-正式 task 状态只有 `backlog / active / done / dropped`。遇到阻塞时 task 保持 active，实施笔记记录原因；当前 attempt 写 `terminal=stopped` 和 `report=blocked`。条件补齐后 reserve 新 attempt 继续原 worktree。
+正式 task 状态只有 `todo / active / done / dropped`。遇到阻塞时 task 保持 active，实施笔记记录原因；当前 attempt 写 `terminal=stopped` 和 `report=blocked`。条件补齐后 reserve 新 attempt 继续原 worktree。
 
 `review_limit` 和 `verify_limit` 跨 attempt 持久化，新 attempt 不清零历史。用户批准追加轮次时，只能通过 `task.py limits` 增加绝对上限并记录原因。这是 agent 必须遵守的流程约束：`--reason` 由调用方填写，代码只核对记录与上限变化一致，不核验批准来源。
 
@@ -41,11 +41,11 @@ run-begin(start → reserve → claim) → task-work(finish) → run-close(termi
 
 - `depends_on`：真实硬前置；有环或引用缺失时拒绝。
 - `conflicts_with`：并发提示；声明可单向，读取时按无向关系处理。
-- backlog 之间的冲突不按 tid 强行裁决先后；`plan` 将其分到不同建议链。
-- 与 active task 冲突的 backlog 不作为当前并发链首。
+- todo 之间的冲突不按 tid 强行裁决先后；`plan` 将其分到不同建议链。
+- 与 active task 冲突的 todo 不作为当前并发链首。
 - 串行执行不受 conflicts 限制。
 
-backlog 合并通过 merge-backlog 收缩子图：外部前置并集进入目标，下游依赖改指并去重，组内边消除；先验证整图与可编辑性，再在持久文件事务中批量写入。中断用 graph-transaction 查询/恢复。start 拒绝实际 base 与当前任务图不一致，不能借未提交图变更绕过依赖。默认队列与 goal 共用 plan 的拓扑，串行本身满足冲突，不把冲突提示转为反向硬边。
+todo 合并通过 merge-todo 收缩子图：外部前置并集进入目标，下游依赖改指并去重，组内边消除；先验证整图与可编辑性，再在持久文件事务中批量写入。中断用 graph-transaction 查询/恢复。start 拒绝实际 base 与当前任务图不一致，不能借未提交图变更绕过依赖。默认队列与 goal 共用 plan 的拓扑，串行本身满足冲突，不把冲突提示转为反向硬边。
 
 `task.py view` 展示当前有效状态，依赖已满足但彼此冲突的 task 会同时列出并明确提示不要并行；`task.py plan` 负责把它们分到不同建议链。状态变化后按当前 front matter 重新计算；调度字段只有 `depends_on` 与 `conflicts_with`，不要求声明冲突反向边。
 
@@ -53,14 +53,14 @@ backlog 合并通过 merge-backlog 收缩子图：外部前置并集进入目标
 
 ### 固定路径契约
 
-Task 终生在 `docs/tasks/{tid}_{slug}/` 原位流转，生命周期业务状态为 `backlog / active / done / dropped`，不进行物理搬迁归档：
+Task 终生在 `docs/tasks/{tid}_{slug}/` 原位流转，生命周期业务状态为 `todo / active / done / dropped`，不进行物理搬迁归档：
 
-- `add` 创建固定目录，状态为 backlog；
+- `add` 创建固定目录，状态为 todo；
 - `start` / `run-begin` 保持同一相对路径并在所属 worktree 激活；
 - `finish` 验证后原位写 done，生成 `handoff.json` 并提交实现 commit；
 - `drop` 原位写 dropped 并记录原因；
-- `rewind` 可将 active 或 dropped 撤回 backlog，状态变更前写 append-only 审计；done 不可回退；
-- `merge-backlog` 改写依赖图并将非目标来源原位写 dropped；
+- `rewind` 可将 active 或 dropped 撤回 todo，状态变更前写 append-only 审计；done 不可回退；
+- `merge-todo` 改写依赖图并将非目标来源原位写 dropped；
 - `integrate` 保持所有成员目录在原位，主干记录 `integrated` 事件。
 
 Pending 终生在 `docs/pending/` 原位流转（`todo / parked / closed`），closed 纠正经 `pending.py reopen`（closed → todo/parked，须理由并保留历史）；Spike 终生在 `docs/spikes/` 原位流转（`active / completed / superseded`）；交接快照固定在 `docs/handoff.md` 单文件维护，review 以最近 5 个为保留上限（pre-commit 在新增 review 时检查），且不归档。所有查询和恢复工具均基于规范固定路径，不做多目录或位置推断。

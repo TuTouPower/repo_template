@@ -1,4 +1,4 @@
-"""Atomic graph rewrites for backlog consolidation."""
+"""Atomic graph rewrites for todo consolidation."""
 
 import sys
 from argparse import Namespace
@@ -13,23 +13,23 @@ from .store import load_task, scan_tasks, task_effective_state
 from .file_transaction import GRAPH_TRANSACTION_DIR, state_transaction
 
 
-def cmd_merge_backlog(args):
+def cmd_merge_todo(args):
     repo = args.repo
     require_primary_worktree(repo=repo)
     sources = set(parse_tid_list(args.sources, field="--sources", allow_empty=False))
     group = sources | {args.tid}
     if len(group) < 2:
-        sys.exit("合并至少需要两个不同 backlog 成员")
+        sys.exit("合并至少需要两个不同 todo 成员")
     with git_common_lock(repo.root, CONTROL_LOCK_NAME):
         schedule = compute_schedule(repo=repo)
         main_tasks = {task["tid"]: task for task in scan_tasks(repo=repo)}
         tasks = schedule["tasks"]
         for tid in group:
-            if tid not in main_tasks or tasks[tid]["status"] != "backlog" or task_effective_state(tid, main_tasks[tid], repo=repo):
-                sys.exit(f"{tid} 必须是尚未执行的 main backlog")
+            if tid not in main_tasks or tasks[tid]["status"] != "todo" or task_effective_state(tid, main_tasks[tid], repo=repo):
+                sys.exit(f"{tid} 必须是尚未执行的 main todo")
         from .ledger import ledger_read
         if any(event.get("tid") in group and event.get("attempt") for event in ledger_read(repo=repo)):
-            sys.exit("来源或目标已有执行历史，不可作为 backlog 合并成员")
+            sys.exit("来源或目标已有执行历史，不可作为 todo 合并成员")
         dependencies = {tid: set(deps) for tid, deps in schedule["dependencies"].items()}
         conflicts = {tid: set(peers) for tid, peers in schedule["conflicts"].items()}
         affected = group | {tid for tid in dependencies if dependencies[tid] & group or conflicts[tid] & group}
@@ -57,7 +57,7 @@ def cmd_merge_backlog(args):
             peers = dump_tid_list(sorted(conflicts[tid]))
             if deps == task.get("depends_on", "") and peers == task.get("conflicts_with", ""):
                 continue
-            if tid not in main_tasks or task["status"] != "backlog" or task_effective_state(tid, main_tasks[tid], repo=repo):
+            if tid not in main_tasks or task["status"] != "todo" or task_effective_state(tid, main_tasks[tid], repo=repo):
                 sys.exit(f"合并需要改写不可编辑的 {tid}；未写入")
             _, path, fm, body = load_task(tid, repo=repo)
             fm.update(depends_on=deps, conflicts_with=peers)
@@ -100,7 +100,7 @@ def cmd_merge_backlog(args):
             transaction.accept()
         except (OSError, ctx.TaskDataError, SystemExit) as error:
             transaction.rollback(automatic=True)
-            raise ctx.TaskDataError(f"backlog 合并失败，已恢复图与来源元数据：{error}") from error
+            raise ctx.TaskDataError(f"todo 合并失败，已恢复图与来源元数据：{error}") from error
     print(f"graph merged into {args.tid}: {', '.join(sorted(group))}；依赖与冲突已改指，来源已标记 dropped")
 
 

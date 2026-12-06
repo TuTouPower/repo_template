@@ -50,7 +50,7 @@ python3 "$product/.repo_template/scripts/repo_sync.py" --consumer "$consumer" --
 
 ## 其它内置迁移
 
-workflow 将 `spec.md` + `task.md` 或 `task.md` + `note.md` 转为 `task.md` + `progress.md`，保留实施记录与 review 处置，更新模板规范块、旧 `status: blocked` 与轮次上限字段。`note.md` 与 `progress.md` 并存时阻断，不猜测合并。预检按转换后的 progress 验证实体，避免依赖顺序误报。
+workflow 将 `spec.md` + `task.md` 或 `task.md` + `note.md` 转为 `task.md` + `progress.md`，保留实施记录与 review 处置，更新模板规范块、旧 `status: blocked` / `status: backlog` 与轮次上限字段。`note.md` 与 `progress.md` 并存时阻断，不猜测合并。预检按转换后的 progress 验证实体，避免依赖顺序误报。
 
 `agents-zones` 按历史模板基线拆分 AGENTS；`specs-layout` 把 archive specs 迁回 `docs/specs`、补 front matter 并删除 `docs/specs_index.md`，预检全部 slug、front matter 与目标冲突；`reviews` 合并 archive 后只保留最近 5 个，超额目录一律删除（含 `_meta/`、被引用或忽略附件），在 plan 与执行报告逐目录展示。
 

@@ -15,7 +15,7 @@ reviewer 不再自行去读 task：契约区与上下文区正文直接注入 pr
   python3 .repo_template/scripts/render_review_prompts.py --tid t001 --root /path/to/repo
 
 准入：active（执行期）或 done（review_repair 补审）且存在登记 worktree。
-backlog 主仓副本是滞后快照，明确拒绝。
+todo 主仓副本是滞后快照，明确拒绝。
 --out-dir 必须在仓库内且不得落在 docs/tasks/ 下（prompt 内含 task_dir/repo_root
 绝对路径，落进 task 目录会被一并提交；请用 .scratch/review_prompts）
 """

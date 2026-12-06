@@ -54,7 +54,7 @@ def test_merge_preserves_downstream_and_unions_external_dependencies(git_repo, n
     target = "t005" if new_target else "t001"
     _edit(repo, "t001", depends_on="t004", conflicts_with="t004")
     _edit(repo, "t003", depends_on="t001,t002", conflicts_with="t002")
-    result = _task_cli(repo, "merge-backlog", target, "--sources", "t001,t002")
+    result = _task_cli(repo, "merge-todo", target, "--sources", "t001,t002")
     assert result.returncode == 0, result.stderr
     assert _fm(repo, "t003")["depends_on"] == target
     assert _fm(repo, "t003")["conflicts_with"] == target
@@ -75,7 +75,7 @@ def test_merge_cycle_rejection_is_zero_write(git_repo):
     _edit(git_repo, "t001", depends_on="t003")
     _edit(git_repo, "t003", depends_on="t002")
     before = {p: p.read_bytes() for p in (git_repo / "docs/tasks").glob("t*/progress.md")}
-    result = _task_cli(git_repo, "merge-backlog", "t001", "--sources", "t001,t002")
+    result = _task_cli(git_repo, "merge-todo", "t001", "--sources", "t001,t002")
     assert result.returncode != 0 and "依赖环" in result.stderr
     assert all(path.read_bytes() == content for path, content in before.items())
 
@@ -86,7 +86,7 @@ def test_merge_rejects_active_conflict_peer_without_partial_rewrite(git_repo):
     _git(git_repo, "commit", "-m", "graph")
     assert _task_cli(git_repo, "start", "t003").returncode == 0
     before = _fm(git_repo, "t001")
-    result = _task_cli(git_repo, "merge-backlog", "t002", "--sources", "t001,t002")
+    result = _task_cli(git_repo, "merge-todo", "t002", "--sources", "t001,t002")
     assert result.returncode != 0 and "不可编辑" in result.stderr
     assert _fm(git_repo, "t001") == before
 
@@ -191,7 +191,7 @@ def test_unconfigured_business_verification_blocks_execution_but_not_creation(gi
     path.write_text(path.read_text().replace("project_configured", "template_default"))
     creation = _task_cli(git_repo, "preflight", "t001", "--creation")
     assert creation.returncode == 0 and "项目验证策略尚未确认" in creation.stdout
-    execution = _task_cli(git_repo, "preflight", "t001", "--allow-backlog")
+    execution = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
     assert execution.returncode != 0 and "不能代替业务验收" in execution.stdout
 
 

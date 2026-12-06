@@ -57,9 +57,9 @@ def test_quote_unquote_roundtrip():
 # --- dump / parse ---
 
 def test_dump_quotes_all_values():
-    out = dump_front_matter({"tid": "t001", "status": "backlog"})
+    out = dump_front_matter({"tid": "t001", "status": "todo"})
     assert 'tid: "t001"' in out
-    assert 'status: "backlog"' in out
+    assert 'status: "todo"' in out
 
 
 def test_dump_preserves_key_order():
@@ -136,11 +136,11 @@ def test_parse_strips_inline_comment_unquoted(tmp_path):
     """照搬文档示例（值尾部行内注释）不污染值；引号内的 # 保留。"""
     p = tmp_path / "task.md"
     p.write_text(
-        '---\nstatus: backlog        # backlog / active / done\ntitle: "含 # 号"\n---\nx\n',
+        '---\nstatus: todo        # todo / active / done\ntitle: "含 # 号"\n---\nx\n',
         encoding="utf-8",
     )
     fm, _ = parse_front_matter(p)
-    assert fm["status"] == "backlog"
+    assert fm["status"] == "todo"
     assert fm["title"] == "含 # 号"
 
 

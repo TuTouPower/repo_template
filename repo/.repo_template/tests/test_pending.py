@@ -631,7 +631,7 @@ def test_task_add_uses_unified_scan_and_purge_reclaims_uncommitted_draft(
     remote_task = repo / "docs/tasks/t007_remote"
     remote_task.mkdir(parents=True, exist_ok=True)
     fm, body = parse_front_matter(tpl_dir / "progress.md")
-    fm.update({"tid": "t007", "slug": "remote", "title": "remote", "status": "backlog"})
+    fm.update({"tid": "t007", "slug": "remote", "title": "remote", "status": "todo"})
     write_front_matter(remote_task / "progress.md", fm, body)
     (remote_task / "task.md").write_bytes((tpl_dir / "task.md").read_bytes())
     _git(repo, "add", "-A")

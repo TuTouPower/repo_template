@@ -73,7 +73,7 @@ def cmd_add(args):
             "tid": tid,
             "slug": args.slug,
             "title": args.title.strip(),
-            "status": "backlog",
+            "status": "todo",
             "branch": "",
             "worktree": "",
             "review_level": args.review_level,
@@ -91,7 +91,7 @@ def cmd_add(args):
                 "请先更新 .repo_template/docs/task_template/，旧字段只能经显式迁移处理"
             )
         write_front_matter(note_md, fm, body)
-    print(f"added {tid} '{fm['title']}' status=backlog review_level={fm['review_level']}")
+    print(f"added {tid} '{fm['title']}' status=todo review_level={fm['review_level']}")
     print(f"工作区：{repo.rel(task_dir)}（已从模板复制 task.md / {ctx.PROGRESS_FILE}）")
 
 @control_locked
@@ -127,15 +127,15 @@ def cmd_edit(args):
     task, path, fm, body = load_task(args.tid, repo=repo)
     if fm["status"] in ctx.TERMINAL_STATUSES:
         sys.exit(f"{args.tid} 已是终态（{fm['status']}），不可编辑")
-    if fm["status"] != "backlog":
+    if fm["status"] != "todo":
         sys.exit(
-            f"{args.tid} status={fm['status']}；edit 只改 main 中未进入链的 backlog，"
+            f"{args.tid} status={fm['status']}；edit 只改 main 中未进入链的 todo，"
             "active 请在自身 worktree 内编辑"
         )
     covered = task_effective_state(args.tid, fm, repo=repo)
     if covered:
         sys.exit(
-            f"{args.tid} 在 main 中为 backlog，但{covered}；"
+            f"{args.tid} 在 main 中为 todo，但{covered}；"
             "main 副本已滞后，edit 拒绝操作过期状态"
         )
 
@@ -240,7 +240,7 @@ def cmd_edit(args):
             if local_declares:
                 conflicts.remove(peer_tid)
             if peer_declares:
-                if peer_fm["status"] != "backlog" or task_effective_state(peer_tid, peer_fm, repo=repo):
+                if peer_fm["status"] != "todo" or task_effective_state(peer_tid, peer_fm, repo=repo):
                     sys.exit(
                         f"{peer_tid} 仍声明与 {args.tid} 冲突，但其状态不可安全编辑；"
                         "请先处理该 task 后再移除关系"
@@ -350,13 +350,13 @@ def cmd_preflight(args):
 
     # 1. 状态
     creation = getattr(args, "creation", False)
-    if creation and (fm["status"] != "backlog" or args.require_verified):
-        sys.exit("--creation 仅用于 backlog，且不能与 --require-verified 同用")
-    allow_backlog = args.allow_backlog or creation
+    if creation and (fm["status"] != "todo" or args.require_verified):
+        sys.exit("--creation 仅用于 todo，且不能与 --require-verified 同用")
+    allow_todo = args.allow_todo or creation
     if fm["status"] in ctx.TERMINAL_STATUSES:
         problems.append(f"status={fm['status']}，已是终态不可执行")
-    elif fm["status"] == "backlog" and not allow_backlog:
-        msg = "status=backlog，须先 start"
+    elif fm["status"] == "todo" and not allow_todo:
+        msg = "status=todo，须先 start"
         if source_ref:
             covered = task_effective_state(args.tid, fm, repo=repo)
             if covered:
@@ -365,9 +365,9 @@ def cmd_preflight(args):
                     "--ref 仅读取 Git 提交快照，请在 task worktree 内部直接运行 preflight）"
                 )
             else:
-                msg += f"（ref 快照 {source_ref} 中仍为 backlog；--ref 仅读取 Git 提交快照）"
+                msg += f"（ref 快照 {source_ref} 中仍为 todo；--ref 仅读取 Git 提交快照）"
         problems.append(msg)
-    elif fm["status"] not in ("active", "backlog"):
+    elif fm["status"] not in ("active", "todo"):
         problems.append(f"status={fm['status']}，不可执行")
 
     # 2. task 需求规格完整与未知契约
@@ -408,11 +408,11 @@ def cmd_preflight(args):
     if source_ref:
         warnings.append(f"ref 快照 {source_ref}：未检查 task worktree 与当前脏改动")
     else:
-        if fm["status"] == "backlog":
+        if fm["status"] == "todo":
             covered = task_effective_state(args.tid, fm, repo=repo)
             if covered:
                 warnings.append(
-                    f"main 中为 backlog，但{covered}；"
+                    f"main 中为 todo，但{covered}；"
                     "main 副本滞后，不能据此重复 start"
                 )
         if fm["status"] == "active" and not in_own_task_worktree(fm, repo=repo):
@@ -421,7 +421,7 @@ def cmd_preflight(args):
             )
 
         dirty = porcelain_entries(repo=repo)
-        if fm["status"] == "backlog":
+        if fm["status"] == "todo":
             uncommitted = [
                 p for p in dirty
                 if not p.startswith(task["dir"])
@@ -592,7 +592,7 @@ def _close_task(args, status: str, note: str | None, *, repo) -> None:
             covered = task_effective_state(args.tid, fm, repo=repo)
             if covered:
                 sys.exit(
-                    f"{args.tid} 在主干中为 backlog，但{covered}；"
+                    f"{args.tid} 在主干中为 todo，但{covered}；"
                     "主干副本已滞后。请到对应 worktree 执行 drop，或先合并该 task 分支"
                 )
 
@@ -751,7 +751,7 @@ def _finish_prechecks(args) -> dict:
     # 1. 严格 preflight（等价 preflight --require-verified --owner-id）
     try:
         cmd_preflight(argparse.Namespace(
-            tid=tid, allow_backlog=False, creation=False, ref=None,
+            tid=tid, allow_todo=False, creation=False, ref=None,
             require_verified=True, owner_id=args.owner_id, repo=repo,
         ))
     except SystemExit as stop:
@@ -1022,7 +1022,7 @@ def cmd_rewind(args):
     worktree = (repo.root / worktree_rel).resolve()
 
     # 新 start 不回写 main；从主仓 rewind 时读取登记 worktree 中的 active/dropped 状态。
-    if fm["status"] == "backlog" and str(worktree) in worktree_paths(repo=repo):
+    if fm["status"] == "todo" and str(worktree) in worktree_paths(repo=repo):
         worktree_note = worktree / task["dir"] / ctx.PROGRESS_FILE
         if worktree_note.is_file():
             worktree_fm, _ = parse_front_matter(worktree_note)
@@ -1031,8 +1031,8 @@ def cmd_rewind(args):
 
     effective = fm["status"]
     recorded = primary_fm["status"]
-    if effective == "backlog":
-        sys.exit(f"{args.tid} 已是 backlog，无可撤回")
+    if effective == "todo":
+        sys.exit(f"{args.tid} 已是 todo，无可撤回")
     targets = ctx.REWIND_TARGETS.get(effective)
     if targets is None:
         sys.exit(
@@ -1046,7 +1046,7 @@ def cmd_rewind(args):
 
     wt_msg = ""
     retained_note = ""
-    if target == "backlog":
+    if target == "todo":
         require_primary_worktree(repo=repo)
         branch = fm.get("branch", "")
         registered_branch = worktree_paths(repo=repo).get(str(worktree))
@@ -1085,7 +1085,7 @@ def cmd_rewind(args):
                 sys.exit("rewind aborted by user")
         removed, wt_msg = discard_worktree(worktree_rel, repo=repo, tid=args.tid)
         if not removed:
-            sys.exit(f"{wt_msg}\nrewind 中止：worktree 未清理时不能回到 backlog")
+            sys.exit(f"{wt_msg}\nrewind 中止：worktree 未清理时不能回到 todo")
         if branch and not own_commits:
             result = _git(["branch", "-D", branch], repo=repo)
             if result.returncode != 0:
@@ -1293,7 +1293,7 @@ def cmd_purge(args):
             "先清理引用后再 purge"
         )
     task, path, fm, body = load_task(args.tid, repo=repo)
-    require_status(fm, "backlog")
+    require_status(fm, "todo")
     task_dir = repo.root / task["dir"]
     if tracked_anywhere(task["dir"], repo=repo):
         sys.exit(
@@ -1318,7 +1318,7 @@ def cmd_purge(args):
         sys.exit(f"purge 中止：无法移动到 tombstone（{error}）")
     try:
         append_audit(
-            "purge", tid=fm["tid"], fr="backlog", to="deleted", reason=args.reason,
+            "purge", tid=fm["tid"], fr="todo", to="deleted", reason=args.reason,
             slug=fm.get("slug", ""), title=fm.get("title", ""), repo=repo,
         )
     except (OSError, ctx.TaskDataError) as error:

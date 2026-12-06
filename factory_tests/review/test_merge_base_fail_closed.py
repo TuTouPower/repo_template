@@ -8,7 +8,7 @@ from test_dispatch_integration import _git, git_repo  # noqa: F401
 
 from repo_task.context import RepoContext
 from repo_task.documents import parse_front_matter_text, write_front_matter
-from repo_task.integration import _is_pure_backlog_to_done_member_conflict
+from repo_task.integration import _is_pure_todo_to_done_member_conflict
 
 TASK_NAME = "t001_alpha"
 PROGRESS_PATH = f"docs/tasks/{TASK_NAME}/progress.md"
@@ -21,52 +21,52 @@ def _commit(repo, message):
     return _git(repo, "rev-parse", "HEAD").stdout.strip()
 
 
-def _write_done_progress(repo, backlog_text):
-    fm, body = parse_front_matter_text(backlog_text, source=PROGRESS_PATH)
+def _write_done_progress(repo, todo_text):
+    fm, body = parse_front_matter_text(todo_text, source=PROGRESS_PATH)
     fm["status"] = "done"
     write_front_matter(repo / PROGRESS_PATH, fm, body)
 
 
 def test_merge_base_unparseable_progress_is_not_auto_resolved(git_repo):
     """merge-base 处 progress.md 不可解析时，冲突不被自动消解。"""
-    backlog_text = _git(git_repo, "show", f"HEAD:{PROGRESS_PATH}").stdout
+    todo_text = _git(git_repo, "show", f"HEAD:{PROGRESS_PATH}").stdout
 
     (git_repo / PROGRESS_PATH).write_text("这不是合法的 front matter\n", encoding="utf-8")
     base_sha = _commit(git_repo, "base: unparseable progress")
     _git(git_repo, "branch", BRANCH, base_sha)
 
-    (git_repo / PROGRESS_PATH).write_text(backlog_text, encoding="utf-8")
-    _commit(git_repo, "main: restore backlog progress")
+    (git_repo / PROGRESS_PATH).write_text(todo_text, encoding="utf-8")
+    _commit(git_repo, "main: restore todo progress")
 
     _git(git_repo, "checkout", BRANCH)
-    _write_done_progress(git_repo, backlog_text)
+    _write_done_progress(git_repo, todo_text)
     _commit(git_repo, "branch: done")
     _git(git_repo, "checkout", "main")
 
     assert _git(git_repo, "merge-base", "HEAD", BRANCH).stdout.strip() == base_sha
-    assert not _is_pure_backlog_to_done_member_conflict(
+    assert not _is_pure_todo_to_done_member_conflict(
         BRANCH, [TASK_NAME], PROGRESS_PATH, repo=RepoContext.for_root(git_repo),
     )
 
 
 def test_merge_base_missing_progress_keeps_main_created_file_behavior(git_repo):
     """分叉后主干新建 progress.md 的场景，行为不变（仍可自动消解）。"""
-    backlog_text = _git(git_repo, "show", f"HEAD:{PROGRESS_PATH}").stdout
+    todo_text = _git(git_repo, "show", f"HEAD:{PROGRESS_PATH}").stdout
 
     _git(git_repo, "rm", PROGRESS_PATH)
     _git(git_repo, "commit", "-m", "base: remove progress")
     base_sha = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
     _git(git_repo, "branch", BRANCH, base_sha)
 
-    (git_repo / PROGRESS_PATH).write_text(backlog_text, encoding="utf-8")
-    _commit(git_repo, "main: create backlog progress")
+    (git_repo / PROGRESS_PATH).write_text(todo_text, encoding="utf-8")
+    _commit(git_repo, "main: create todo progress")
 
     _git(git_repo, "checkout", BRANCH)
-    _write_done_progress(git_repo, backlog_text)
+    _write_done_progress(git_repo, todo_text)
     _commit(git_repo, "branch: create done progress")
     _git(git_repo, "checkout", "main")
 
     assert _git(git_repo, "merge-base", "HEAD", BRANCH).stdout.strip() == base_sha
-    assert _is_pure_backlog_to_done_member_conflict(
+    assert _is_pure_todo_to_done_member_conflict(
         BRANCH, [TASK_NAME], PROGRESS_PATH, repo=RepoContext.for_root(git_repo),
     )

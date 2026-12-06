@@ -25,7 +25,7 @@ def node(tid, category, title=None):
         "id": tid,
         "title": title or tid,
         "category": category,
-        "status": "active" if category == "active" else "backlog",
+        "status": "active" if category == "active" else "todo",
         "depends_on": [],
         "conflicts_with": [],
     }
@@ -69,7 +69,7 @@ def test_blocked_conflict_not_chain_head():
         [
             node("t001", "blocked_deps"),
             node("t002", "blocked_conflict"),
-            node("t003", "backlog"),
+            node("t003", "todo"),
         ],
         [dep("t003", "t001"), conflict("t001", "t002")],
     ) == {"chains": [], "unassigned": ["t001", "t002", "t003"], "deferred": []}
@@ -83,7 +83,7 @@ def test_successor_conflicting_with_active_not_in_chain():
     assert plan_of(
         [
             node("t001", "runnable"),
-            node("t002", "backlog"),
+            node("t002", "todo"),
             node("t003", "active"),
         ],
         [dep("t001", "t002"), conflict("t002", "t003")],
@@ -92,7 +92,7 @@ def test_successor_conflicting_with_active_not_in_chain():
 
 def test_in_chain_conflict_serialized():
     assert plan_of(
-        [node("t001", "runnable"), node("t002", "backlog")],
+        [node("t001", "runnable"), node("t002", "todo")],
         [dep("t001", "t002"), conflict("t001", "t002")],
     ) == {"chains": [["t001", "t002"]], "unassigned": [], "deferred": []}
 
@@ -101,7 +101,7 @@ def test_successor_conflicting_other_head_not_in_chain():
     assert plan_of(
         [
             node("t001", "runnable"),
-            node("t002", "backlog"),
+            node("t002", "todo"),
             node("t003", "runnable"),
         ],
         [dep("t001", "t002"), conflict("t002", "t003")],
@@ -258,7 +258,7 @@ def test_serial_conflict_sort_tolerates_non_tid_keys():
                 "id": "weird",
                 "title": "w",
                 "category": "runnable",
-                "status": "backlog",
+                "status": "todo",
                 "depends_on": [],
                 "conflicts_with": [],
             },

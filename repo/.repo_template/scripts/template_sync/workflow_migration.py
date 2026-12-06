@@ -193,8 +193,10 @@ def _migrate_task_text(text: str, task_template: str) -> str:
                 continue
             has_review = has_review or bool(re.match(r'^review_limit\s*:', line))
             has_verify = has_verify or bool(re.match(r'^verify_limit\s*:', line))
-            if re.match(r'^status\s*:\s*["\']?blocked["\']?\s*$', line):
+            if re.match(r'^status\s*:\s*["\']?blocked["\']?(?:\s+#.*)?\s*$', line):
                 line = 'status: "active"'
+            elif re.match(r'^status\s*:\s*["\']?backlog["\']?(?:\s+#.*)?\s*$', line):
+                line = 'status: "todo"'
         migrated.append(line)
 
     guidance = _implementation_guidance(task_template)
@@ -293,13 +295,16 @@ def _unintegrated_done_branches(sync: ctx.SyncContext) -> tuple[str, list[str]]:
             f"无法判断 task 分支是否已合入 {base}（{unmerged.stderr.strip()}）；拒绝放行 schema 迁移"
         )
     pending = {line.strip() for line in unmerged.stdout.splitlines()}
-    return base, [branch for branch in sorted(branches) if branch in pending and _branch_task_status(branch, sync) == "done"]
+    return base, [
+        branch for branch in sorted(branches)
+        if branch in pending and _branch_task_status(branch, sync) in ("done", "backlog", "dropped")
+    ]
 
 
 def _unintegrated_done_message(base: str, branches: list[str]) -> str:
     return (
-        f"以下 task 分支状态为 done 但尚未合入 {base}：{', '.join(branches)}；"
-        "先在主仓 integrate（或 integrate-chain）合入后再同步"
+        f"以下 task 分支尚未合入 {base}（状态为 done/backlog/dropped）：{', '.join(branches)}；"
+        "done 分支先在主仓 integrate（或 integrate-chain）合入，遗留 backlog/dropped 分支先清理后再同步"
     )
 
 

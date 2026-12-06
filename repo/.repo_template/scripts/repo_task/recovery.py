@@ -85,7 +85,7 @@ def recovery_state(tid: str, *, repo) -> dict:
                 return phase("closed", "保留分支作下一 --base；整链完成后询问合并授权")
             state["action"] = f"停止：无登记 worktree，{detail}"
             return state
-        if task["status"] == "backlog":
+        if task["status"] == "todo":
             return phase("pending", "run-begin（start → reserve → claim）；若同名分支残留则先处理所有权")
         return state
     if registered_branch != branch:
@@ -99,7 +99,7 @@ def recovery_state(tid: str, *, repo) -> dict:
         return phase("corrupt", f"worktree 进展无法解析（{error}）；人工核查后处理")
     if fm.get("branch") != branch or fm.get("tid") != tid:
         return state
-    if fm.get("status") not in (*ctx.TERMINAL_STATUSES, "active", "backlog"):
+    if fm.get("status") not in (*ctx.TERMINAL_STATUSES, "active", "todo"):
         return phase(
             "corrupt",
             f"worktree 进展 status 非法或缺失（{fm.get('status')!r}）；人工核查后处理",

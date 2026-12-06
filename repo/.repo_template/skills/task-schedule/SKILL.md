@@ -1,6 +1,6 @@
 ---
 name: task-schedule
-description: 为 backlog task 写入真实的硬依赖 depends_on 与并发冲突 conflicts_with，执行计划由 task.py plan 只读计算。用户要求排依赖、标冲突或排出并发执行计划时调用。
+description: 为 todo task 写入真实的硬依赖 depends_on 与并发冲突 conflicts_with，执行计划由 task.py plan 只读计算。用户要求排依赖、标冲突或排出并发执行计划时调用。
 disable-model-invocation: true
 metadata:
   opencode/autoinvoke: "false"
@@ -8,7 +8,7 @@ metadata:
 
 # task-schedule
 
-为 backlog task 写入真实的硬依赖和并发冲突；执行计划由 `task.py plan` 只读计算。
+为 todo task 写入真实的硬依赖和并发冲突；执行计划由 `task.py plan` 只读计算。
 
 ## 组合契约
 
@@ -16,7 +16,7 @@ metadata:
 
 ## 流程
 
-1. 确定候选 task；无参数取有效 backlog，指定 tid 只处理这些 backlog。
+1. 确定候选 task；无参数取有效 todo，指定 tid 只处理这些 todo。
 2. 读取 spec、相关代码和当前 effective 状态。需要时查看 active worktree 的实际 diff，以免与正在进行的工作冲突。
 3. 写图：
     - `depends_on` 只表达必须先获得的行为、接口或产物；

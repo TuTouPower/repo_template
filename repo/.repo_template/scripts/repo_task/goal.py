@@ -3,7 +3,7 @@
 goal 模式的提示词必须是可机器判定的终态，而不是过程指令。本模块提供一对命令：
 
 - ``goal``：查看或冻结 ``Git common dir/repo_template/goal_queue.json``（已 gitignore，仅主仓）。
-  无参且已有快照时只读展示，不改顺序；首次无快照才按 backlog ∪ active 依赖拓扑冻结。
+  无参且已有快照时只读展示，不改顺序；首次无快照才按 todo ∪ active 依赖拓扑冻结。
   重建须显式 tid 或 ``--reset``；显式 tid 覆盖且与旧队列不一致时须确认（或 ``--yes``），
   ``--reset`` 直接覆盖免确认。
 - ``goal-check``：只读判定器。权威 = ledger 投影 + 主干状态 + worktree 登记，
@@ -169,7 +169,7 @@ def _clear_snapshot(repo) -> None:
     if queue_path(repo).exists():
         queue_path(repo).unlink()
         print("旧队列快照已清除。")
-    print("队列为空：没有 backlog/active task；不生成 goal。")
+    print("队列为空：没有 todo/active task；不生成 goal。")
 
 
 @control_locked

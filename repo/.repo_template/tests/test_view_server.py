@@ -24,10 +24,10 @@ def test_classify_maps_categories():
         "t001": {"status": "active"},
         "t002": {"status": "done"},
         "t003": {"status": "dropped"},
-        "t004": {"status": "backlog"},
-        "t005": {"status": "backlog"},
-        "t006": {"status": "backlog"},
-        "t007": {"status": "backlog"},
+        "t004": {"status": "todo"},
+        "t005": {"status": "todo"},
+        "t006": {"status": "todo"},
+        "t007": {"status": "todo"},
     }
     schedule = {
         "selected": ["t004"],
@@ -41,7 +41,7 @@ def test_classify_maps_categories():
     assert classify("t004", tasks, schedule) == "runnable"
     assert classify("t005", tasks, schedule) == "blocked_deps"
     assert classify("t006", tasks, schedule) == "blocked_conflict"
-    assert classify("t007", tasks, schedule) == "backlog"
+    assert classify("t007", tasks, schedule) == "todo"
 
 
 def test_render_html_injects_model_json(tmp_path, monkeypatch):
@@ -353,15 +353,15 @@ def test_serve_rejects_non_loopback_without_allow(monkeypatch, capsys):
 def test_build_model_has_no_schedule_status():
     schedule = {
         'tasks': {
-            't001': {'tid': 't001', 'title': 'one', 'status': 'backlog', 'depends_on': '', 'conflicts_with': 't002'},
-            't002': {'tid': 't002', 'title': 'two', 'status': 'backlog', 'depends_on': '', 'conflicts_with': ''},
+            't001': {'tid': 't001', 'title': 'one', 'status': 'todo', 'depends_on': '', 'conflicts_with': 't002'},
+            't002': {'tid': 't002', 'title': 'two', 'status': 'todo', 'depends_on': '', 'conflicts_with': ''},
         },
         'selected': ['t001', 't002'],
         'waiting_deps': [], 'blocked_conflicts': [],
         'conflicts': {'t001': {'t002'}, 't002': {'t001'}},
         'main_done_set': set(), 'effective_done_set': set(), 'unmerged_done': [],
         'dropped_set': set(), 'active_list': [], 'active_set': set(),
-        'backlog_tasks': {}, 'ready': ['t001', 't002'],
+        'todo_tasks': {}, 'ready': ['t001', 't002'],
     }
     model = view_server._build_model(schedule, "tok", repo=RepoContext.for_root(Path.cwd()))
     assert {node['id'] for node in model['nodes']} == {'t001', 't002'}
@@ -384,14 +384,14 @@ def test_compute_batch_plan_always_sets_stop_reason(tmp_path, monkeypatch):
 
     schedule = {
         "tasks": {
-            "t001": {"tid": "t001", "title": "one", "status": "backlog", "depends_on": "", "conflicts_with": ""},
+            "t001": {"tid": "t001", "title": "one", "status": "todo", "depends_on": "", "conflicts_with": ""},
         },
         "selected": ["t001"],
         "waiting_deps": [], "blocked_conflicts": [],
         "conflicts": {"t001": set()},
         "main_done_set": set(), "effective_done_set": set(), "unmerged_done": [],
         "dropped_set": set(), "active_list": [], "active_set": set(),
-        "backlog_tasks": {"t001": schedule_task("t001")},
+        "todo_tasks": {"t001": schedule_task("t001")},
         "ready": ["t001"],
         "dependencies": {"t001": []},
     }
@@ -405,7 +405,7 @@ def test_compute_batch_plan_always_sets_stop_reason(tmp_path, monkeypatch):
 
 
 def schedule_task(tid):
-    return {"tid": tid, "title": tid, "status": "backlog", "depends_on": "", "conflicts_with": ""}
+    return {"tid": tid, "title": tid, "status": "todo", "depends_on": "", "conflicts_with": ""}
 
 
 def test_serve_rejects_out_of_range_port():

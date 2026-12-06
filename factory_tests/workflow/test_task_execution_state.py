@@ -96,7 +96,7 @@ def test_chain_start_base_names_uncommitted_finish_as_cause(git_repo):
 
     second = _task_cli(git_repo, "start", "t002", "--base", "t001_alpha")
     assert second.returncode != 0
-    assert "status='backlog'" in second.stderr
+    assert "status='todo'" in second.stderr
     assert "完成状态尚未提交" in second.stderr
     assert second.stderr.index("有效状态为 done") < second.stderr.index("task commit 再重试")
     # 对照：前置真正未完成（worktree 强制移除丢弃未提交 finish）时保持原报错，不带提示
@@ -106,11 +106,11 @@ def test_chain_start_base_names_uncommitted_finish_as_cause(git_repo):
     assert "须先完成或 drop" in plain.stderr
     assert "完成状态尚未提交" not in plain.stderr
 
-def test_effective_sources_all_backlog_main(git_repo):
+def test_effective_sources_all_todo_main(git_repo):
     sources = store.discover_effective_sources(repo=ctx.RepoContext.for_root(git_repo))
     assert set(sources) == {"t001", "t002", "t003"}
     for tid in ("t001", "t002", "t003"):
-        assert sources[tid]["status"] == "backlog"
+        assert sources[tid]["status"] == "todo"
         assert sources[tid]["source"] == "main"
         assert sources[tid]["read_at"] is None
 
@@ -136,7 +136,7 @@ def test_effective_status_cli_output(git_repo, capsys):
     import argparse
     cmd_effective_status(argparse.Namespace(status=None, repo=ctx.RepoContext.for_root(git_repo)))
     out = capsys.readouterr().out
-    assert "t001" in out and "backlog" in out and "main" in out
+    assert "t001" in out and "todo" in out and "main" in out
 
     _start(git_repo, "t001")
     cmd_effective_status(argparse.Namespace(status=None, repo=ctx.RepoContext.for_root(git_repo)))
@@ -145,7 +145,7 @@ def test_effective_status_cli_output(git_repo, capsys):
     assert str(_worktree_path(git_repo, "t001")) in out
 
 def test_effective_discovery_exposes_corrupt_branch_and_blocks_scheduling(git_repo):
-    """A05：未合并分支的 progress.md 损坏时，不得静默回落为 main 的 backlog；
+    """A05：未合并分支的 progress.md 损坏时，不得静默回落为 main 的 todo；
     状态观察入口展示 corrupt 诊断，调度与写操作直接阻断。
     """
     _git(git_repo, "checkout", "-b", "t001_alpha")
@@ -155,7 +155,7 @@ def test_effective_discovery_exposes_corrupt_branch_and_blocks_scheduling(git_re
     _git(git_repo, "commit", "-m", "corrupt front matter on branch")
     _git(git_repo, "checkout", "main")
 
-    # 1. 观察入口：展示 corrupt 与来源 branch，不回落为 main backlog
+    # 1. 观察入口：展示 corrupt 与来源 branch，不回落为 main todo
     sources = store.discover_effective_sources(repo=ctx.RepoContext.for_root(git_repo))
     assert sources["t001"]["status"] == "corrupt"
     assert sources["t001"]["source"] == "branch"
@@ -166,15 +166,15 @@ def test_effective_discovery_exposes_corrupt_branch_and_blocks_scheduling(git_re
     assert ps_res.returncode == 0, ps_res.stderr
     assert "t001" in ps_res.stdout and "corrupt" in ps_res.stdout
 
-    # 2. 调度与写操作入口：阻断，不按旧 backlog 放行
+    # 2. 调度与写操作入口：阻断，不按旧 todo 放行
     with pytest.raises(ctx.TaskDataError, match="数据损坏"):
         store.discover_effective_tasks(repo=ctx.RepoContext.for_root(git_repo))
     assert _task_cli(git_repo, "view").returncode != 0
     assert _task_cli(git_repo, "plan").returncode != 0
     assert _task_cli(git_repo, "start", "t002").returncode != 0
 
-def test_backlog_merge_source_close_failure_restores_graph_and_all_source_directories(git_repo, monkeypatch):
-    from repo_task.graph import cmd_merge_backlog
+def test_todo_merge_source_close_failure_restores_graph_and_all_source_directories(git_repo, monkeypatch):
+    from repo_task.graph import cmd_merge_todo
     from repo_task.ledger import ledger_read
     from repo_task import lifecycle
     repo_ctx = ctx.RepoContext.for_root(git_repo)
@@ -190,7 +190,7 @@ def test_backlog_merge_source_close_failure_restores_graph_and_all_source_direct
 
     monkeypatch.setattr("repo_task.lifecycle._close_task", fail_close)
     with pytest.raises(ctx.TaskDataError, match='已恢复图与来源元数据'):
-        cmd_merge_backlog(argparse.Namespace(tid='t003', sources='t001,t002', repo=repo_ctx))
+        cmd_merge_todo(argparse.Namespace(tid='t003', sources='t001,t002', repo=repo_ctx))
     after = {p.relative_to(git_repo): p.read_bytes() for p in (git_repo / 'docs').rglob('*') if p.is_file()}
     assert after == before
 

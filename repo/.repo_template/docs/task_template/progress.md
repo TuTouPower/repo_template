@@ -2,7 +2,7 @@
 tid: t000
 slug: example_slug
 title: "示例 task 标题"
-status: backlog
+status: todo
 branch: ""
 worktree: ""
 review_level: full

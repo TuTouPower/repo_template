@@ -23,7 +23,7 @@ from template_sync.transaction import cmd_transaction
 from test_repo_sync import _commit_consumer_baseline, _git, env
 
 
-def _write_task(repo: Path, tid: str, slug: str, *, status: str = "backlog", depends_on: str = "") -> None:
+def _write_task(repo: Path, tid: str, slug: str, *, status: str = "todo", depends_on: str = "") -> None:
     task_dir = repo / f"docs/tasks/{tid}_{slug}"
     task_dir.mkdir(parents=True, exist_ok=True)
     (task_dir / "task.md").write_text(f"# {tid} {slug}\n\n- [ ] AC-001 行为\n", encoding="utf-8")

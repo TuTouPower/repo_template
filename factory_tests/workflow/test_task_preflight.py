@@ -44,32 +44,32 @@ def test_preflight_reads_active_state_only_inside_task_worktree(git_repo):
     task_worktree = _task_cli(worktree, "preflight", "t001")
 
     assert primary.returncode != 0
-    assert "status=backlog" in primary.stdout
-    assert "status=backlog" not in task_worktree.stdout
+    assert "status=todo" in primary.stdout
+    assert "status=todo" not in task_worktree.stdout
 
-def test_preflight_can_check_backlog_from_main_and_chain_ref(git_repo):
+def test_preflight_can_check_todo_from_main_and_chain_ref(git_repo):
     _set_spec(git_repo, "t001", "alpha", "外部行为：已核实")
     _set_spec(git_repo, "t002", "beta", "外部行为：已核实")
 
-    main_backlog = _task_cli(git_repo, "preflight", "t001", "--allow-backlog")
-    assert main_backlog.returncode == 0, main_backlog.stdout + main_backlog.stderr
-    assert "preflight=PASS" in main_backlog.stdout
+    main_todo = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
+    assert main_todo.returncode == 0, main_todo.stdout + main_todo.stderr
+    assert "preflight=PASS" in main_todo.stdout
 
     _start(git_repo)
     _, branch, _ = _finish_commit_cleanup(git_repo, "t001", "alpha")
-    chain_backlog = _task_cli(
+    chain_todo = _task_cli(
         git_repo,
         "preflight",
         "t002",
-        "--allow-backlog",
+        "--allow-todo",
         "--ref",
         branch,
     )
 
-    assert chain_backlog.returncode == 0, chain_backlog.stdout + chain_backlog.stderr
-    assert f"source_ref: {branch}" in chain_backlog.stdout
-    assert "未检查 task worktree 与当前脏改动" in chain_backlog.stdout
-    assert "preflight=PASS" in chain_backlog.stdout
+    assert chain_todo.returncode == 0, chain_todo.stdout + chain_todo.stderr
+    assert f"source_ref: {branch}" in chain_todo.stdout
+    assert "未检查 task worktree 与当前脏改动" in chain_todo.stdout
+    assert "preflight=PASS" in chain_todo.stdout
 
 def test_preflight_active_worktree_allows_implementation_files_without_warning(git_repo):
     _set_spec(git_repo, "t001", "alpha", "外部行为：已核实")
@@ -105,11 +105,11 @@ def test_preflight_active_worktree_warns_on_cross_task_directory_change(git_repo
     assert "工作区混入其他 task 目录改动" in result.stdout
     assert "docs/tasks/t002_beta/task.md" in result.stdout
 
-def test_preflight_backlog_warns_on_uncommitted_files(git_repo):
+def test_preflight_todo_warns_on_uncommitted_files(git_repo):
     _set_spec(git_repo, "t001", "alpha", "外部行为：已核实")
     (git_repo / "dirty_code.py").write_text("x = 1\n", encoding="utf-8")
 
-    result = _task_cli(git_repo, "preflight", "t001", "--allow-backlog")
+    result = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
     assert "工作区有 1 项未提交改动：dirty_code.py" in result.stdout
 
 def test_preflight_ref_diagnostics_when_active_in_worktree(git_repo):
@@ -118,7 +118,7 @@ def test_preflight_ref_diagnostics_when_active_in_worktree(git_repo):
 
     result = _task_cli(git_repo, "preflight", "t001", "--ref", "t001_alpha")
     assert result.returncode != 0
-    assert "status=backlog" in result.stdout
+    assert "status=todo" in result.stdout
     assert "快照滞后" in result.stdout
     assert "--ref 仅读取 Git 提交快照" in result.stdout
 
@@ -149,7 +149,7 @@ def test_start_rejects_missing_scaffold_before_mutation(git_repo):
     assert _git(git_repo, "status", "--porcelain").stdout.strip() == ""
     assert not _worktree_path(git_repo).exists()
 
-def test_backlog_preflight_rejects_empty_implementation_notes(git_repo):
+def test_todo_preflight_rejects_empty_implementation_notes(git_repo):
     task_md = git_repo / "docs/tasks/t001_alpha/progress.md"
     text = task_md.read_text(encoding="utf-8").replace(
         "\n无\n\n## Review 处置",
@@ -158,7 +158,7 @@ def test_backlog_preflight_rejects_empty_implementation_notes(git_repo):
     )
     task_md.write_text(text, encoding="utf-8")
 
-    result = _task_cli(git_repo, "preflight", "t001", "--allow-backlog")
+    result = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
 
     assert result.returncode != 0
     assert "实施笔记为空" in result.stdout
@@ -262,7 +262,7 @@ python3 --version
 """,
         encoding="utf-8",
     )
-    result = _task_cli(git_repo, "preflight", "t001", "--allow-backlog")
+    result = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
     assert result.returncode == 0, result.stderr
     assert "testing.md 仍有未填占位符" not in result.stdout
 

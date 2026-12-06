@@ -55,7 +55,7 @@ def test_start_keeps_main_unchanged_and_activates_only_worktree(git_repo):
 
     main_fm, _ = parse_front_matter(git_repo / "docs/tasks/t001_alpha/progress.md")
     worktree_fm, _ = parse_front_matter(worktree / "docs/tasks/t001_alpha/progress.md")
-    assert main_fm["status"] == "backlog"
+    assert main_fm["status"] == "todo"
     assert main_fm["branch"] == ""
     assert worktree_fm["status"] == "active"
     assert worktree_fm["branch"] == "t001_alpha"
@@ -186,7 +186,7 @@ def test_list_and_show_read_completed_state_from_branch(git_repo):
     ref_show = _task_cli(git_repo, "show", "t001", "--ref", branch)
     ref_list = _task_cli(git_repo, "list", "--ref", branch, "--status", "done")
 
-    assert "status" in main_show.stdout and "backlog" in main_show.stdout
+    assert "status" in main_show.stdout and "todo" in main_show.stdout
     assert "progress_md" in main_show.stdout and "task_md" in main_show.stdout
     assert "task.md" in main_show.stdout and "progress.md" in main_show.stdout
     assert ref_show.returncode == 0 and "done" in ref_show.stdout
@@ -215,7 +215,7 @@ def test_start_timeout_reports_unconfirmed_resources_without_deleting_them(git_r
     assert _git(git_repo, 'rev-parse', 'HEAD').stdout.strip() == head
     assert _git(git_repo, 'rev-parse', '--verify', 'refs/heads/t001_alpha').stdout.strip() == head
     assert _worktree_path(git_repo, 't001').exists() == (partial == 'worktree')
-    assert parse_front_matter(git_repo / 'docs/tasks/t001_alpha/progress.md')[0]['status'] == 'backlog'
+    assert parse_front_matter(git_repo / 'docs/tasks/t001_alpha/progress.md')[0]['status'] == 'todo'
 
 def test_start_failure_does_not_remove_preexisting_worktree(git_repo):
     """验证并发/重复 start 失败时绝不移除已存在会话的合法 worktree 和分支（Issue #32）。"""

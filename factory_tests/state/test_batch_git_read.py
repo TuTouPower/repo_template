@@ -228,12 +228,12 @@ def repo_with_tasks(sample_repo):
 
     # 写入 template progress.md
     (sample_repo / "docs" / "task_template" / "progress.md").write_text(
-        "---\ntid: t000\nstatus: backlog\n---\n# template\n", encoding="utf-8"
+        "---\ntid: t000\nstatus: todo\n---\n# template\n", encoding="utf-8"
     )
 
     # 写入 t001
     (sample_repo / "docs" / "tasks" / "t001_first" / "progress.md").write_text(
-        "---\ntid: t001\nslug: first\nstatus: backlog\n---\n# t001 body\n", encoding="utf-8"
+        "---\ntid: t001\nslug: first\nstatus: todo\n---\n# t001 body\n", encoding="utf-8"
     )
     (sample_repo / "docs" / "tasks" / "t001_first" / "task.md").write_text(
         "# t001 spec\n", encoding="utf-8"
@@ -241,7 +241,7 @@ def repo_with_tasks(sample_repo):
 
     # 写入 t002
     (sample_repo / "docs" / "tasks" / "t002_second" / "progress.md").write_text(
-        "---\ntid: t002\nslug: second\nstatus: backlog\n---\n# t002 body\n", encoding="utf-8"
+        "---\ntid: t002\nslug: second\nstatus: todo\n---\n# t002 body\n", encoding="utf-8"
     )
 
     # 写入 t003
@@ -263,7 +263,7 @@ def test_scan_and_load_tasks_at_ref(repo_with_tasks):
     # load_task_at_ref
     task, fm, body = load_task_at_ref("t001", "HEAD", repo=repo)
     assert task["tid"] == "t001"
-    assert fm["status"] == "backlog"
+    assert fm["status"] == "todo"
     assert "# t001 body" in body
 
     # 验证不可变隔离：修改返回的 task / fm，不污染缓存
@@ -271,8 +271,8 @@ def test_scan_and_load_tasks_at_ref(repo_with_tasks):
     fm["status"] = "mutated"
 
     task2, fm2, _ = load_task_at_ref("t001", "HEAD", repo=repo)
-    assert task2["status"] == "backlog"
-    assert fm2["status"] == "backlog"
+    assert task2["status"] == "todo"
+    assert fm2["status"] == "todo"
 
     # 不存在的 tid 报 TaskNotFoundError
     with pytest.raises(ctx.TaskNotFoundError, match="缺自身 task t999|不存在于 ref"):

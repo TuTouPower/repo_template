@@ -137,7 +137,7 @@ def _build_workflow_tasks_seed(seed_dir: Path, tasks: list[tuple[str, str]]) -> 
                     "tid": tid,
                     "slug": slug,
                     "title": slug,
-                    "status": "backlog",
+                    "status": "todo",
                     "branch": "",
                     "worktree": "",
                     "review_level": "full",
@@ -261,7 +261,7 @@ def build_full_product_tree_repo(dst: Path) -> Path:
     write_front_matter(
         task_dir / "progress.md",
         {
-            "tid": "t001", "slug": "alpha", "title": "alpha", "status": "backlog",
+            "tid": "t001", "slug": "alpha", "title": "alpha", "status": "todo",
             "branch": "", "worktree": "", "review_level": "full",
             "diff_anchor": "", "note": "",
         },

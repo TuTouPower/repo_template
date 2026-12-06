@@ -304,7 +304,7 @@ def resolve_start_base(
         )
     if previous_fm.get("status") not in ctx.TERMINAL_STATUSES:
         # 分支 tip 状态由 finish 提交的实现 commit 决定。有效状态显示已完成
-        # 而分支 tip 仍是 backlog 时，真实原因是完成状态尚未提交，不是没完成。
+        # 而分支 tip 仍是 todo 时，真实原因是完成状态尚未提交，不是没完成。
         hint = ""
         try:
             effective = discover_effective_sources(repo=repo).get(previous_tid)

@@ -7,7 +7,7 @@
 
   var CHAIN_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   var UNFINISHED = {
-    active: 1, runnable: 1, blocked_deps: 1, blocked_conflict: 1, backlog: 1,
+    active: 1, runnable: 1, blocked_deps: 1, blocked_conflict: 1, todo: 1,
   };
 
   function isUnfinished(cat) {

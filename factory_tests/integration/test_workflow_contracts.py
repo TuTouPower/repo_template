@@ -99,7 +99,7 @@ def test_creation_gate_accepts_classified_blocking_but_start_does_not(git_repo):
     result = _task_cli(git_repo, 'preflight', 't001', '--creation')
     assert result.returncode == 0, result.stderr + result.stdout
     assert 'preflight=PASS' in result.stdout and 'UNVERIFIED-BLOCKING' in result.stdout
-    readiness = _task_cli(git_repo, 'preflight', 't001', '--allow-backlog')
+    readiness = _task_cli(git_repo, 'preflight', 't001', '--allow-todo')
     assert readiness.returncode != 0
     _git(git_repo, 'add', '-A')
     _git(git_repo, 'commit', '-m', 'record classified blocker')

@@ -372,7 +372,7 @@ def test_run_close_done_after_integrate_is_idempotent(git_repo):
 
 
 def test_run_begin_supports_task_added_and_scheduled_on_main_after_unmerged_chain_fork(git_repo):
-    """Issue #88：存在未合并已 done 链时，在 main 新建 backlog task（含 single 级）并编辑后继依赖后，
+    """Issue #88：存在未合并已 done 链时，在 main 新建 todo task（含 single 级）并编辑后继依赖后，
     可用 run-begin --base <链尾>（及自动选 base）起步、finish、run-close 并整链 integrate-chain 闭环。
     """
     first, first_branch, _ = _prepare_done(
@@ -451,7 +451,7 @@ def test_run_begin_supports_task_added_and_scheduled_on_main_after_unmerged_chai
     assert ps_out.returncode == 0, ps_out.stderr
     assert "contract" not in ps_out.stdout
 
-    # 3. integrate-chain 整链合并（主干存在 t004/t003 的 backlog 初始目录，自动收敛为分支 done 终态并归档）
+    # 3. integrate-chain 整链合并（主干存在 t004/t003 的 todo 初始目录，自动收敛为分支 done 终态并归档）
     prep = _task_cli(git_repo, "integrate-chain", "t003")
     assert prep.returncode == 0, prep.stderr
     cont = _task_cli(git_repo, "integrate-chain", "t003", "--continue")

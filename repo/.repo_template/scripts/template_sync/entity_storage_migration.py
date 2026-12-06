@@ -199,11 +199,13 @@ class MigrationPlan:
     transaction_extra_rels: list[str] = field(default_factory=list)
 
 
-def validate_current_entities(sync: ctx.SyncContext) -> None:
+def validate_current_entities(
+    sync: ctx.SyncContext, *, workflow_writes: dict[Path, str] | None = None
+) -> None:
     """目标模型严格验收：t / p / d / s 全部命名、软链、形状与编号唯一性零容忍。"""
     try:
         _reject_symlink_entities(sync.consumer, sync)
-        scan_tasks(repo=RepoContext.for_root(sync.consumer))
+        scan_tasks(repo=RepoContext.for_root(sync.consumer), overrides=workflow_writes)
 
         for directory, prefix, label in (
             ("docs/pending", "p", "pending"),
@@ -262,7 +264,10 @@ def validate_current_entities(sync: ctx.SyncContext) -> None:
 
 
 def entity_storage_migration_status(
-    sync: ctx.SyncContext, *, plan: MigrationPlan | None = None
+    sync: ctx.SyncContext,
+    *,
+    plan: MigrationPlan | None = None,
+    workflow_writes: dict[Path, str] | None = None,
 ) -> list[str]:
     """统一检测：旧布局/旧总账/重复编号/引用/其它分支冲突；status/plan/apply 共用同一计划。"""
     consumer = sync.consumer
@@ -273,7 +278,7 @@ def entity_storage_migration_status(
     except TaskDataError as error:
         problems.append(f"BLOCKED: {error}")
     try:
-        validate_current_entities(sync)
+        validate_current_entities(sync, workflow_writes=workflow_writes)
     except MigrationError as error:
         problems.append(str(error))
 

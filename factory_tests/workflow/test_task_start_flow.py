@@ -51,7 +51,7 @@ from git_repo_support import state_file
 
 @pytest.fixture
 def git_repo(tmp_path, workflow_three_tasks_seed, monkeypatch):
-    """真实 git 主仓 + 三个 backlog task（高速种子独立副本）。"""
+    """真实 git 主仓 + 三个 todo task（高速种子独立副本）。"""
     repo = tmp_path / "repo"
     return fast_copy_repo(workflow_three_tasks_seed, repo, tmp_path, monkeypatch)
 
@@ -298,7 +298,7 @@ def _finish_commit_cleanup(repo, tid, slug):
 # 审阅修复回归测试
 # --------------------------------------------------------------------------
 
-def _rewind(repo, tid="t001", to="backlog", yes=True):
+def _rewind(repo, tid="t001", to="todo", yes=True):
     lifecycle.cmd_rewind(argparse.Namespace(
         tid=tid, to=to, reason="撤回", yes=yes, repo=ctx.RepoContext.for_root(repo),
     ))
