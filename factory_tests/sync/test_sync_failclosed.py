@@ -192,13 +192,24 @@ def test_missing_handoff_does_not_block_migrate_but_blocks_use(tmp_path):
     # 无 handoff.json 的 done 目录
     _git(consumer, "add", "-A")
     _git(consumer, "commit", "-m", "legacy done without handoff")
+    pre_sync_head = _git(consumer, "rev-parse", "HEAD").stdout.strip()
     migrate_entity_storage(sync=sync, write=True)
-    assert (consumer / "docs/tasks/t001_alpha").is_dir()
-    assert not (consumer / "docs/tasks/t001_alpha/handoff.json").exists()
+    assert (consumer / "docs/tasks/t0001_alpha").is_dir()
+    handoff_path = consumer / "docs/tasks/t0001_alpha/handoff.json"
+    assert handoff_path.is_file()
+    handoff_data = json.loads(handoff_path.read_text(encoding="utf-8"))
+    assert handoff_data["delivery_mode"] == "direct"
+    assert handoff_data["legacy_impl_sha"] == pre_sync_head
     _git(consumer, "add", "-A")
     _git(consumer, "commit", "-m", "migrated")
+    assert _dependency_implementations("t0001", repo=RepoContext.for_root(consumer)) == [pre_sync_head]
+
+    # 人工破坏/删除 done 任务的 handoff.json 后，运行期依赖血缘核验仍严格阻断
+    handoff_path.unlink()
+    _git(consumer, "add", "-A")
+    _git(consumer, "commit", "-m", "remove handoff to test runtime failclosed")
     with pytest.raises(Exception, match="缺依赖实现的可验证 SHA|handoff|实现"):
-        _dependency_implementations("t001", repo=RepoContext.for_root(consumer))
+        _dependency_implementations("t0001", repo=RepoContext.for_root(consumer))
 
 
 def test_manifest_only_prompt_add_blocked(tmp_path):

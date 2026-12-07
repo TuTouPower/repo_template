@@ -149,12 +149,29 @@ def _plan_spec(
             tasks_value = "baseline"
             reports.append(f"{path.name} 无索引行，使用 tasks: [baseline]，请人工确认")
 
+    import re as _re
+
+    def _upgrade_token(tok: object) -> object:
+        if isinstance(tok, str):
+            m = _re.fullmatch(r"t([0-9]{3})", tok.strip())
+            if m and m.group(1) != "000":
+                return f"t{int(m.group(1)):04d}"
+        return tok
+
+    if isinstance(tasks_value, list):
+        tasks_value = [_upgrade_token(item) for item in tasks_value]
+    elif isinstance(tasks_value, str):
+        parts = [p.strip() for p in tasks_value.replace("[", "").replace("]", "").split(",") if p.strip()]
+        if parts:
+            tasks_value = [_upgrade_token(p) for p in parts]
+
     try:
         record = build_spec(slug, status, tasks_value, body, source=rel, path=target)
     except SpecError as error:
         raise ctx.SyncError(f"{path.name} {error}") from error
     tasks = record["tasks"]
-    if "tasks" in fm and slug in index and tasks != index[slug]:
+    normalized_index = [_upgrade_token(item) for item in index[slug]] if slug in index else []
+    if "tasks" in fm and slug in index and tasks != normalized_index:
         raise ctx.SyncError(
             f"{path.name} front matter tasks={tasks} 与索引 {index[slug]} 冲突"
         )

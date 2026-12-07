@@ -128,7 +128,7 @@ def test_migrated_layout_stays_current_after_daily_edit(env, tmp_path, monkeypat
         path = root / "docs/tasks/t001_old/progress.md"
         path.write_text(path.read_text(encoding="utf-8") + "\n实施笔记补充。\n", encoding="utf-8")
     elif kind == "entity-storage":
-        path = next((root / "docs/pending").glob("p*.md"))
+        path = next((root / "docs/tasks").glob("t*/task.md"))
         path.write_text(path.read_text(encoding="utf-8") + "\n补充验证结果。\n", encoding="utf-8")
     elif kind == "conventions":
         path.write_text(path.read_text(encoding="utf-8") + "\n## 项目约定\n\n业务使用四空格缩进。\n", encoding="utf-8")
@@ -151,7 +151,7 @@ def test_real_consumer_migration_and_daily_edit(tmp_path, kind):
     _migrate(root, kind)
     assert findings(kind, sync) == []
     if kind == "entity-storage":
-        path = root / "docs/pending/p001_fix_cli.md"
+        path = root / "docs/tasks/t0002_fix_cli/task.md"
         path.write_text(path.read_text(encoding="utf-8") + "\n补充任务边界。\n", encoding="utf-8")
     elif kind == "agents-zones":
         path = root / "AGENTS.md"

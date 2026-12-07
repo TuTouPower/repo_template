@@ -142,10 +142,10 @@ def test_migrate_all_write_succeeds_with_entity_and_prior_writes(tmp_path, capsy
 
     assert exercise_migrations(argparse.Namespace(kind="all", write=True, sync=sync)) is not None
     out = capsys.readouterr().out
-    assert "entity-storage" not in out or "目标实体 schema" in out
+    assert "entity-storage" not in out or "目标 v3 实体 schema" in out
     assert "from repo_task.documents import atomic_write_text" in conv.read_text(encoding="utf-8")
-    assert (consumer / "docs/pending/p001_x.md").is_file()
-    assert not (consumer / "docs/pending/todo").exists()
+    assert (consumer / "docs/tasks/t0001_x/progress.md").is_file()
+    assert not (consumer / "docs/pending").exists()
 
 
 def test_migrate_retired_hooks_uses_directory_transaction_root(tmp_path):

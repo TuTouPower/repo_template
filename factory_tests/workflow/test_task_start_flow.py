@@ -56,7 +56,7 @@ def git_repo(tmp_path, workflow_three_tasks_seed, monkeypatch):
     return fast_copy_repo(workflow_three_tasks_seed, repo, tmp_path, monkeypatch)
 
 
-def _start(repo, tid="t001", base=None):
+def _start(repo, tid="t0001", base=None):
     integration.cmd_start(argparse.Namespace(tid=tid, base=base, repo=ctx.RepoContext.for_root(repo)))
 
 
@@ -71,17 +71,12 @@ def _task_cli(repo, *args):
     )
 
 
-def _worktree_path(repo, tid="t001"):
+def _worktree_path(repo, tid="t0001"):
     return repo.parent / f"{repo.name}_{tid}"
 
 
 def _reserve(repo, tid, model=None):
-    args = ["attempt", "reserve", tid]
-    if model:
-        args += ["--model", model]
-    result = _task_cli(repo, *args)
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return attempts.reserve_attempt(tid, model=model, repo=ctx.RepoContext.for_root(repo))
 
 
 def _identity_args(identity):
@@ -99,6 +94,7 @@ def _handoff(tid, branch, identity, base_sha, *, status="done", review_scope="",
         "attempt": identity["attempt"],
         "execution_id": identity["execution_id"],
         "status": status,
+        "delivery_mode": "standard",
         "branch": branch,
         "base_sha": base_sha,
         "spec_source_sha": spec_source_sha,
@@ -106,31 +102,28 @@ def _handoff(tid, branch, identity, base_sha, *, status="done", review_scope="",
         "blackbox": "pass",
         "review": "pass",
         "review_scope": review_scope,
-        "pending": [],
+        "follow_up_tasks": [],
         "findings": [],
     }
 
 
-def _check_ac(worktree, tid="t001", slug="alpha"):
+def _check_ac(worktree, tid="t0001", slug="alpha"):
     spec = worktree / f"docs/tasks/{tid}_{slug}/task.md"
     if spec.is_file():
-        spec.write_text(spec.read_text(encoding="utf-8").replace("- [ ] AC-001", "- [x] AC-001"), encoding="utf-8")
+        spec.write_text(spec.read_text(encoding="utf-8").replace("- [ ] AC-0001", "- [x] AC-0001"), encoding="utf-8")
 
 
 def _terminal(repo, tid, identity, status="completed"):
-    result = _task_cli(
-        repo, "attempt", "terminal", tid, *_identity_args(identity),
-        "--status", status,
+    context = ctx.RepoContext.for_root(repo)
+    result = attempts.terminal_attempt(
+        tid, identity["attempt"], identity["execution_id"], status, repo=context,
     )
-    assert result.returncode == 0, result.stderr
     if status == "completed":
-        # report 门禁：cleanup/integrate 前须 report=done
-        report = _task_cli(
-            repo, "attempt", "report", tid, *_identity_args(identity),
-            "--status", "done",
-            "--sha", _git(repo, "rev-parse", "HEAD").stdout.strip(),
+        sha = _git(repo, "rev-parse", f"{tid}_alpha", check=False).stdout.strip() or _git(repo, "rev-parse", "HEAD").stdout.strip()
+        attempts.report_attempt(
+            tid, identity["attempt"], identity["execution_id"], "done",
+            sha=sha, repo=context,
         )
-        assert report.returncode == 0, report.stderr
     return result
 
 
@@ -298,7 +291,7 @@ def _finish_commit_cleanup(repo, tid, slug):
 # 审阅修复回归测试
 # --------------------------------------------------------------------------
 
-def _rewind(repo, tid="t001", to="todo", yes=True):
+def _rewind(repo, tid="t0001", to="todo", yes=True):
     lifecycle.cmd_rewind(argparse.Namespace(
         tid=tid, to=to, reason="撤回", yes=yes, repo=ctx.RepoContext.for_root(repo),
     ))

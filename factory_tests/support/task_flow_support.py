@@ -78,7 +78,7 @@ def prepare_finish(
         git_in(worktree, "add", "-A", "--", ".", f":(exclude)docs/tasks/{tid}_{slug}")
     if tick_ac:
         spec = task_dir / "task.md"
-        spec.write_text(spec.read_text(encoding="utf-8").replace("- [ ] AC-001", "- [x] AC-001"),
+        spec.write_text(spec.read_text(encoding="utf-8").replace("- [ ] AC-0001", "- [x] AC-0001"),
                         encoding="utf-8")
     if summary:
         fill_summary(task_dir / "progress.md")

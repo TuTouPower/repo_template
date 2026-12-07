@@ -10,7 +10,7 @@ from repo_task.context import RepoContext
 from repo_task.documents import parse_front_matter_text, write_front_matter
 from repo_task.integration import _is_pure_todo_to_done_member_conflict
 
-TASK_NAME = "t001_alpha"
+TASK_NAME = "t0001_alpha"
 PROGRESS_PATH = f"docs/tasks/{TASK_NAME}/progress.md"
 BRANCH = "f06_branch"
 
@@ -24,6 +24,7 @@ def _commit(repo, message):
 def _write_done_progress(repo, todo_text):
     fm, body = parse_front_matter_text(todo_text, source=PROGRESS_PATH)
     fm["status"] = "done"
+    fm["delivery_mode"] = "standard"
     write_front_matter(repo / PROGRESS_PATH, fm, body)
 
 

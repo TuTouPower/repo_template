@@ -17,17 +17,18 @@ import pytest
 from git_repo_support import get_controlled_git_env, git_run
 from repo_task import commit_txn, context as ctx, control, recovery, statusline, store
 
-TID = "t001"
-TASK_REL = "docs/tasks/t001_alpha"
+TID = "t0001"
+TASK_REL = "docs/tasks/t0001_alpha"
 
 
 def _valid_journal() -> dict:
     return {
         "version": commit_txn.JOURNAL_VERSION,
+        "delivery_mode": "standard",
         "tid": TID,
         "attempt": 1,
         "execution_id": "e" * 32,
-        "branch": "t001_alpha",
+        "branch": "t0001_alpha",
         "diff_anchor": "anchor",
         "review_scope": "scope",
         "task_rel": TASK_REL,
@@ -52,7 +53,7 @@ def _write_journal(root: Path, data: dict) -> None:
 
 def _begin(root: Path) -> dict:
     return commit_txn.begin(
-        root, tid=TID, attempt=1, execution_id="e" * 32, branch="t001_alpha",
+        root, tid=TID, attempt=1, execution_id="e" * 32, branch="t0001_alpha",
         diff_anchor="anchor", review_scope="scope", task_rel=TASK_REL,
         message_file="/tmp/message.txt",
     )
@@ -85,7 +86,7 @@ def txn_repo(tmp_path):
     task_dir = root / TASK_REL
     task_dir.mkdir(parents=True)
     (task_dir / "progress.md").write_text(
-        "---\ntid: t001\n---\nbody\n", encoding="utf-8"
+        "---\ntid: t0001\n---\nbody\n", encoding="utf-8"
     )
     git_run(root, "add", "-A")
     git_run(root, "commit", "-m", "init")
@@ -104,7 +105,7 @@ def test_journal_load_rejects_missing_keys(txn_repo, controlled_env, missing):
         commit_txn.load(txn_repo)
 
 
-@pytest.mark.parametrize("bad", ["../../..", "docs/elsewhere/t001_x", "/abs/t001_x"])
+@pytest.mark.parametrize("bad", ["../../..", "docs/elsewhere/t0001_x", "/abs/t0001_x"])
 def test_journal_load_rejects_bad_task_rel(txn_repo, controlled_env, bad):
     data = _valid_journal()
     data["task_rel"] = bad
@@ -183,7 +184,7 @@ def test_tip_has_successor_fails_closed(monkeypatch):
 
     monkeypatch.setattr(recovery, "_git", fail)
     with pytest.raises(ctx.TaskDataError, match="无法列出本地分支"):
-        recovery._tip_has_successor("abc", "t001_alpha", repo=object())
+        recovery._tip_has_successor("abc", "t0001_alpha", repo=object())
 
 
 # --- P1-12 / DS L267 / L268：不吞 bind 返回值，统一诊断降级 ----------------

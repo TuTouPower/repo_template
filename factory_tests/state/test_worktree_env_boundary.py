@@ -53,11 +53,11 @@ def _task_cli(repo: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
-def _worktree(repo: Path, tid: str = "t001") -> Path:
+def _worktree(repo: Path, tid: str = "t0001") -> Path:
     return repo.parent / f"{repo.name}_{tid}"
 
 
-def _begin(repo: Path, tid: str = "t001", owner: str = OWNER) -> dict:
+def _begin(repo: Path, tid: str = "t0001", owner: str = OWNER) -> dict:
     result = _task_cli(repo, "run-begin", tid, "--owner-id", owner)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -117,11 +117,11 @@ def test_explicit_env_symlink_fingerprint_stability(git_repo, tmp_path):
     # 准备工作区交付改动（写代码并暂存）
     (wt / "feature.py").write_text("def run(): pass\n", encoding="utf-8")
     _git(wt, "add", "feature.py")
-    fm, _ = parse_front_matter(wt / "docs/tasks/t001_alpha/progress.md")
+    fm, _ = parse_front_matter(wt / "docs/tasks/t0001_alpha/progress.md")
     diff_anchor = fm["diff_anchor"]
 
     # 3. 记录基准指纹
-    fp_base = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t001_alpha", repo_root=wt)
+    fp_base = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_base != ""
 
     # 4. 删除主仓目标目录，使 worktree 中的软链变成悬空断链（dangling symlink）
@@ -130,25 +130,25 @@ def test_explicit_env_symlink_fingerprint_stability(git_repo, tmp_path):
     assert wt_nm.is_symlink()
     assert not wt_nm.exists()  # 断链
 
-    fp_broken = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t001_alpha", repo_root=wt)
+    fp_broken = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_broken == fp_base, "软链断链不应改变 review 指纹"
 
     # 5. 重新建立主仓目录
     main_nm.mkdir()
     (main_nm / "pkg.json").write_text('{"name": "foo"}\n', encoding="utf-8")
-    fp_recovered = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t001_alpha", repo_root=wt)
+    fp_recovered = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_recovered == fp_base
 
     # 6. 删除软链本身（模拟清理），指纹仍一致
     wt_nm.unlink()
-    fp_unlinked = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t001_alpha", repo_root=wt)
+    fp_unlinked = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_unlinked == fp_base
 
     # 7. 再次链接，指纹仍一致
     repo_ctx = ctx.RepoContext.for_root(git_repo)
     worktrees.link_local_files(wt, repo=repo_ctx)
     assert wt_nm.is_symlink()
-    fp_relinked = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t001_alpha", repo_root=wt)
+    fp_relinked = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_relinked == fp_base
 
 
@@ -171,7 +171,7 @@ def test_unignored_env_symlink_diagnostic_and_remediation_flow(git_repo, tmp_pat
 
     # 3. 诊断验证：直接调用 _review_worktree 抛出 TaskDataError，明确指出尾斜杠规则缺陷
     with pytest.raises(ctx.TaskDataError) as exc_info:
-        monitoring._review_worktree(wt, "t001_alpha")
+        monitoring._review_worktree(wt, "t0001_alpha")
     err_msg = str(exc_info.value)
     assert "未被忽略的环境软链：node_modules" in err_msg
     assert "node_modules/" in err_msg
@@ -179,14 +179,14 @@ def test_unignored_env_symlink_diagnostic_and_remediation_flow(git_repo, tmp_pat
     assert "在 .gitignore 或 info/exclude 补充精准规则" in err_msg
 
     # 4. review_scope_fingerprint 不再静默返回空串，改为 fail-closed 抛错
-    fm, _ = parse_front_matter(wt / "docs/tasks/t001_alpha/progress.md")
+    fm, _ = parse_front_matter(wt / "docs/tasks/t0001_alpha/progress.md")
     diff_anchor = fm["diff_anchor"]
     with pytest.raises(ctx.TaskDataError, match="未被忽略的环境软链"):
-        monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t001_alpha", repo_root=wt)
+        monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
 
     # 5. finish 前置检查拦截，并给出精准诊断，不误导为 git add
-    message_file = prepare_finish(wt, "t001", "alpha", stage=False, evidence=False)
-    finish_res = finish_cli(wt, "t001", OWNER, message_file)
+    message_file = prepare_finish(wt, "t0001", "alpha", stage=False, evidence=False)
+    finish_res = finish_cli(wt, "t0001", OWNER, message_file)
     assert finish_res.returncode != 0
     assert "检测到未被忽略的环境软链：" in finish_res.stderr
     assert "node_modules" in finish_res.stderr
@@ -198,12 +198,12 @@ def test_unignored_env_symlink_diagnostic_and_remediation_flow(git_repo, tmp_pat
     _git(wt, "add", ".gitignore")
 
     # 此时 _review_worktree 成功通过，指纹可正常计算
-    tree = monitoring._review_worktree(wt, "t001_alpha")
+    tree = monitoring._review_worktree(wt, "t0001_alpha")
     assert "node_modules" not in tree
 
     # 重新生成 review 证据并完成 finish
-    message_file2 = prepare_finish(wt, "t001", "alpha", stage=True)
-    finish_res2 = finish_cli(wt, "t001", OWNER, message_file2)
+    message_file2 = prepare_finish(wt, "t0001", "alpha", stage=True)
+    finish_res2 = finish_cli(wt, "t0001", OWNER, message_file2)
     assert finish_res2.returncode == 0, finish_res2.stderr + finish_res2.stdout
     committed = _git(wt, "show", "--name-only", "--format=", "HEAD").stdout.splitlines()
     assert "node_modules" not in committed
@@ -228,7 +228,7 @@ def test_unignored_env_symlink_remediation_via_worktreeinclude(git_repo):
 
     # 此时未被忽略，_review_worktree 报错
     with pytest.raises(ctx.TaskDataError, match="未被忽略的环境软链：node_modules"):
-        monitoring._review_worktree(wt, "t001_alpha")
+        monitoring._review_worktree(wt, "t0001_alpha")
 
     # 修复：主仓配置 .worktreeinclude 并调用 link_local_files 托管环境链接
     (git_repo / ".worktreeinclude").write_text("node_modules/\n", encoding="utf-8")
@@ -241,11 +241,11 @@ def test_unignored_env_symlink_remediation_via_worktreeinclude(git_repo):
     assert "/node_modules" in exclude_file.read_text(encoding="utf-8")
 
     # 此时 review 与 finish 畅通无阻
-    tree = monitoring._review_worktree(wt, "t001_alpha")
+    tree = monitoring._review_worktree(wt, "t0001_alpha")
     assert "node_modules" not in tree
 
-    message_file = prepare_finish(wt, "t001", "alpha", stage=True)
-    finish_res = finish_cli(wt, "t001", OWNER, message_file)
+    message_file = prepare_finish(wt, "t0001", "alpha", stage=True)
+    finish_res = finish_cli(wt, "t0001", OWNER, message_file)
     assert finish_res.returncode == 0, finish_res.stderr + finish_res.stdout
     committed = _git(wt, "show", "--name-only", "--format=", "HEAD").stdout.splitlines()
     assert "node_modules" not in committed
@@ -262,25 +262,25 @@ def test_legitimate_code_symlinks_are_delivered(git_repo):
     (src_dir / "target.py").write_text("VAL = 42\n", encoding="utf-8")
     (src_dir / "alias.py").symlink_to("target.py")
 
-    fm, _ = parse_front_matter(wt / "docs/tasks/t001_alpha/progress.md")
+    fm, _ = parse_front_matter(wt / "docs/tasks/t0001_alpha/progress.md")
     diff_anchor = fm["diff_anchor"]
 
     # 1. 未暂存时，合法软链正常计入指纹
-    tree = monitoring._review_worktree(wt, "t001_alpha")
+    tree = monitoring._review_worktree(wt, "t0001_alpha")
     assert "src/alias.py" in tree
     assert tree["src/alias.py"][0] == "120000"
-    fp_untracked = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t001_alpha", repo_root=wt)
+    fp_untracked = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_untracked != ""
 
     # 2. 暂存后，指纹保持一致
     _git(wt, "add", "src/target.py", "src/alias.py")
-    fp_staged = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t001_alpha", repo_root=wt)
+    fp_staged = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_staged == fp_untracked, "暂存前后交付指纹必须稳定一致"
 
     # 3. 改变软链目标后，指纹改变（变更真实可查，未被静默忽略）
     (src_dir / "alias.py").unlink()
     (src_dir / "alias.py").symlink_to("other.py")
-    fp_changed = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t001_alpha", repo_root=wt)
+    fp_changed = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_changed != fp_staged
 
     # 还原并完成 finish 交付
@@ -288,8 +288,8 @@ def test_legitimate_code_symlinks_are_delivered(git_repo):
     (src_dir / "alias.py").symlink_to("target.py")
     _git(wt, "add", "src/alias.py")
 
-    message_file = prepare_finish(wt, "t001", "alpha", stage=True)
-    finish_res = finish_cli(wt, "t001", OWNER, message_file)
+    message_file = prepare_finish(wt, "t0001", "alpha", stage=True)
+    finish_res = finish_cli(wt, "t0001", OWNER, message_file)
     assert finish_res.returncode == 0, finish_res.stderr
 
     # 验证 commit 中软链以 120000 模式交付
@@ -315,8 +315,8 @@ def test_finish_and_cleanup_lifecycle_with_retained_or_cleaned_env_links(git_rep
     assert (wt / ".env.local").is_symlink()
 
     # 准备并执行 finish（保留环境软链现场）
-    message_file = prepare_finish(wt, "t001", "alpha", stage=True)
-    finish_res = finish_cli(wt, "t001", OWNER, message_file)
+    message_file = prepare_finish(wt, "t0001", "alpha", stage=True)
+    finish_res = finish_cli(wt, "t0001", OWNER, message_file)
     assert finish_res.returncode == 0, finish_res.stderr + finish_res.stdout
 
     # 实现 commit 中不包含任何环境软链
@@ -324,7 +324,7 @@ def test_finish_and_cleanup_lifecycle_with_retained_or_cleaned_env_links(git_rep
     assert "data" not in committed and ".env.local" not in committed
 
     # 主仓执行 run-close 清理 worktree，主仓源数据完好无损
-    closed = _task_cli(git_repo, "run-close", "t001", "--owner-id", OWNER, "--result", "done")
+    closed = _task_cli(git_repo, "run-close", "t0001", "--owner-id", OWNER, "--result", "done")
     assert closed.returncode == 0, closed.stderr
     assert not wt.exists()
     assert (git_repo / "data/app.db").read_text(encoding="utf-8") == "sqlite-data\n"

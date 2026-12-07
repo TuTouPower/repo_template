@@ -105,6 +105,7 @@
 |L86|升级模板工具链最低 Python 版本契约至 3.15.2|commit `30dcfec`|`_runtime.py` 的 `PYTHON_VERSION` 升至 `"3.15.2"`，同步工厂根 `AGENTS.md`、`repo/README.md`、`usage.md` 与 `testing.md`|`scripts/_runtime.py`、`AGENTS.md`、`repo/README.md`、`usage.md`、`testing.md`|已落地|
 |L87|`repo-cleanup` 误扫 `.pyd` 与 `scan`/`apply` 竞态（Issue #101、#102）|Issue #101/#102、commit `61b6c11`/`5441742`|`pycache` 类别不再误纳 `.pyd` 原生扩展（覆盖 `.pyc`/`.pyo`）；`repo_cleanup.py scan` 输出 `--plan-token` 候选身份凭证，`apply` 核验候选集、文件状态与参数一致否则零删除拒绝|`repo_cleanup.py`、`repo-cleanup/SKILL.md`|已落地|
 |L88|Task 初始状态与耦合接口由 `backlog` 更名为 `todo`|commit `8f62c43`（2026-12-06）|task 四态统一为 `todo / active / done / dropped`；同步更名 `merge-todo`、`--allow-todo`、`rewind --to {todo,active}` 及看板 `summary.todo`；`workflow-schema` 自动将旧消费仓 `status: backlog` 迁移为 `todo`|`repo_task/`、`template_sync/`、全部现行 skill 与产物文档|已落地|
+|L89|Pending 与 Task 并轨统一、全仓 ID 升级四位及 CLI/Skill 收敛|commit `1266944` 及本次重构|废除 `docs/pending/`、`pending.py` 与 `graph.py` / `graph_transaction/`；实体收敛为 `task`/`spike`/`finding` 三类（`entity_schema.json` v3）；Task 统一六态（`draft/parked/todo/active/done/dropped`）与双阶段双文件结构（`delivery_mode` 取 `standard` / `direct`）；全仓五类 ID 升定长四位（`0001~9999`，`0000` 为模板占位符）；`task.py` 精简为 20 个正交顶级命令 + 6 个 `recovery` 子命令；Skill 收敛为 10 公开 / 2 内部（废除 `task-schedule`、`task-combine` 与 `pending-*`，新增 `task-draft`、`task-bug`、`task-fix`）；同步期 `entity-storage` 单事务将存量 pending 按 Strategy 1 顺序迁入 `docs/tasks/tNNNN_{slug}/` 并写 `legacy_impl_sha` 保持血缘|`_id_scan.py`、`repo_task/`、`template_sync/`、`repo/.repo_template/skills/`、`usage.md`、`architecture.md`、`recovery.md`、`sync.md`|已落地|
 
 ## 未闭环
 

@@ -49,6 +49,27 @@ def controlled_git_env(*, preserve_index: bool = False) -> dict[str, str]:
     return env
 
 
+IN_PROGRESS_GIT_STATE_MARKERS = (
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "rebase-merge",
+    "rebase-apply",
+    "BISECT_LOG",
+)
+
+
+def in_progress_git_operations(
+    *, root: Path | None = None, repo: ctx.RepoContext | None = None,
+) -> list[str]:
+    """返回当前 Git 工作区尚未结束的 merge/cherry-pick/revert/rebase/bisect 标记列表。"""
+    result = _git(["rev-parse", "--absolute-git-dir"], root=root, repo=repo)
+    if result.returncode != 0 or not result.stdout.strip():
+        raise ctx.TaskDataError("无法解析 git 目录，无法判断 Git 进行中状态")
+    git_dir = Path(result.stdout.strip())
+    return [name for name in IN_PROGRESS_GIT_STATE_MARKERS if (git_dir / name).exists()]
+
+
 def _git(
     args: list, *, repo: ctx.RepoContext | None = None, root: Path | None = None,
     timeout: int = 60,
@@ -388,6 +409,23 @@ def require_primary_worktree(*, repo: ctx.RepoContext) -> None:
     branch = current_branch(repo=repo)
     if branch != base:
         sys.exit(f"此命令只能在主干 {base!r} 执行（当前 {branch!r}）")
+
+def require_primary_or_task_worktree(*, repo: ctx.RepoContext) -> None:
+    """允许主仓默认分支或已登记的 task worktree（供 add --draft 旁支建单）。"""
+    if in_primary_worktree(repo=repo):
+        require_primary_worktree(repo=repo)
+        return
+    branch = current_branch(repo=repo)
+    registered = worktree_paths(repo=repo).get(str(repo.root.resolve()))
+    match = re.match(rf"^(t{ctx.CANONICAL_4DIGIT_RE})_", branch or "")
+    if (
+        registered
+        and registered == branch
+        and match
+        and repo.root.resolve() == (repo.primary_root / repo.worktree_rel(match.group(1))).resolve()
+    ):
+        return
+    require_primary_worktree(repo=repo)
 
 def task_worktree_path(fm: dict, *, repo: ctx.RepoContext) -> Path:
     return (repo.primary_root / repo.effective_worktree(fm)).resolve()

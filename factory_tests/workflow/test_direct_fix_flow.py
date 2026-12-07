@@ -1,0 +1,400 @@
+"""主干轻量草稿直修（draft -> parked -> revive -> finish --direct）、门禁、promote/drop/rewind 端到端测试。"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from repo_task import commit_txn, context as ctx, lifecycle
+from repo_task.documents import parse_front_matter
+from task_flow_support import _run, finish_cli, git_in, prepare_finish
+
+
+def _task_cli(cwd: Path, *args: str):
+    return _run(
+        [sys.executable, str(Path(cwd) / ".repo_template/scripts/task.py"), *args],
+        cwd,
+    )
+
+
+def _fill_placeholders(text: str) -> str:
+    return re.sub(r"\{[^{}\n]+\}", "已确认行为与验证", text)
+
+
+def _prepare_direct_finish_docs(
+    repo: Path, tid: str, slug: str, *, specs_line: str = "- specs_index: not_applicable: 低风险草稿直修"
+) -> None:
+    task_dir = repo / f"docs/tasks/{tid}_{slug}"
+    task_md = task_dir / "task.md"
+    task_md.write_text(_fill_placeholders(task_md.read_text(encoding="utf-8")), encoding="utf-8")
+
+    prog_md = task_dir / "progress.md"
+    body = (
+        prog_md.read_text(encoding="utf-8")
+        .replace("- 结果：全部满足 / 未满足", "- 结果：全部满足")
+        .replace("- 测试：待执行时填写", "- 测试：pytest -q -> passed")
+        .replace("- 黑盒：待执行时填写", "- 黑盒：CLI smoke passed")
+        .replace("- review：待执行时填写", "- review：直修豁免")
+        .replace("- 待执行时填写；遗留只写引用，不复制正文", "- 完成直修变更。")
+    )
+    if specs_line:
+        body = body.rstrip() + f"\n\n{specs_line}\n"
+    prog_md.write_text(body, encoding="utf-8")
+
+
+def test_direct_fix_park_revive_and_active_spec_closure(git_repo: Path, tmp_path: Path) -> None:
+    # 1. draft -> park -> revive -> finish --direct (specs_index: not_applicable)
+    r_add = _task_cli(git_repo, "add", "--title", "直修边界Bug", "--slug", "direct_bug", "--draft", "--kind", "bug")
+    assert r_add.returncode == 0, r_add.stdout + r_add.stderr
+
+    r_park = _task_cli(git_repo, "park", "t0004", "--reason", "暂搁等待信号")
+    assert r_park.returncode == 0, r_park.stdout + r_park.stderr
+    fm4, _ = parse_front_matter(git_repo / "docs/tasks/t0004_direct_bug/progress.md")
+    assert fm4["status"] == "parked" and fm4["note"] == "暂搁等待信号"
+
+    r_revive = _task_cli(git_repo, "revive", "t0004")
+    assert r_revive.returncode == 0, r_revive.stdout + r_revive.stderr
+    fm4, _ = parse_front_matter(git_repo / "docs/tasks/t0004_direct_bug/progress.md")
+    assert fm4["status"] == "draft" and fm4["note"] == ""
+
+    git_in(git_repo, "add", "docs/tasks/t0004_direct_bug")
+    git_in(git_repo, "commit", "-m", "chore: record draft t0004")
+    head_before = git_in(git_repo, "rev-parse", "HEAD").stdout.strip()
+
+    (git_repo / "src").mkdir(exist_ok=True)
+    (git_repo / "src/direct_bug.py").write_text("FIXED = True\n", encoding="utf-8")
+    git_in(git_repo, "add", "src/direct_bug.py")
+    _prepare_direct_finish_docs(git_repo, "t0004", "direct_bug")
+
+    msg1 = tmp_path / "direct_msg1.txt"
+    msg1.write_text("fix(core): resolve direct bug (t0004)\n", encoding="utf-8")
+    fin1 = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg1))
+    assert fin1.returncode == 0, fin1.stdout + fin1.stderr
+
+    fm4_done, _ = parse_front_matter(git_repo / "docs/tasks/t0004_direct_bug/progress.md")
+    assert fm4_done["status"] == "done" and fm4_done["delivery_mode"] == "direct"
+    h4 = json.loads((git_repo / "docs/tasks/t0004_direct_bug/handoff.json").read_text(encoding="utf-8"))
+    assert h4["delivery_mode"] == "direct" and h4["base_sha"] == head_before
+    assert git_in(git_repo, "rev-list", "--count", f"{head_before}..HEAD").stdout.strip() == "1"
+    assert git_in(git_repo, "status", "--porcelain").stdout.strip() == ""
+
+    # 2. 关联 active spec 并同步更新 specs 清单完成 finish --direct
+    spec_file = git_repo / "docs/specs/core.md"
+    spec_file.parent.mkdir(parents=True, exist_ok=True)
+    spec_file.write_text(
+        "---\nslug: core\nstatus: active\ntasks: [t0001]\n---\n\n# Core Spec\n\n核心契约。\n",
+        encoding="utf-8",
+    )
+    git_in(git_repo, "add", "docs/specs/core.md")
+    git_in(git_repo, "commit", "-m", "docs: add active core spec")
+
+    r_add5 = _task_cli(git_repo, "add", "--title", "直修登记Spec", "--slug", "direct_spec", "--draft", "--kind", "entry")
+    assert r_add5.returncode == 0, r_add5.stdout + r_add5.stderr
+    git_in(git_repo, "add", "docs/tasks/t0005_direct_spec")
+    git_in(git_repo, "commit", "-m", "chore: record draft t0005")
+
+    (git_repo / "src/direct_spec.py").write_text("SPEC_FIX = True\n", encoding="utf-8")
+    spec_file.write_text(
+        "---\nslug: core\nstatus: active\ntasks: [t0001, t0005]\n---\n\n# Core Spec\n\n核心契约。\n",
+        encoding="utf-8",
+    )
+    git_in(git_repo, "add", "src/direct_spec.py", "docs/specs/core.md")
+    _prepare_direct_finish_docs(git_repo, "t0005", "direct_spec", specs_line="")
+
+    msg2 = tmp_path / "direct_msg2.txt"
+    msg2.write_text("fix(spec): update core spec (t0005)\n", encoding="utf-8")
+    fin2 = _task_cli(git_repo, "finish", "t0005", "--direct", "--message-file", str(msg2))
+    assert fin2.returncode == 0, fin2.stdout + fin2.stderr
+    fm5_done, _ = parse_front_matter(git_repo / "docs/tasks/t0005_direct_spec/progress.md")
+    assert fm5_done["status"] == "done" and fm5_done["delivery_mode"] == "direct"
+    assert git_in(git_repo, "status", "--porcelain").stdout.strip() == ""
+
+
+def test_direct_fix_guards_and_promote_drop_rewind_transitions(git_repo: Path, tmp_path: Path) -> None:
+    msg = tmp_path / "guard_msg.txt"
+    msg.write_text("fix: guard test\n", encoding="utf-8")
+
+    # 1. todo 态禁止 finish --direct
+    res_todo = _task_cli(git_repo, "finish", "t0001", "--direct", "--message-file", str(msg))
+    assert res_todo.returncode != 0
+
+    # 2. active 与非主仓 worktree 禁止 finish --direct
+    begin = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "worker-guard")
+    assert begin.returncode == 0, begin.stdout + begin.stderr
+    wt = Path(json.loads(begin.stdout)["worktree"])
+
+    res_active = _task_cli(wt, "finish", "t0001", "--direct", "--message-file", str(msg))
+    assert res_active.returncode != 0
+    assert _task_cli(wt, "add", "--draft", "--kind", "bug", "--title", "WT Draft", "--slug", "wt_draft").returncode == 0
+    res_wt_draft = _task_cli(wt, "finish", "t0004", "--direct", "--message-file", str(msg))
+    assert res_wt_draft.returncode != 0
+
+    # 清理 t0001 现场，测试主仓非默认分支禁止 finish --direct
+    close_res = _task_cli(git_repo, "run-close", "t0001", "--owner-id", "worker-guard", "--result", "blocked", "--reason", "test")
+    assert close_res.returncode == 0, close_res.stdout + close_res.stderr
+    git_in(git_repo, "worktree", "remove", "--force", str(wt))
+    git_in(git_repo, "branch", "-D", "t0001_alpha")
+    fm_t1_back, _ = parse_front_matter(git_repo / "docs/tasks/t0001_alpha/progress.md")
+    assert fm_t1_back["status"] == "todo"
+
+    assert _task_cli(git_repo, "add", "--draft", "--kind", "entry", "--title", "转换验证", "--slug", "lifecycle_t4").returncode == 0
+    git_in(git_repo, "add", "docs/tasks/t0004_lifecycle_t4")
+    git_in(git_repo, "commit", "-m", "chore: commit t0004 draft")
+
+    git_in(git_repo, "checkout", "-b", "feature/non_default")
+    res_branch = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg))
+    assert res_branch.returncode != 0
+    git_in(git_repo, "checkout", "main")
+    git_in(git_repo, "branch", "-D", "feature/non_default")
+
+    # 3. promote --scaffold -> 填实契约 -> promote -> drop --resolution -> rewind --to draft/todo
+    scaf = _task_cli(git_repo, "promote", "t0004", "--scaffold")
+    assert scaf.returncode == 0, scaf.stdout + scaf.stderr
+    fm_scaf, _ = parse_front_matter(git_repo / "docs/tasks/t0004_lifecycle_t4/progress.md")
+    assert fm_scaf["status"] == "draft"
+    spec_path = git_repo / "docs/tasks/t0004_lifecycle_t4/task.md"
+    spec_text = spec_path.read_text(encoding="utf-8")
+    assert "## 契约区" in spec_text and "## 上下文区" in spec_text
+    filled = (
+        spec_text.replace("- 关联 spec：{spec 路径；无关联写“无”}", "- 关联 spec：无")
+        .replace("- 来源：{来源 tid / finding_id；无外部来源写「无」}", "- 来源：无")
+        .replace("AC-0000：", "AC-0001：")
+        .replace("- AC-0000：{不可测原因与替代验证方式}", "- 全部 AC 可自动测试")
+    )
+    spec_path.write_text(_fill_placeholders(filled), encoding="utf-8")
+    prog_path = git_repo / "docs/tasks/t0004_lifecycle_t4/progress.md"
+    prog_path.write_text(
+        prog_path.read_text(encoding="utf-8").rstrip() + "\n\n- specs_index: not_applicable: 测试契约升级\n",
+        encoding="utf-8",
+    )
+
+    prom = _task_cli(git_repo, "promote", "t0004", "--review-level", "full")
+    assert prom.returncode == 0, prom.stdout + prom.stderr
+    fm_todo, _ = parse_front_matter(prog_path)
+    assert fm_todo["status"] == "todo" and fm_todo["review_level"] == "full"
+
+    drp = _task_cli(git_repo, "drop", "t0004", "--resolution", "duplicate", "--reason", "与已有方案重复")
+    assert drp.returncode == 0, drp.stdout + drp.stderr
+    fm_drp, _ = parse_front_matter(prog_path)
+    assert fm_drp["status"] == "dropped" and fm_drp["resolution"] == "duplicate"
+
+    rw_draft = _task_cli(git_repo, "rewind", "t0004", "--to", "draft", "--yes", "--reason", "重开降回草稿")
+    assert rw_draft.returncode == 0, rw_draft.stdout + rw_draft.stderr
+    fm_rw_d, _ = parse_front_matter(prog_path)
+    assert fm_rw_d["status"] == "draft" and fm_rw_d["resolution"] == "" and fm_rw_d["review_level"] == ""
+
+    assert _task_cli(git_repo, "drop", "t0004", "--resolution", "obsolete", "--reason", "暂不需要").returncode == 0
+    rw_todo = _task_cli(git_repo, "rewind", "t0004", "--to", "todo", "--yes", "--reason", "重新排期")
+    assert rw_todo.returncode == 0, rw_todo.stdout + rw_todo.stderr
+    fm_rw_t, _ = parse_front_matter(prog_path)
+    assert fm_rw_t["status"] == "todo" and fm_rw_t["resolution"] == "" and fm_rw_t["review_level"] == "full"
+
+    # 4. P2 #9：draft 禁止先 edit --review-level，须填完契约后直接 promote --review-level single
+    assert _task_cli(git_repo, "add", "--draft", "--kind", "entry", "--title", "单轮审直晋", "--slug", "promote_single").returncode == 0
+    assert _task_cli(git_repo, "promote", "t0005", "--scaffold").returncode == 0
+    edit_draft = _task_cli(git_repo, "edit", "t0005", "--review-level", "single", "--reason", "test")
+    assert edit_draft.returncode != 0
+    spec5 = git_repo / "docs/tasks/t0005_promote_single/task.md"
+    filled5 = (
+        spec5.read_text(encoding="utf-8")
+        .replace("- 关联 spec：{spec 路径；无关联写“无”}", "- 关联 spec：无")
+        .replace("- 来源：{来源 tid / finding_id；无外部来源写「无」}", "- 来源：无")
+        .replace("AC-0000：", "AC-0001：")
+        .replace("- AC-0000：{不可测原因与替代验证方式}", "- 全部 AC 可自动测试")
+    )
+    spec5.write_text(_fill_placeholders(filled5), encoding="utf-8")
+    prog5 = git_repo / "docs/tasks/t0005_promote_single/progress.md"
+    prog5.write_text(
+        prog5.read_text(encoding="utf-8").rstrip() + "\n\n- specs_index: not_applicable: 单轮评审草稿晋升测试\n",
+        encoding="utf-8",
+    )
+    prom_single = _task_cli(git_repo, "promote", "t0005", "--review-level", "single")
+    assert prom_single.returncode == 0, prom_single.stdout + prom_single.stderr
+    fm5, _ = parse_front_matter(prog5)
+    assert fm5["status"] == "todo" and fm5["review_level"] == "single"
+
+
+def _seed_committed_direct_draft(
+    repo: Path, tid: str = "t0004", slug: str = "direct_txn", *, stage_code: bool = True
+) -> Path:
+    assert _task_cli(repo, "add", "--title", "直修事务样本", "--slug", slug, "--draft", "--kind", "bug").returncode == 0
+    git_in(repo, "add", f"docs/tasks/{tid}_{slug}")
+    git_in(repo, "commit", "-m", f"chore: commit draft {tid}")
+    if stage_code:
+        (repo / "src").mkdir(exist_ok=True)
+        (repo / "src" / f"{slug}.py").write_text(f"{tid.upper()} = True\n", encoding="utf-8")
+        git_in(repo, "add", f"src/{slug}.py")
+        _prepare_direct_finish_docs(repo, tid, slug)
+    msg = repo.parent / f"{tid}_msg.txt"
+    msg.write_text(f"fix(core): {slug} ({tid})\n", encoding="utf-8")
+    return msg
+
+
+def test_finish_rejects_in_progress_merge_head_direct_and_standard(git_repo: Path, tmp_path: Path) -> None:
+    """P1 #3：进行中的 MERGE_HEAD 在 --direct 与标准 worktree finish 均于写入前零写入拒绝。"""
+    # 准备支线提交，供后续制造未提交的无冲突 MERGE_HEAD
+    git_in(git_repo, "checkout", "-b", "other_side")
+    (git_repo / "unrelated_side.txt").write_text("from other\n", encoding="utf-8")
+    git_in(git_repo, "add", "unrelated_side.txt")
+    git_in(git_repo, "commit", "-m", "chore: unrelated side commit")
+    git_in(git_repo, "checkout", "main")
+
+    msg = _seed_committed_direct_draft(git_repo, "t0004", "merge_guard", stage_code=False)
+    git_in(git_repo, "merge", "--no-commit", "--no-ff", "other_side")
+    (git_repo / "src").mkdir(exist_ok=True)
+    (git_repo / "src/merge_guard.py").write_text("T0004 = True\n", encoding="utf-8")
+    git_in(git_repo, "add", "src/merge_guard.py")
+    _prepare_direct_finish_docs(git_repo, "t0004", "merge_guard")
+    git_dir = Path(git_in(git_repo, "rev-parse", "--absolute-git-dir").stdout.strip())
+    assert (git_dir / "MERGE_HEAD").exists()
+
+    head_before = git_in(git_repo, "rev-parse", "HEAD").stdout.strip()
+    blocked_direct = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg))
+    assert blocked_direct.returncode != 0
+    assert "MERGE_HEAD" in blocked_direct.stderr
+    assert git_in(git_repo, "rev-parse", "HEAD").stdout.strip() == head_before
+    fm4, _ = parse_front_matter(git_repo / "docs/tasks/t0004_merge_guard/progress.md")
+    assert fm4["status"] == "draft"
+    assert not (git_repo / "docs/tasks/t0004_merge_guard/handoff.json").exists()
+    assert commit_txn.load(git_repo) is None
+    git_in(git_repo, "merge", "--abort")
+    git_in(git_repo, "reset", "--hard", "HEAD")
+
+    # 标准 worktree 存在 MERGE_HEAD 同样在写入前拒绝
+    begin = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "worker-merge")
+    assert begin.returncode == 0, begin.stdout + begin.stderr
+    wt = Path(json.loads(begin.stdout)["worktree"])
+    git_in(wt, "merge", "--no-commit", "--no-ff", "other_side")
+    wt_msg = prepare_finish(
+        wt, "t0001", "alpha",
+        mutate=lambda tree: (tree / "alpha_work.txt").write_text("alpha\n", encoding="utf-8"),
+    )
+    blocked_std = finish_cli(wt, "t0001", "worker-merge", wt_msg)
+    assert blocked_std.returncode != 0
+    assert "MERGE_HEAD" in blocked_std.stderr
+    fm1, _ = parse_front_matter(wt / "docs/tasks/t0001_alpha/progress.md")
+    assert fm1["status"] == "active"
+    assert not (wt / "docs/tasks/t0001_alpha/handoff.json").exists()
+
+
+def test_direct_finish_timeout_and_crash_recovery_semantics(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1 #2 + P2 #10：直修支持提交前超时回滚、预提交中断恢复、提交后核验清理与快照损坏拒绝。"""
+    msg = _seed_committed_direct_draft(git_repo, "t0004", "direct_recover")
+    anchor = git_in(git_repo, "rev-parse", "HEAD").stdout.strip()
+    orig_index_tree = git_in(git_repo, "write-tree").stdout.strip()
+    orig_progress = (git_repo / "docs/tasks/t0004_direct_recover/progress.md").read_text(encoding="utf-8")
+
+    # 1. 提交超时（HEAD 未前进）-> 精确回滚 progress/handoff/index，原暂存业务改动完整保留
+    real_run_commit = commit_txn.run_git_commit
+    monkeypatch.setattr(
+        commit_txn, "run_git_commit",
+        lambda worktree, message_file, timeout=600: subprocess.CompletedProcess(
+            args=["git", "commit"], returncode=1, stdout="", stderr="git commit 超时"
+        ),
+    )
+    with pytest.raises(SystemExit) as exc1:
+        lifecycle.cmd_finish(argparse.Namespace(
+            tid="t0004", direct=True, owner_id=None, message_file=str(msg),
+            repo=ctx.RepoContext.for_root(git_repo),
+        ))
+    monkeypatch.setattr(commit_txn, "run_git_commit", real_run_commit)
+    assert "finish 自身写入已全部回滚" in str(exc1.value.code)
+    assert git_in(git_repo, "rev-parse", "HEAD").stdout.strip() == anchor
+    assert git_in(git_repo, "write-tree").stdout.strip() == orig_index_tree
+    assert (git_repo / "docs/tasks/t0004_direct_recover/progress.md").read_text(encoding="utf-8") == orig_progress
+    assert not (git_repo / "docs/tasks/t0004_direct_recover/handoff.json").exists()
+    assert commit_txn.load(git_repo) is None
+
+    # 2. 模拟「写入+暂存完成但未提交前强杀」：持久 journal 与半写现场留在主仓
+    task_rel = "docs/tasks/t0004_direct_recover"
+    txn = commit_txn.begin(
+        git_repo, tid="t0004", attempt=0, execution_id="", branch="main",
+        diff_anchor=anchor, review_scope="", task_rel=task_rel,
+        message_file=str(msg), delivery_mode="direct",
+    )
+    commit_txn.write_file(
+        git_repo, txn, ctx.PROGRESS_FILE,
+        orig_progress.replace('status: "draft"', 'status: "done"').replace('delivery_mode: ""', 'delivery_mode: "direct"'),
+    )
+    commit_txn.write_file(
+        git_repo, txn, "handoff.json",
+        json.dumps({"tid": "t0004", "status": "done", "delivery_mode": "direct", "base_sha": anchor}) + "\n",
+    )
+    commit_txn.stage(git_repo, txn)
+
+    state_before = json.loads(_task_cli(git_repo, "recovery", "inspect", "t0004").stdout)
+    assert state_before["phase"] == "finish_txn_rollback_safe"
+    assert "finish --direct" in state_before["action"]
+
+    # 2b. 若快照副本被损坏，则判 unknown 并禁止盲目重跑（P2 #10 检查 recovery inspect 提示）
+    snap_prog = commit_txn.txn_dir(git_repo) / commit_txn.FILES_DIR / ctx.PROGRESS_FILE
+    saved_snap = snap_prog.read_bytes()
+    snap_prog.write_bytes(saved_snap + b"corrupt")
+    state_corrupt = json.loads(_task_cli(git_repo, "recovery", "inspect", "t0004").stdout)
+    assert state_corrupt["phase"] == "finish_txn_unknown"
+    blocked_corrupt = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg))
+    assert blocked_corrupt.returncode != 0
+    assert "recovery inspect t0004" in blocked_corrupt.stderr
+    assert "task.py recovery t0004" not in blocked_corrupt.stderr
+    snap_prog.write_bytes(saved_snap)
+
+    # 3. 修复/恢复后重跑 finish --direct -> 幂等回滚中断事务并完成正常提交
+    fin_ok = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg))
+    assert fin_ok.returncode == 0, fin_ok.stdout + fin_ok.stderr
+    assert "已幂等回滚上次中断的提交事务" in fin_ok.stderr
+    assert commit_txn.load(git_repo) is None
+    committed_sha = git_in(git_repo, "rev-parse", "HEAD").stdout.strip()
+    assert git_in(git_repo, "rev-list", "--count", f"{anchor}..HEAD").stdout.strip() == "1"
+
+    # 4. 模拟「提交已产生但清理前中断」：recovery inspect 报 finish_txn=committed，recovery txn-clear 可验树清理
+    txn_after = {
+        "version": commit_txn.JOURNAL_VERSION,
+        "delivery_mode": "direct",
+        "tid": "t0004",
+        "attempt": 0,
+        "execution_id": "",
+        "branch": "main",
+        "diff_anchor": anchor,
+        "review_scope": "",
+        "task_rel": task_rel,
+        "message_file": str(msg),
+        "original_head": anchor,
+        "original_index_tree": orig_index_tree,
+        "index_existed": True,
+        "files": {},
+        "phase": "committed",
+        "expected_tree": git_in(git_repo, "rev-parse", "HEAD^{tree}").stdout.strip(),
+        "expected_files": {},
+        "pending_files": {},
+        "pending_tree": "",
+    }
+    tdir = commit_txn.txn_dir(git_repo)
+    tdir.mkdir(parents=True, exist_ok=True)
+    (tdir / commit_txn.JOURNAL).write_text(json.dumps(txn_after, ensure_ascii=False), encoding="utf-8")
+
+    state_after = json.loads(_task_cli(git_repo, "recovery", "inspect", "t0004").stdout)
+    assert state_after["phase"] == "integrated_or_terminal"
+    assert state_after["finish_txn"] == "committed"
+    assert "recovery txn-clear t0004" in state_after["action"]
+
+    cleared = _task_cli(git_repo, "recovery", "txn-clear", "t0004")
+    assert cleared.returncode == 0, cleared.stdout + cleared.stderr
+    assert "已清理" in cleared.stdout
+    assert commit_txn.load(git_repo) is None
+
+    # 5. 下游 todo 依赖已 direct 完成的 t0004：能解析其直修提交 SHA 并成功 run-begin
+    assert _task_cli(git_repo, "edit", "t0002", "--depends-on", "t0004").returncode == 0
+    git_in(git_repo, "add", "docs/tasks/t0002_beta/progress.md")
+    git_in(git_repo, "commit", "-m", "chore: link t0002 -> t0004")
+    begin_t2 = _task_cli(git_repo, "run-begin", "t0002", "--owner-id", "worker-dep")
+    assert begin_t2.returncode == 0, begin_t2.stdout + begin_t2.stderr
+    wt2 = Path(json.loads(begin_t2.stdout)["worktree"])
+    fm2, _ = parse_front_matter(wt2 / "docs/tasks/t0002_beta/progress.md")
+    assert fm2["diff_anchor"] == git_in(git_repo, "rev-parse", "HEAD").stdout.strip()
+    assert git_in(git_repo, "merge-base", "--is-ancestor", committed_sha, fm2["diff_anchor"]).returncode == 0

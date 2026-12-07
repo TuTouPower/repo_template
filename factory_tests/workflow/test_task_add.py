@@ -47,7 +47,7 @@ def test_add_copies_validated_template(git_repo):
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
-    task_dir = git_repo / "docs/tasks/t004_delta"
+    task_dir = git_repo / "docs/tasks/t0004_delta"
     assert task_dir.is_dir()
     fm, body = parse_front_matter(task_dir / "progress.md")
     assert ctx.CREATED_AT_RE.fullmatch(fm["created_at"])
@@ -59,7 +59,7 @@ def test_add_copies_validated_template(git_repo):
 def test_created_at_survives_staging_and_edit(git_repo):
     result = _task_cli(git_repo, "add", "--title", "eps", "--slug", "eps")
     assert result.returncode == 0, result.stdout + result.stderr
-    progress = git_repo / "docs/tasks/t004_eps/progress.md"
+    progress = git_repo / "docs/tasks/t0004_eps/progress.md"
     created_at, _ = parse_front_matter(progress)
 
     (progress.parent / "review_general.md").write_text("verdict: PASS\n", encoding="utf-8")
@@ -71,7 +71,7 @@ def test_created_at_survives_staging_and_edit(git_repo):
     committed, _ = parse_front_matter(progress)
     assert committed["created_at"] == created_at["created_at"]
 
-    edit = _task_cli(git_repo, "edit", "t004", "--note", "created_at 不变")
+    edit = _task_cli(git_repo, "edit", "t0004", "--note", "created_at 不变")
     assert edit.returncode == 0, edit.stdout + edit.stderr
     edited, _ = parse_front_matter(progress)
     assert edited["created_at"] == created_at["created_at"]
@@ -99,7 +99,7 @@ def test_add_rejects_invalid_template_before_copy(git_repo):
 
     assert result.returncode != 0
     assert "模板结构校验失败" in result.stderr
-    assert not (git_repo / "docs/tasks/t004_delta").exists()
+    assert not (git_repo / "docs/tasks/t0004_delta").exists()
 
 def test_add_rejects_template_with_stale_front_matter_field_before_copy(git_repo):
     """A13：模板含当前契约外字段（如已删除的 schedule_status）时在建目录前失败，不静默清除。"""
@@ -116,7 +116,7 @@ def test_add_rejects_template_with_stale_front_matter_field_before_copy(git_repo
     assert result.returncode != 0
     assert "当前契约外字段" in result.stderr
     assert "schedule_status" in result.stderr
-    assert not (git_repo / "docs/tasks/t004_delta").exists()
+    assert not (git_repo / "docs/tasks/t0004_delta").exists()
 
 
 def test_add_requires_current_entity_schema(git_repo):
@@ -125,4 +125,4 @@ def test_add_requires_current_entity_schema(git_repo):
     result = _task_cli(git_repo, "add", "--title", "eps", "--slug", "eps")
     assert result.returncode != 0
     assert "实体 schema" in result.stderr
-    assert not (git_repo / "docs/tasks/t004_eps").exists()
+    assert not (git_repo / "docs/tasks/t0004_eps").exists()

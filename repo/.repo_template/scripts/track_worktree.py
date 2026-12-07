@@ -5,7 +5,7 @@
 本脚本不解析终端命令文本，也不依赖宿主私有字段。
 
 用法：
-  python3 .repo_template/scripts/track_worktree.py bind --session <host-session> --owner-id <owner> --tid t113
+  python3 .repo_template/scripts/track_worktree.py bind --session <host-session> --owner-id <owner> --tid t0113
   python3 .repo_template/scripts/track_worktree.py render --session <host-session>
 """
 

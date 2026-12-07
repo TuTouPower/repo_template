@@ -40,7 +40,7 @@ def recovery_state(tid: str, *, repo) -> dict:
     state.update(branch=branch, worktree=str(worktree))
 
     clear_hint = (
-        f"；收尾完成后运行 `python3 .repo_template/scripts/task.py finish-txn-clear {tid}` "
+        f"；收尾完成后运行 `python3 .repo_template/scripts/task.py recovery txn-clear {tid}` "
         "清理已完成事务"
     )
 
@@ -74,6 +74,31 @@ def recovery_state(tid: str, *, repo) -> dict:
         return phase("corrupt", corrupt_detail or task.get("note") or "现场数据损坏；人工核查后处理")
 
     if not registered_branch:
+        from .commit_txn import judge as judge_txn, load as load_txn
+
+        primary = repo.primary_root.resolve()
+        try:
+            primary_txn = load_txn(primary)
+        except ctx.TaskDataError as error:
+            return phase("finish_txn_corrupt", f"提交事务 journal 损坏：{error}；人工核查后清理")
+        if primary_txn is not None and primary_txn.get("tid") == tid:
+            verdict, detail = judge_txn(primary, primary_txn)
+            if verdict == "committed":
+                tree_res = _git(["rev-parse", "HEAD^{tree}"], root=primary)
+                if tree_res.returncode == 0 and tree_res.stdout.strip() == primary_txn["expected_tree"]:
+                    txn_committed = True
+                else:
+                    return phase(
+                        "finish_txn_unknown",
+                        f"{detail}；落盘 tree 与事务期望不一致；保留 journal，人工核查后决定",
+                    )
+            else:
+                rerun_cmd = "finish --direct" if primary_txn.get("delivery_mode") == "direct" else "finish"
+                actions = {
+                    "rollback_safe": f"HEAD 未前进且现场未变；重跑 {rerun_cmd} 会先幂等回滚该事务再继续",
+                    "unknown": "提交结果未知或现场被外部修改；保留 journal，人工核查 HEAD、git log 与工作区后决定",
+                }
+                return phase(f"finish_txn_{verdict}", f"{detail}；{actions[verdict]}")
         if task["status"] in ctx.TERMINAL_STATUSES and (not record or record["state"] == "integrated"):
             return phase("integrated_or_terminal", "检查 Git merge 状态和 integrated 记录；不重复执行")
         if record:
@@ -86,7 +111,7 @@ def recovery_state(tid: str, *, repo) -> dict:
             state["action"] = f"停止：无登记 worktree，{detail}"
             return state
         if task["status"] == "todo":
-            return phase("pending", "run-begin（start → reserve → claim）；若同名分支残留则先处理所有权")
+            return phase("pending", "run-begin（建分支与 worktree + reserve + claim）；若同名分支残留则先处理所有权")
         return state
     if registered_branch != branch:
         state["action"] = "停止：登记 worktree 分支与 task ownership 不符"
@@ -108,20 +133,20 @@ def recovery_state(tid: str, *, repo) -> dict:
         if record is None:
             if execution_context_path(worktree).exists():
                 return phase("runtime_missing", "worktree 留有执行 identity，但主仓 ledger 缺失；停止并恢复 runtime 备份，不 reserve、不猜补 active 历史")
-            return phase("started_without_attempt", "只 reserve；不重复 start")
+            return phase("started_without_attempt", f"运行 `task.py recovery resume {tid} --owner-id <会话>` 补建 attempt；不重复建 worktree")
         try:
             validate_execution_context(worktree, tid, record)
         except ctx.TaskDataError as error:
             return phase("runtime_mismatch", str(error))
         if record["state"] == "running":
             if not record.get("owner_id"):
-                return phase("executing", "尚未 claim：按原 identity 用 attempt claim 领取执行权（run-begin 中途失败时的现场），不重复 start/reserve")
-            return phase("executing", "核对 owner_id；同一 owner 直接续行。跨会话接管必须确认原会话已停止并 attempt claim --replace-owner ... --confirm-stopped，不得直接复用 identity 并行实施")
+                return phase("executing", f"尚未 claim：运行 `task.py recovery resume {tid} --owner-id <会话>` 按原 identity 领取执行权（run-begin 中途失败时的现场）")
+            return phase("executing", f"核对 owner_id；同一 owner 直接续行。跨会话接管必须确认原会话已停止并运行 `task.py recovery resume {tid} --owner-id <新会话> --replace-owner <原会话> --confirm-stopped`")
         if (record.get("report") or {}).get("status") in {"blocked", "failed"}:
             return phase(
                 "retry_ready",
-                "task 保持 active；reserve 新 identity 后继续。新 attempt 须重新绑定状态行："
-                "若 bind 失败会输出含 session/tid/identity 的诊断，按诊断排查，不猜补 start 历史",
+                f"task 保持 active；运行 `task.py recovery resume {tid} --owner-id <会话>` reserve 新 identity 后继续。"
+                "若 statusline bind 失败会输出含 session/tid/identity 的诊断，按诊断排查",
             )
         return state
     if fm["status"] != "done" or record is None:
@@ -179,11 +204,11 @@ def recovery_state(tid: str, *, repo) -> dict:
                 return state
             if record["state"] != "running":
                 # 正常主路径下 run-close 门禁失败不写 terminal；terminal 已关闭又无 report
-                # 只会来自手工 attempt terminal，finish-unwind 不处理，直接停止。
+                # 只会来自异常关闭，recovery unwind 不处理，直接停止。
                 state["action"] = (
                     f"停止：实现 commit 内容偏离 review 内容（{gate_detail}）；"
                     f"attempt 已是 {record['state']}:{record.get('terminal_status')} 且无 report，"
-                    "finish-unwind 只处理 running 现场，人工核查"
+                    "recovery unwind 只处理 running 现场，人工核查"
                 )
                 return state
             try:
@@ -201,7 +226,7 @@ def recovery_state(tid: str, *, repo) -> dict:
                 "review_mismatch",
                 f"实现 commit 内容偏离 review 内容（{gate_detail}）。"
                 f"无后继分支、report 未写入 done，可执行撤销：运行 "
-                f"`task.py finish-unwind {tid} --reason <原因>` 把分支退回 diff_anchor、"
+                f"`task.py recovery unwind {tid} --reason <原因>` 把分支退回 diff_anchor、"
                 "把 progress 还原为 active，然后重新 review 再 finish；"
                 "禁止 rewind、reserve、amend 修复。",
             )
@@ -263,19 +288,87 @@ def _review_repair_action(
 
 def cmd_recovery(args) -> None:
     repo = args.repo
+    if not ctx.TID_RE.fullmatch(args.tid):
+        sys.exit(f"tid 非法：{args.tid!r}")
     print(json.dumps(recovery_state(args.tid, repo=repo), ensure_ascii=False, indent=2))
 
 
 @control_locked
-def cmd_ledger_import(args):
-    """Recover only a proven completed execution; never invent a running owner."""
+def cmd_recovery_resume(args) -> None:
+    """恢复中断或跨会话接管 active worktree：按 phase 执行安全 claim 或 reserve+claim。"""
     repo = args.repo
     require_primary_worktree(repo=repo)
+    tid = args.tid
+    owner_id = (getattr(args, "owner_id", None) or "").strip()
+    if not ctx.TID_RE.fullmatch(tid):
+        sys.exit(f"tid 非法：{tid!r}")
+    if not owner_id:
+        sys.exit("recovery resume 必须提供非空 --owner-id")
+    state = recovery_state(tid, repo=repo)
+    phase = state.get("phase")
+    from .attempts import claim_execution, reserve_attempt, resolve_identity
+    from .control import _bind_statusline, _print_json, _resolve_session_id
+
+    if phase in ("started_without_attempt", "retry_ready"):
+        if getattr(args, "replace_owner", None) or getattr(args, "confirm_stopped", False):
+            sys.exit(f"phase={phase} 需新建 attempt，不应传 --replace-owner / --confirm-stopped")
+        reserved = reserve_attempt(tid, getattr(args, "model", None), repo=repo)
+        claimed = claim_execution(
+            tid, reserved["attempt"], reserved["execution_id"], owner_id, repo=repo
+        )
+        attempt, execution_id = reserved["attempt"], reserved["execution_id"]
+    elif phase == "executing":
+        attempt, execution_id = resolve_identity(
+            tid, getattr(args, "attempt", None), getattr(args, "execution_id", None), repo=repo
+        )
+        claimed = claim_execution(
+            tid,
+            attempt,
+            execution_id,
+            owner_id,
+            repo=repo,
+            replace_owner=getattr(args, "replace_owner", None),
+            confirm_stopped=bool(getattr(args, "confirm_stopped", False)),
+        )
+    else:
+        sys.exit(
+            f"recovery resume 拒绝：当前 phase={phase!r}（{state.get('action', '')}）；"
+            "仅支持 started_without_attempt / retry_ready / executing 现场"
+        )
+    session_id = _resolve_session_id(getattr(args, "session_id", None))
+    if session_id:
+        _bind_statusline(repo, owner_id, tid, attempt, execution_id, session_id)
+    _print_json(claimed)
+
+
+def cmd_recovery_unwind(args) -> None:
+    """recovery unwind 统一入口：委托 lifecycle.cmd_finish_unwind。"""
+    from .lifecycle import cmd_finish_unwind
+    cmd_finish_unwind(args)
+
+
+def cmd_recovery_ledger_tail(args) -> None:
+    """recovery ledger-tail 统一入口：委托 control.cmd_ledger_tail。"""
+    from .control import cmd_ledger_tail
+    cmd_ledger_tail(args)
+
+
+@control_locked
+def cmd_ledger_import(args):
+    """Recover only a proven completed standard execution; never invent a running owner."""
+    repo = args.repo
+    require_primary_worktree(repo=repo)
+    if not ctx.TID_RE.fullmatch(args.tid):
+        sys.exit(f"tid 非法：{args.tid!r}")
     if not args.confirm_stopped:
         raise ctx.TaskDataError("导入前须确认原执行会话已停止：--confirm-stopped")
     task = discover_effective_tasks(repo=repo).get(args.tid)
-    if not task or task["status"] != "done" or not task.get("branch"):
-        raise ctx.TaskDataError("仅可从现存 done task 分支及 committed handoff 重建；active 或缺证据须恢复 runtime 备份")
+    if not task or task["status"] != "done":
+        raise ctx.TaskDataError("仅可从现存标准通道 done task 分支及 committed handoff 重建；active 或缺证据须恢复 runtime 备份")
+    if task.get("delivery_mode") == "direct" or not task.get("branch"):
+        raise ctx.TaskDataError(
+            f"{args.tid} 为主仓直修 direct 模式（无分支 / 无 attempt 账本），无需且不支持 ledger-import"
+        )
     branch = task["branch"]
     try:
         handoff = json.loads(git_text_at_ref(branch, f"{task['dir']}/handoff.json", repo=repo))
@@ -318,6 +411,7 @@ def cmd_finish_txn_clear(args):
     共用同一 txn 锁，防止清理与提交并发交错。
     """
     from .commit_txn import judge, load, txn_lock_path
+    from .git_ops import worktree_paths
     from .lifecycle import _accept_finish_txn
     from .locks import file_lock
     from .store import git_text_at_ref
@@ -326,39 +420,68 @@ def cmd_finish_txn_clear(args):
     require_primary_worktree(repo=repo)
     tid = args.tid
     worktree = (repo.primary_root / repo.worktree_rel(tid)).resolve()
-    with file_lock(txn_lock_path(worktree)):
-        txn = load(worktree)
-        if txn is None:
-            print(f"{tid} 无遗留提交事务")
-            return
-        if txn.get("tid") != tid:
-            sys.exit(f"拒绝清理：worktree 内是 {txn.get('tid')} 的提交事务，不是 {tid}")
-        verdict, detail = judge(worktree, txn)
+    primary = repo.primary_root.resolve()
+    target_root: Path | None = None
+    txn: dict | None = None
+
+    def _run_clear(root_path: Path, loaded_txn: dict) -> None:
+        if loaded_txn.get("tid") != tid:
+            sys.exit(f"拒绝清理：提交事务内是 {loaded_txn.get('tid')}，不是 {tid}")
+        verdict, detail = judge(root_path, loaded_txn)
         if verdict == "unknown":
             sys.exit(f"拒绝清理：提交结果未知（{detail}）；保留 journal 与现场，按 recovery 人工核查")
         if verdict == "rollback_safe":
-            sys.exit(f"拒绝清理：HEAD 未前进（{detail}）；重跑 finish 会幂等回滚该事务，无需手工清理")
-        head = _git(["rev-parse", "HEAD"], root=worktree)
+            rerun_cmd = "finish --direct" if loaded_txn.get("delivery_mode") == "direct" else "finish"
+            sys.exit(f"拒绝清理：HEAD 未前进（{detail}）；重跑 {rerun_cmd} 会幂等回滚该事务，无需手工清理")
+        head = _git(["rev-parse", "HEAD"], root=root_path)
         if head.returncode != 0 or not head.stdout.strip():
-            sys.exit("拒绝清理：无法读取 worktree HEAD")
+            sys.exit("拒绝清理：无法读取 HEAD")
         head_sha = head.stdout.strip()
         # 核对 journal 对应实现 commit：tip 的执行回执身份须与 journal 一致，
         # 否则实现 commit 对应关系不明（被外部提交顶替），保留现场人工核查。
         try:
             committed_handoff = json.loads(
-                git_text_at_ref(head_sha, f"{txn['task_rel']}/handoff.json", repo=repo)
+                git_text_at_ref(head_sha, f"{loaded_txn['task_rel']}/handoff.json", repo=repo)
             )
         except (ValueError, ctx.TaskDataError) as error:
             sys.exit(f"拒绝清理：实现 commit 缺少可核对的执行回执（{error}）；保留现场人工核查")
         from .handoff import validate_handoff
-        validate_handoff(committed_handoff, source=f"{head_sha}:{txn['task_rel']}/handoff.json")
-        if not isinstance(committed_handoff, dict) or any(
-            committed_handoff.get(key) != txn[key]
-            for key in ("tid", "attempt", "execution_id")
-        ):
+        validate_handoff(committed_handoff, source=f"{head_sha}:{loaded_txn['task_rel']}/handoff.json")
+        if loaded_txn.get("delivery_mode", "standard") == "direct":
+            identity_ok = (
+                isinstance(committed_handoff, dict)
+                and committed_handoff.get("tid") == loaded_txn["tid"]
+                and committed_handoff.get("status") == "done"
+                and committed_handoff.get("delivery_mode") == "direct"
+                and committed_handoff.get("base_sha") == loaded_txn["original_head"]
+            )
+        else:
+            identity_ok = (
+                isinstance(committed_handoff, dict)
+                and committed_handoff.get("delivery_mode") == "standard"
+                and committed_handoff.get("base_sha") == loaded_txn["original_head"]
+                and all(committed_handoff.get(key) == loaded_txn[key] for key in ("tid", "attempt", "execution_id"))
+            )
+        if not identity_ok:
             sys.exit(
                 "拒绝清理：tip 执行回执与该提交事务身份不符，实现 commit 对应关系不明；"
                 "保留 journal 与现场，按 recovery 人工核查"
             )
-        _accept_finish_txn(worktree, txn)
+        _accept_finish_txn(root_path, loaded_txn)
         print(f"{tid} 已清理已完成的提交事务 journal")
+
+    if worktree.is_dir() and str(worktree) in worktree_paths(repo=repo):
+        with file_lock(txn_lock_path(worktree)):
+            wt_txn = load(worktree)
+            if wt_txn is not None:
+                target_root = worktree
+                txn = wt_txn
+                _run_clear(target_root, txn)
+                return
+
+    with file_lock(txn_lock_path(primary)):
+        p_txn = load(primary)
+        if p_txn is None:
+            print(f"{tid} 无遗留提交事务")
+            return
+        _run_clear(primary, p_txn)

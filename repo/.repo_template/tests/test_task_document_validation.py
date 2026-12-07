@@ -48,20 +48,25 @@ def test_filled_documents_pass():
 
 def test_acceptance_missing_ac_id_fails():
     spec = _filled_spec().replace(
-        "- [ ] AC-001：可验证行为。",
+        "- [ ] AC-0001：可验证行为。",
         "- [ ] 可验证行为。",
         1,
     )
 
     problems, _ = validate_task_documents(spec, TASK_BODY_TEMPLATE, repo=REPO_CTX)
 
-    assert any("缺 AC 编号" in problem for problem in problems)
+    assert any("缺有效四位 AC 编号" in problem for problem in problems)
+
+    for bad_ac in ("AC-0000", "AC-001"):
+        bad_spec = _filled_spec().replace("AC-0001", bad_ac, 1)
+        bad_problems, _ = validate_task_documents(bad_spec, TASK_BODY_TEMPLATE, repo=REPO_CTX)
+        assert any("缺有效四位 AC 编号" in problem for problem in bad_problems)
 
 
 def test_acceptance_duplicate_ac_id_fails():
     spec = _filled_spec().replace(
-        "- [ ] AC-001：可验证行为。",
-        "- [ ] AC-001：可验证行为。\n- [ ] AC-001：重复编号。",
+        "- [ ] AC-0001：可验证行为。",
+        "- [ ] AC-0001：可验证行为。\n- [ ] AC-0001：重复编号。",
         1,
     )
 
@@ -72,8 +77,8 @@ def test_acceptance_duplicate_ac_id_fails():
 
 def test_acceptance_deploy_ac_id_passes():
     spec = _filled_spec().replace(
-        "- [ ] AC-001：可验证行为。",
-        "- [ ] [deploy] AC-001：需真实部署验证。",
+        "- [ ] AC-0001：可验证行为。",
+        "- [ ] [deploy] AC-0001：需真实部署验证。",
         1,
     )
 
@@ -181,20 +186,20 @@ def test_extract_ac_ids_ignores_fenced_code_examples():
     spec = """
 ### 验收标准
 
-- [ ] AC-001: 正式验收项。
+- [ ] AC-0001: 正式验收项。
 
 ```python
 # 示例代码块：
-# - [ ] AC-002: 假验收项
-print("AC-999")
+# - [ ] AC-0002: 假验收项
+print("AC-9999")
 ```
 
 ~~~markdown
-- [ ] AC-003: 另一个代码块内的假验收项
+- [ ] AC-0003: 另一个代码块内的假验收项
 ~~~
 """
     ids = extract_ac_ids(spec)
-    assert ids == ["AC-001"]
+    assert ids == ["AC-0001"]
 
 
 def test_extract_ac_statuses_tracks_checked_state():
@@ -204,27 +209,27 @@ def test_extract_ac_statuses_tracks_checked_state():
     spec = """
 ### 验收标准
 
-- [ ] AC-001: 待实现。
-- [x] AC-002: 已实现。
-- [X] AC-003: 大写已实现。
+- [ ] AC-0001: 待实现。
+- [x] AC-0002: 已实现。
+- [X] AC-0003: 大写已实现。
 
 ```markdown
-- [x] AC-999: 假代码块
+- [x] AC-9999: 假代码块
 ```
 """
     statuses = extract_ac_statuses(spec)
     assert statuses == [
-        ("AC-001", False),
-        ("AC-002", True),
-        ("AC-003", True),
+        ("AC-0001", False),
+        ("AC-0002", True),
+        ("AC-0003", True),
     ]
 
 
 def test_acceptance_checked_ac_allowed_in_implementation():
     """实施期（creation=False）允许 AC 打勾。"""
     spec = _filled_spec().replace(
-        "- [ ] AC-001：可验证行为。",
-        "- [x] AC-001：可验证行为。",
+        "- [ ] AC-0001：可验证行为。",
+        "- [x] AC-0001：可验证行为。",
         1,
     )
     problems, _ = validate_task_documents(spec, TASK_BODY_TEMPLATE, creation=False, repo=REPO_CTX)
@@ -234,10 +239,44 @@ def test_acceptance_checked_ac_allowed_in_implementation():
 def test_acceptance_checked_ac_fails_during_creation():
     """创建期（creation=True）禁止 AC 提前打勾。"""
     spec = _filled_spec().replace(
-        "- [ ] AC-001：可验证行为。",
-        "- [x] AC-001：可验证行为。",
+        "- [ ] AC-0001：可验证行为。",
+        "- [x] AC-0001：可验证行为。",
         1,
     )
     problems, _ = validate_task_documents(spec, TASK_BODY_TEMPLATE, creation=True, repo=REPO_CTX)
-    assert any("创建期不得提前勾选" in p and "AC-001" in p for p in problems)
+    assert any("创建期不得提前勾选" in p and "AC-0001" in p for p in problems)
+
+
+def test_draft_task_documents_and_zero_placeholder_gates():
+    """草稿双段校验与 0000 占位编号拦截契约。"""
+    from repo_task.documents import draft_task_md, validate_draft_task_documents
+
+    raw_draft = draft_task_md("bug")
+    problems_raw, _ = validate_draft_task_documents(raw_draft, TASK_BODY_TEMPLATE)
+    assert any("模板占位符" in p for p in problems_raw)
+
+    filled_draft = (
+        "# Task spec\n\n## 背景\n\n"
+        "- 现象：空输入崩溃\n"
+        "- 影响：全部入口\n"
+        "- 根因：未校验空串\n"
+        "- 测试缺口：缺空串单测\n"
+        "- 线索：无\n"
+    )
+    problems_ok, _ = validate_draft_task_documents(filled_draft, TASK_BODY_TEMPLATE)
+    assert problems_ok == []
+
+    # 遗留 t0000 / AC-0000 占位编号必须被拦截
+    problems_zero, _ = validate_draft_task_documents(
+        filled_draft + "\n- 来源：t0000\n", TASK_BODY_TEMPLATE
+    )
+    assert any("0000" in p for p in problems_zero)
+
+    spec_with_zero = _filled_spec().replace(
+        "- [ ] AC-0001：可验证行为。",
+        "- [ ] AC-0000：误留占位。",
+        1,
+    )
+    problems_ac_zero, _ = validate_task_documents(spec_with_zero, TASK_BODY_TEMPLATE, repo=REPO_CTX)
+    assert any("0000" in p or "缺 AC 编号" in p for p in problems_ac_zero)
 

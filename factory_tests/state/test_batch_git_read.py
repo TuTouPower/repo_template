@@ -221,32 +221,63 @@ def test_batch_cat_file_rejects_newlines_in_oid(sample_repo):
 @pytest.fixture
 def repo_with_tasks(sample_repo):
     repo_context = ctx.RepoContext.for_root(sample_repo)
-    (sample_repo / "docs" / "tasks" / "t001_first").mkdir(parents=True)
-    (sample_repo / "docs" / "tasks" / "t002_second").mkdir(parents=True)
-    (sample_repo / "docs" / "tasks" / "t003_old").mkdir(parents=True)
+    (sample_repo / "docs" / "tasks" / "t0001_first").mkdir(parents=True)
+    (sample_repo / "docs" / "tasks" / "t0002_second").mkdir(parents=True)
+    (sample_repo / "docs" / "tasks" / "t0003_old").mkdir(parents=True)
     (sample_repo / "docs" / "task_template").mkdir(parents=True)
 
     # 写入 template progress.md
     (sample_repo / "docs" / "task_template" / "progress.md").write_text(
-        "---\ntid: t000\nstatus: todo\n---\n# template\n", encoding="utf-8"
+        "---\ntid: t0000\nkind: entry\nstatus: draft\ndelivery_mode: \"\"\nresolution: \"\"\n---\n# template\n",
+        encoding="utf-8",
     )
 
-    # 写入 t001
-    (sample_repo / "docs" / "tasks" / "t001_first" / "progress.md").write_text(
-        "---\ntid: t001\nslug: first\nstatus: todo\n---\n# t001 body\n", encoding="utf-8"
+    # 写入 t0001
+    (sample_repo / "docs" / "tasks" / "t0001_first" / "progress.md").write_text(
+        "---\n"
+        "tid: t0001\n"
+        "slug: first\n"
+        "title: First\n"
+        "kind: entry\n"
+        "status: todo\n"
+        'delivery_mode: ""\n'
+        'resolution: ""\n'
+        "review_level: full\n"
+        "---\n# t0001 body\n",
+        encoding="utf-8",
     )
-    (sample_repo / "docs" / "tasks" / "t001_first" / "task.md").write_text(
-        "# t001 spec\n", encoding="utf-8"
+    (sample_repo / "docs" / "tasks" / "t0001_first" / "task.md").write_text(
+        "# t0001 spec\n", encoding="utf-8"
     )
 
-    # 写入 t002
-    (sample_repo / "docs" / "tasks" / "t002_second" / "progress.md").write_text(
-        "---\ntid: t002\nslug: second\nstatus: todo\n---\n# t002 body\n", encoding="utf-8"
+    # 写入 t0002
+    (sample_repo / "docs" / "tasks" / "t0002_second" / "progress.md").write_text(
+        "---\n"
+        "tid: t0002\n"
+        "slug: second\n"
+        "title: Second\n"
+        "kind: entry\n"
+        "status: todo\n"
+        'delivery_mode: ""\n'
+        'resolution: ""\n'
+        "review_level: full\n"
+        "---\n# t0002 body\n",
+        encoding="utf-8",
     )
 
-    # 写入 t003
-    (sample_repo / "docs" / "tasks" / "t003_old" / "progress.md").write_text(
-        "---\ntid: t003\nslug: old\nstatus: done\n---\n# t003 archive body\n", encoding="utf-8"
+    # 写入 t0003
+    (sample_repo / "docs" / "tasks" / "t0003_old" / "progress.md").write_text(
+        "---\n"
+        "tid: t0003\n"
+        "slug: old\n"
+        "title: Old\n"
+        "kind: entry\n"
+        "status: done\n"
+        "delivery_mode: standard\n"
+        'resolution: ""\n'
+        "review_level: full\n"
+        "---\n# t0003 archive body\n",
+        encoding="utf-8",
     )
 
     git_run(sample_repo, "add", "-A")
@@ -258,35 +289,35 @@ def test_scan_and_load_tasks_at_ref(repo_with_tasks):
     repo = repo_with_tasks
     tasks = scan_tasks_at_ref("HEAD", repo=repo)
     tids = [t["tid"] for t in tasks]
-    assert tids == ["t001", "t002", "t003"]
+    assert tids == ["t0001", "t0002", "t0003"]
 
     # load_task_at_ref
-    task, fm, body = load_task_at_ref("t001", "HEAD", repo=repo)
-    assert task["tid"] == "t001"
+    task, fm, body = load_task_at_ref("t0001", "HEAD", repo=repo)
+    assert task["tid"] == "t0001"
     assert fm["status"] == "todo"
-    assert "# t001 body" in body
+    assert "# t0001 body" in body
 
     # 验证不可变隔离：修改返回的 task / fm，不污染缓存
     task["status"] = "mutated"
     fm["status"] = "mutated"
 
-    task2, fm2, _ = load_task_at_ref("t001", "HEAD", repo=repo)
+    task2, fm2, _ = load_task_at_ref("t0001", "HEAD", repo=repo)
     assert task2["status"] == "todo"
     assert fm2["status"] == "todo"
 
     # 不存在的 tid 报 TaskNotFoundError
-    with pytest.raises(ctx.TaskNotFoundError, match="缺自身 task t999|不存在于 ref"):
-        load_task_at_ref("t999", "HEAD", repo=repo)
+    with pytest.raises(ctx.TaskNotFoundError, match="缺自身 task t0999|不存在于 ref"):
+        load_task_at_ref("t0999", "HEAD", repo=repo)
 
 
 def test_load_owner_task_at_ref(repo_with_tasks):
     repo = repo_with_tasks
-    owner = load_owner_task_at_ref("t001", "HEAD", repo=repo)
-    assert owner["tid"] == "t001"
+    owner = load_owner_task_at_ref("t0001", "HEAD", repo=repo)
+    assert owner["tid"] == "t0001"
     assert owner["slug"] == "first"
 
-    with pytest.raises(ctx.TaskNotFoundError, match="缺自身 task t999"):
-        load_owner_task_at_ref("t999", "HEAD", repo=repo)
+    with pytest.raises(ctx.TaskNotFoundError, match="缺自身 task t0999"):
+        load_owner_task_at_ref("t0999", "HEAD", repo=repo)
 
 
 def test_resolve_baseline_spec_text_batch(repo_with_tasks):
@@ -294,23 +325,23 @@ def test_resolve_baseline_spec_text_batch(repo_with_tasks):
     head_sha = git_run(repo.root, "rev-parse", "HEAD").stdout.strip()
 
     text, source_sha = resolve_baseline_spec_text(
-        "t001", "docs/tasks/t001_first/task.md", head_sha, repo=repo
+        "t0001", "docs/tasks/t0001_first/task.md", head_sha, repo=repo
     )
-    assert text == "# t001 spec\n"
+    assert text == "# t0001 spec\n"
     assert source_sha == head_sha
 
     # 不存在的 spec 文件报 TaskNotFoundError
     with pytest.raises(ctx.TaskNotFoundError, match="不存在或无法读取"):
-        resolve_baseline_spec_text("t001", "docs/tasks/t001_first/nonexistent.md", head_sha, repo=repo)
+        resolve_baseline_spec_text("t0001", "docs/tasks/t0001_first/nonexistent.md", head_sha, repo=repo)
 
 
 def test_resolve_baseline_spec_text_requires_repo():
     """库函数不得用 CWD 或缺省 root 兜底：缺 repo 直接 TypeError。"""
     with pytest.raises(TypeError):
-        resolve_baseline_spec_text("t001", "docs/tasks/t001_first/task.md", "deadbeef")
+        resolve_baseline_spec_text("t0001", "docs/tasks/t0001_first/task.md", "deadbeef")
     with pytest.raises(TypeError):
         resolve_baseline_spec_text(
-            "t001", "docs/tasks/t001_first/task.md", "deadbeef", root=Path("/tmp")
+            "t0001", "docs/tasks/t0001_first/task.md", "deadbeef", root=Path("/tmp")
         )
 
 
@@ -319,16 +350,16 @@ def test_materialize_task_dir_from_ref_batch(repo_with_tasks, tmp_path):
     dest_worktree = tmp_path / "wt"
     dest_worktree.mkdir()
 
-    # 增加一个 100755 可执行脚本到 t001 目录
-    script = repo.root / "docs" / "tasks" / "t001_first" / "run.sh"
+    # 增加一个 100755 可执行脚本到 t0001 目录
+    script = repo.root / "docs" / "tasks" / "t0001_first" / "run.sh"
     script.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
     script.chmod(0o755)
     git_run(repo.root, "add", "-A")
     git_run(repo.root, "commit", "-m", "add executable script")
 
-    _materialize_task_dir_from_ref("HEAD", "docs/tasks/t001_first", dest_worktree, repo=repo)
+    _materialize_task_dir_from_ref("HEAD", "docs/tasks/t0001_first", dest_worktree, repo=repo)
 
-    mat_dir = dest_worktree / "docs" / "tasks" / "t001_first"
+    mat_dir = dest_worktree / "docs" / "tasks" / "t0001_first"
     assert (mat_dir / "progress.md").is_file()
     assert (mat_dir / "task.md").is_file()
     mat_script = mat_dir / "run.sh"

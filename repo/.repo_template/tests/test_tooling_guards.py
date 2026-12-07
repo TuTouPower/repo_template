@@ -200,10 +200,10 @@ def test_validate_core_assets_reuses_member_core_validator(monkeypatch):
 
     monkeypatch.setattr(integration, "_validate_member_core_from_tips", fake_second_layer)
     repo_ctx = RepoContext.for_root(Path("/tmp"), primary_root=Path("/tmp"))
-    entries = {"docs/tasks/t001_demo/task.md": ("100644", "abc")}
-    integration._validate_core_assets(entries, entries, ["t001_demo"], {"t001_demo": "deadbeef"}, repo=repo_ctx)
+    entries = {"docs/tasks/t0001_demo/task.md": ("100644", "abc")}
+    integration._validate_core_assets(entries, entries, ["t0001_demo"], {"t0001_demo": "deadbeef"}, repo=repo_ctx)
     assert len(called) == 1
-    assert called[0][1] == ["t001_demo"]
+    assert called[0][1] == ["t0001_demo"]
 
 
 def test_spikes_complete_and_supersede_share_entry_validator(tmp_path, monkeypatch):
@@ -213,12 +213,12 @@ def test_spikes_complete_and_supersede_share_entry_validator(tmp_path, monkeypat
 
     assert callable(spikes_domain.load_validated_spike)
     repo = init_repo(tmp_path / "repo")
-    s1 = repo / "docs/spikes/s001_old"
-    s2 = repo / "docs/spikes/s002_new"
+    s1 = repo / "docs/spikes/s0001_old"
+    s2 = repo / "docs/spikes/s0002_new"
     s1.mkdir(parents=True)
     s2.mkdir(parents=True)
-    (s1 / "report.md").write_text('---\nsid: "s001"\nslug: "old"\nstatus: "active"\n---\n# s1\n', encoding="utf-8")
-    (s2 / "report.md").write_text('---\nsid: "s002"\nslug: "tampered"\nstatus: "completed"\n---\n# s2\n', encoding="utf-8")
+    (s1 / "report.md").write_text('---\nsid: "s0001"\nslug: "old"\nstatus: "active"\n---\n# s0001\n', encoding="utf-8")
+    (s2 / "report.md").write_text('---\nsid: "s0002"\nslug: "tampered"\nstatus: "completed"\n---\n# s0002\n', encoding="utf-8")
 
     with pytest.raises(SystemExit, match="替代目标元数据非法.*slug 与预期不符"):
-        spikes_cli.main(["--root", str(repo), "supersede", "s001", "--by", "s002", "--reason", "upgrade"])
+        spikes_cli.main(["--root", str(repo), "supersede", "s0001", "--by", "s0002", "--reason", "upgrade"])

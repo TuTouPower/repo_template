@@ -40,27 +40,27 @@ def test_preflight_reads_active_state_only_inside_task_worktree(git_repo):
     _start(git_repo)
     worktree = _worktree_path(git_repo)
 
-    primary = _task_cli(git_repo, "preflight", "t001")
-    task_worktree = _task_cli(worktree, "preflight", "t001")
+    primary = _task_cli(git_repo, "preflight", "t0001")
+    task_worktree = _task_cli(worktree, "preflight", "t0001")
 
     assert primary.returncode != 0
     assert "status=todo" in primary.stdout
     assert "status=todo" not in task_worktree.stdout
 
 def test_preflight_can_check_todo_from_main_and_chain_ref(git_repo):
-    _set_spec(git_repo, "t001", "alpha", "外部行为：已核实")
-    _set_spec(git_repo, "t002", "beta", "外部行为：已核实")
+    _set_spec(git_repo, "t0001", "alpha", "外部行为：已核实")
+    _set_spec(git_repo, "t0002", "beta", "外部行为：已核实")
 
-    main_todo = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
+    main_todo = _task_cli(git_repo, "preflight", "t0001", "--allow-todo")
     assert main_todo.returncode == 0, main_todo.stdout + main_todo.stderr
     assert "preflight=PASS" in main_todo.stdout
 
     _start(git_repo)
-    _, branch, _ = _finish_commit_cleanup(git_repo, "t001", "alpha")
+    _, branch, _ = _finish_commit_cleanup(git_repo, "t0001", "alpha")
     chain_todo = _task_cli(
         git_repo,
         "preflight",
-        "t002",
+        "t0002",
         "--allow-todo",
         "--ref",
         branch,
@@ -72,7 +72,7 @@ def test_preflight_can_check_todo_from_main_and_chain_ref(git_repo):
     assert "preflight=PASS" in chain_todo.stdout
 
 def test_preflight_active_worktree_allows_implementation_files_without_warning(git_repo):
-    _set_spec(git_repo, "t001", "alpha", "外部行为：已核实")
+    _set_spec(git_repo, "t0001", "alpha", "外部行为：已核实")
     _start(git_repo)
     worktree = _worktree_path(git_repo)
 
@@ -86,7 +86,7 @@ def test_preflight_active_worktree_allows_implementation_files_without_warning(g
         encoding="utf-8",
     )
 
-    result = _task_cli(worktree, "preflight", "t001")
+    result = _task_cli(worktree, "preflight", "t0001")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "preflight=PASS" in result.stdout
     assert "与本 task 无关" not in result.stdout
@@ -94,36 +94,36 @@ def test_preflight_active_worktree_allows_implementation_files_without_warning(g
     assert "混入其他 task 目录改动" not in result.stdout
 
 def test_preflight_active_worktree_warns_on_cross_task_directory_change(git_repo):
-    _set_spec(git_repo, "t001", "alpha", "外部行为：已核实")
+    _set_spec(git_repo, "t0001", "alpha", "外部行为：已核实")
     _start(git_repo)
     worktree = _worktree_path(git_repo)
 
-    other_spec = worktree / "docs" / "tasks" / "t002_beta" / "task.md"
-    other_spec.write_text("modified in t001 worktree\n", encoding="utf-8")
+    other_spec = worktree / "docs" / "tasks" / "t0002_beta" / "task.md"
+    other_spec.write_text("modified in t0001 worktree\n", encoding="utf-8")
 
-    result = _task_cli(worktree, "preflight", "t001")
+    result = _task_cli(worktree, "preflight", "t0001")
     assert "工作区混入其他 task 目录改动" in result.stdout
-    assert "docs/tasks/t002_beta/task.md" in result.stdout
+    assert "docs/tasks/t0002_beta/task.md" in result.stdout
 
 def test_preflight_todo_warns_on_uncommitted_files(git_repo):
-    _set_spec(git_repo, "t001", "alpha", "外部行为：已核实")
+    _set_spec(git_repo, "t0001", "alpha", "外部行为：已核实")
     (git_repo / "dirty_code.py").write_text("x = 1\n", encoding="utf-8")
 
-    result = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
+    result = _task_cli(git_repo, "preflight", "t0001", "--allow-todo")
     assert "工作区有 1 项未提交改动：dirty_code.py" in result.stdout
 
 def test_preflight_ref_diagnostics_when_active_in_worktree(git_repo):
-    _set_spec(git_repo, "t001", "alpha", "外部行为：已核实")
+    _set_spec(git_repo, "t0001", "alpha", "外部行为：已核实")
     _start(git_repo)
 
-    result = _task_cli(git_repo, "preflight", "t001", "--ref", "t001_alpha")
+    result = _task_cli(git_repo, "preflight", "t0001", "--ref", "t0001_alpha")
     assert result.returncode != 0
     assert "status=todo" in result.stdout
     assert "快照滞后" in result.stdout
     assert "--ref 仅读取 Git 提交快照" in result.stdout
 
 def test_start_rejects_missing_scaffold_before_mutation(git_repo):
-    spec = git_repo / "docs/tasks/t001_alpha/task.md"
+    spec = git_repo / "docs/tasks/t0001_alpha/task.md"
     # 按原始行扫描删除第一个 `<!-- 规范 -->` 块（含空行），
     # 不硬编码块格式，模板空行变化不影响本测试。
     lines = spec.read_text(encoding="utf-8").splitlines()
@@ -150,7 +150,7 @@ def test_start_rejects_missing_scaffold_before_mutation(git_repo):
     assert not _worktree_path(git_repo).exists()
 
 def test_todo_preflight_rejects_empty_implementation_notes(git_repo):
-    task_md = git_repo / "docs/tasks/t001_alpha/progress.md"
+    task_md = git_repo / "docs/tasks/t0001_alpha/progress.md"
     text = task_md.read_text(encoding="utf-8").replace(
         "\n无\n\n## Review 处置",
         "\n## Review 处置",
@@ -158,13 +158,13 @@ def test_todo_preflight_rejects_empty_implementation_notes(git_repo):
     )
     task_md.write_text(text, encoding="utf-8")
 
-    result = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
+    result = _task_cli(git_repo, "preflight", "t0001", "--allow-todo")
 
     assert result.returncode != 0
     assert "实施笔记为空" in result.stdout
 
 def test_start_rejects_blocking_unknown_contract_before_mutation(git_repo):
-    _set_spec(git_repo, "t001", "alpha", "用户账号：UNVERIFIED-BLOCKING，需用户核实")
+    _set_spec(git_repo, "t0001", "alpha", "用户账号：UNVERIFIED-BLOCKING，需用户核实")
     initial_head = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
 
     with pytest.raises(SystemExit, match="UNVERIFIED-BLOCKING"):
@@ -175,7 +175,7 @@ def test_start_rejects_blocking_unknown_contract_before_mutation(git_repo):
     assert not _worktree_path(git_repo).exists()
 
 def test_start_rejects_ambiguous_unverified_marker(git_repo):
-    _set_spec(git_repo, "t001", "alpha", "外部行为：UNVERIFIED，待决定")
+    _set_spec(git_repo, "t0001", "alpha", "外部行为：UNVERIFIED，待决定")
 
     with pytest.raises(SystemExit, match="裸 UNVERIFIED"):
         _start(git_repo)
@@ -183,20 +183,20 @@ def test_start_rejects_ambiguous_unverified_marker(git_repo):
     assert not _worktree_path(git_repo).exists()
 
 def test_spike_requires_strict_preflight_before_implementation(git_repo):
-    _set_spec(git_repo, "t001", "alpha", "平台行为：UNVERIFIED-SPIKE，执行期实验")
+    _set_spec(git_repo, "t0001", "alpha", "平台行为：UNVERIFIED-SPIKE，执行期实验")
     _start(git_repo)
     worktree = _worktree_path(git_repo)
 
-    default = _task_cli(worktree, "preflight", "t001")
+    default = _task_cli(worktree, "preflight", "t0001")
     assert default.returncode == 0, default.stderr
     assert "WARN" in default.stdout
     assert "只能先完成实验并回填结论" in default.stdout
 
-    strict = _task_cli(worktree, "preflight", "t001", "--require-verified")
+    strict = _task_cli(worktree, "preflight", "t0001", "--require-verified")
     assert strict.returncode != 0
     assert "UNVERIFIED-SPIKE" in strict.stdout
 
-    spec = worktree / "docs/tasks/t001_alpha/task.md"
+    spec = worktree / "docs/tasks/t0001_alpha/task.md"
     spec.write_text(
         spec.read_text(encoding="utf-8").replace(
             "平台行为：UNVERIFIED-SPIKE，执行期实验",
@@ -204,15 +204,15 @@ def test_spike_requires_strict_preflight_before_implementation(git_repo):
         ),
         encoding="utf-8",
     )
-    verified = _task_cli(worktree, "preflight", "t001", "--require-verified")
+    verified = _task_cli(worktree, "preflight", "t0001", "--require-verified")
     assert verified.returncode == 0, verified.stderr
     assert "preflight=PASS" in verified.stdout
 
 def test_preflight_rejects_blocking_marker_added_after_start(git_repo):
-    _set_spec(git_repo, "t001", "alpha", "外部行为：已核实")
+    _set_spec(git_repo, "t0001", "alpha", "外部行为：已核实")
     _start(git_repo)
     worktree = _worktree_path(git_repo)
-    spec = worktree / "docs/tasks/t001_alpha/task.md"
+    spec = worktree / "docs/tasks/t0001_alpha/task.md"
     spec.write_text(
         spec.read_text(encoding="utf-8").replace(
             "外部行为：已核实",
@@ -221,7 +221,7 @@ def test_preflight_rejects_blocking_marker_added_after_start(git_repo):
         encoding="utf-8",
     )
 
-    result = _task_cli(worktree, "preflight", "t001")
+    result = _task_cli(worktree, "preflight", "t0001")
 
     assert result.returncode != 0
     assert "UNVERIFIED-BLOCKING" in result.stdout
@@ -262,7 +262,7 @@ python3 --version
 """,
         encoding="utf-8",
     )
-    result = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
+    result = _task_cli(git_repo, "preflight", "t0001", "--allow-todo")
     assert result.returncode == 0, result.stderr
     assert "testing.md 仍有未填占位符" not in result.stdout
 

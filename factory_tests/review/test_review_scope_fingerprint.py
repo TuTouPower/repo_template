@@ -22,7 +22,7 @@ from repo_task.monitoring import (
     review_scope_fingerprint,
 )
 
-TASK_REL = "docs/tasks/t001_foo"
+TASK_REL = "docs/tasks/t0001_foo"
 
 
 def _git(repo: Path, *args) -> subprocess.CompletedProcess:
@@ -43,7 +43,7 @@ def git_repo(tmp_path):
     task_dir = root / TASK_REL
     task_dir.mkdir(parents=True)
     (root / "README.md").write_text("repo\n", encoding="utf-8")
-    (task_dir / "progress.md").write_text("---\ntid: t001\n---\n", encoding="utf-8")
+    (task_dir / "progress.md").write_text("---\ntid: t0001\n---\n", encoding="utf-8")
     (task_dir / "task.md").write_text("## 契约区\nAC1\n", encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-m", "init")
@@ -191,5 +191,5 @@ def test_review_scope_large_file_limit_and_streaming(git_repo, monkeypatch):
 
     # 直接调用 _review_worktree 同样触发 TaskDataError 并指出文件过大
     with pytest.raises(monitoring.ctx.TaskDataError, match="review scope 文件过大"):
-        monitoring._review_worktree(repo, "t001_first")
+        monitoring._review_worktree(repo, "t0001_first")
 

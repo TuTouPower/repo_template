@@ -113,22 +113,22 @@ def test_rename_with_edit_is_format_checked(repo, tmp_path):
 
 def test_partial_commit_checks_git_index_file(repo, tmp_path):
     """P2-1：hook 须按 GIT_INDEX_FILE（git commit --only 临时 index）校验编号。"""
-    pending = repo / "docs/pending"
-    pending.mkdir(parents=True)
-    old = pending / "p001_a.md"
+    findings = repo / "docs/findings"
+    findings.mkdir(parents=True)
+    old = findings / "d0001_a.md"
     old.write_text(
-        '---\npid: "p001"\nslug: "a"\nstatus: "todo"\n---\n# p001 a\n', encoding="utf-8"
+        '---\ndid: "d0001"\nslug: "a"\n---\n# d0001 a\n', encoding="utf-8"
     )
-    _git(repo, "add", "docs/pending/p001_a.md")
-    _git(repo, "commit", "-m", "add pending")
+    _git(repo, "add", "docs/findings/d0001_a.md")
+    _git(repo, "commit", "-m", "add finding")
 
-    new = pending / "p001_b.md"
+    new = findings / "d0001_b.md"
     new.write_text(
-        '---\npid: "p001"\nslug: "b"\nstatus: "todo"\n---\n# p001 b\n', encoding="utf-8"
+        '---\ndid: "d0001"\nslug: "b"\n---\n# d0001 b\n', encoding="utf-8"
     )
     # 主 index：只保留新路径（无同号）；工作区同时保留旧文件，避免 dirty 干扰。
-    _git(repo, "add", "docs/pending/p001_b.md")
-    _git(repo, "rm", "--cached", "docs/pending/p001_a.md")
+    _git(repo, "add", "docs/findings/d0001_b.md")
+    _git(repo, "rm", "--cached", "docs/findings/d0001_a.md")
 
     # 临时 index：HEAD + 只提交的新路径；旧路径仍来自 HEAD → 实际提交树同号。
     tmp_index = tmp_path / "partial.index"
@@ -139,7 +139,7 @@ def test_partial_commit_checks_git_index_file(repo, tmp_path):
         check=True, capture_output=True,
     )
     subprocess.run(
-        ["git", "-C", str(repo), "add", "docs/pending/p001_b.md"], env=env_index,
+        ["git", "-C", str(repo), "add", "docs/findings/d0001_b.md"], env=env_index,
         check=True, capture_output=True,
     )
 

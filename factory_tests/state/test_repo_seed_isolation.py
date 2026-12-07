@@ -81,7 +81,7 @@ def test_seed_invariants_and_integrity(workflow_three_tasks_seed: Path):
     assert res_status.stdout.strip() == ""
 
     # 7. 三任务文档完整性
-    for tid, slug in (("t001", "alpha"), ("t002", "beta"), ("t003", "gamma")):
+    for tid, slug in (("t0001", "alpha"), ("t0002", "beta"), ("t0003", "gamma")):
         task_dir = seed / "docs" / "tasks" / f"{tid}_{slug}"
         assert (task_dir / "progress.md").is_file()
         assert (task_dir / "task.md").is_file()
@@ -118,23 +118,23 @@ def test_independent_worktree_operations_do_not_interfere(
     cli_a = repo_a / ".repo_template" / "scripts" / "task.py"
     cli_b = repo_b / ".repo_template" / "scripts" / "task.py"
 
-    # 1. 在 repo_a 中启动 t001
+    # 1. 在 repo_a 中启动 t0001
     res_a_start = subprocess.run(
-        [sys.executable, str(cli_a), "start", "t001"],
+        [sys.executable, str(cli_a), "run-begin", "t0001", "--owner-id", "owner-a"],
         cwd=repo_a,
         capture_output=True,
         text=True,
     )
     assert res_a_start.returncode == 0, res_a_start.stderr
 
-    wt_a = tmp_path / "repo_a_t001"
+    wt_a = tmp_path / "repo_a_t0001"
     assert wt_a.is_dir()
     assert (wt_a / ".git").is_file()  # worktree gitfile
 
     # 2. 检查此时 repo_b 仍然干净且处于 todo
     res_b_branches = git_run(repo_b, "branch", "--list")
-    assert "t001_alpha" not in res_b_branches.stdout
-    assert not (tmp_path / "repo_b_t001").exists()
+    assert "t0001_alpha" not in res_b_branches.stdout
+    assert not (tmp_path / "repo_b_t0001").exists()
 
     # 3. 在 repo_a 的 worktree 中修改并提交
     (wt_a / "file_a.txt").write_text("content A", encoding="utf-8")
@@ -142,16 +142,16 @@ def test_independent_worktree_operations_do_not_interfere(
     git_run(wt_a, "commit", "-m", "commit from a")
     sha_a = git_run(wt_a, "rev-parse", "HEAD").stdout.strip()
 
-    # 4. 在 repo_b 中同样启动 t001（同名 tid 与分支名）
+    # 4. 在 repo_b 中同样启动 t0001（同名 tid 与分支名）
     res_b_start = subprocess.run(
-        [sys.executable, str(cli_b), "start", "t001"],
+        [sys.executable, str(cli_b), "run-begin", "t0001", "--owner-id", "owner-b"],
         cwd=repo_b,
         capture_output=True,
         text=True,
     )
     assert res_b_start.returncode == 0, res_b_start.stderr
 
-    wt_b = tmp_path / "repo_b_t001"
+    wt_b = tmp_path / "repo_b_t0001"
     assert wt_b.is_dir()
 
     # 5. 在 repo_b 中写入不同内容并提交
@@ -197,7 +197,7 @@ def test_mutation_of_repo_a_does_not_affect_repo_b_or_seed(
     hook_path.chmod(0o755)
 
     # 3. 在 repo_a 修改现有任务文件
-    (repo_a / "docs" / "tasks" / "t001_alpha" / "task.md").write_text(
+    (repo_a / "docs" / "tasks" / "t0001_alpha" / "task.md").write_text(
         "MUTATED CONTENT IN A\n", encoding="utf-8"
     )
 

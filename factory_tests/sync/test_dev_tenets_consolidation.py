@@ -115,9 +115,9 @@ def test_1_archived_task_extra_md_reference_does_not_break_migration(tmp_path: P
 
     migrate_entity_storage(_sync(root), write=True)
 
-    notes = root / "docs/tasks/t001_alpha/notes.md"
+    notes = root / "docs/tasks/t0001_alpha/notes.md"
     assert notes.is_file(), "notes.md must move with the task dir"
-    assert "docs/pending/p001_fix.md" in notes.read_text(encoding="utf-8")
+    assert "docs/tasks/t0002_fix/task.md" in notes.read_text(encoding="utf-8")
     assert not (root / "docs/archive/tasks").exists()
     assert entity_storage_migration_status(_sync(root)) == []
 
@@ -143,7 +143,7 @@ def test_2_fenced_code_paths_are_not_rewritten(tmp_path: Path) -> None:
 
     migrate_entity_storage(_sync(root), write=True)
     text = (root / "docs/guide.md").read_text(encoding="utf-8")
-    assert text.count("docs/findings/d002_b.md") == 2, text
+    assert text.count("docs/findings/d0002_b.md") == 2, text
     assert "```text\ndocs/findings/d001_b.md\n```" in text, text
 
 
@@ -158,12 +158,12 @@ def test_2_ledger_relative_link_resolves_from_ledger_position(tmp_path: Path) ->
 
     plan = build_migration_plan(_sync(root))
     ledger = [f for f in plan.findings if f.from_ledger][0]
-    assert "../pending/p001_fix.md" in ledger.content, ledger.content
+    assert "../tasks/t0001_fix/task.md" in ledger.content, ledger.content
 
     migrate_entity_storage(_sync(root), write=True)
-    final = next(p for p in (root / "docs/findings").glob("d010_*.md"))
-    assert "../pending/p001_fix.md" in final.read_text(encoding="utf-8")
-    assert (final.parent / "../pending/p001_fix.md").resolve().is_file()
+    final = next(p for p in (root / "docs/findings").glob("d0010_*.md"))
+    assert "../tasks/t0001_fix/task.md" in final.read_text(encoding="utf-8")
+    assert (final.parent / "../tasks/t0001_fix/task.md").resolve().is_file()
 
 
 # ---------------------------------------------------------------------------
@@ -219,11 +219,10 @@ def test_4_scan_max_id_prefix_lookup_is_equivalent(tmp_path: Path) -> None:
     from _id_scan import scan_max_id
 
     root = _init_consumer(tmp_path)
-    _finding(root, "d001_a.md", "d001")
+    _finding(root, "d0001_a.md", "d0001")
     _commit_all(root, "one finding")
 
     assert scan_max_id(root, "d") == 1
-    assert scan_max_id(root, "p") == 0
     assert scan_max_id(root, "s") == 0
     assert scan_max_id(root, "t") == 0
 
@@ -308,11 +307,14 @@ def test_6_single_entity_description_is_only_path_source() -> None:
         (p, s.current_dir, s.kind) for p, s in _id_scan.ENTITIES.items()
     )
     legacy = set(esm.LEGACY_ENTITY_DIRS)
-    assert legacy == {
-        d
-        for s in _id_scan.ENTITIES.values()
-        for d in s.history_dirs
-        if d != s.current_dir
-    }, legacy
+    assert legacy == (
+        {
+            d
+            for s in _id_scan.ENTITIES.values()
+            for d in s.history_dirs
+            if d != s.current_dir
+        }
+        | {"docs/pending/todo", "docs/pending/parked", "docs/archive/pending"}
+    ), legacy
     assert "dirs" not in inspect.signature(_id_scan.allocate).parameters
     assert "dirs" not in inspect.signature(_id_scan.allocate_dir).parameters

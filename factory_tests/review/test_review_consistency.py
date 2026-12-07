@@ -53,7 +53,10 @@ def test_old_active_spike_alone_requires_and_completes_migration(consumer):
     sync = SyncContext.for_consumer(consumer)
     assert entity_storage_migration_status(sync)
     migrate_entity_storage(sync, write=True)
-    assert report.read_text().startswith("---\n")
+    upgraded = consumer / "docs/spikes/s0001_sample/report.md"
+    assert upgraded.is_file()
+    assert upgraded.read_text().startswith("---\n")
+    assert not report.exists()
     assert entity_storage_migration_status(sync) == []
     assert migrate_entity_storage(sync, write=True) == []
 
@@ -68,22 +71,22 @@ def test_migration_rejects_archived_task_identity_mismatch(consumer, field, valu
     (source / "progress.md").write_text(dump_front_matter(fm) + "\n# Progress\n")
     git_run(consumer, "add", "-A")
     git_run(consumer, "commit", "-m", "invalid archive")
-    with pytest.raises(MigrationError, match="目录名与 front matter 不符"):
+    with pytest.raises(MigrationError, match="不一致|目录名与 front matter 不符"):
         migrate_entity_storage(SyncContext.for_consumer(consumer), write=True)
     assert source.is_dir()
-    assert not (consumer / "docs/tasks/t001_alpha").exists()
+    assert not (consumer / "docs/tasks/t0001_alpha").exists()
 
 
 def _begin(root):
-    task = root / "docs/tasks/t001_alpha"
+    task = root / "docs/tasks/t0001_alpha"
     task.mkdir(parents=True)
     (task / "progress.md").write_text("active\n")
     git_run(root, "add", "-A")
     git_run(root, "commit", "-m", "active task")
     head = git_run(root, "rev-parse", "HEAD").stdout.strip()
-    return commit_txn.begin(root, tid="t001", attempt=1, execution_id="exec-1", branch="main",
+    return commit_txn.begin(root, tid="t0001", attempt=1, execution_id="exec-1", branch="main",
                             diff_anchor=head, review_scope="0" * 16,
-                            task_rel="docs/tasks/t001_alpha", message_file=".scratch/message.txt")
+                            task_rel="docs/tasks/t0001_alpha", message_file=".scratch/message.txt")
 
 
 def test_own_partial_finish_write_is_recoverable(consumer, monkeypatch):
@@ -120,7 +123,7 @@ def test_external_commit_before_commit_phase_is_not_claimed(consumer, phase):
 
 
 def test_worktree_core_asset_hash_uses_git_eol_normalization(consumer):
-    task = consumer / "docs/tasks/t002_other"
+    task = consumer / "docs/tasks/t0002_other"
     task.mkdir(parents=True)
     path = task / "task.md"
     path.write_bytes(b"first\nsecond\n")
@@ -131,22 +134,22 @@ def test_worktree_core_asset_hash_uses_git_eol_normalization(consumer):
     repo = RepoContext.for_root(consumer)
     before = git_tree_entries("HEAD", repo=repo)
     after = git_worktree_entries(consumer, repo=repo)
-    validate_task_core_asset_changes(before, after, {"t001_alpha"})
-    assert review_scope_fingerprint("HEAD", "docs/tasks/t001_alpha", repo=repo) == review_scope_fingerprint("HEAD", "docs/tasks/t001_alpha", ref="HEAD", repo=repo)
+    validate_task_core_asset_changes(before, after, {"t0001_alpha"})
+    assert review_scope_fingerprint("HEAD", "docs/tasks/t0001_alpha", repo=repo) == review_scope_fingerprint("HEAD", "docs/tasks/t0001_alpha", ref="HEAD", repo=repo)
 
 
 def test_statusline_host_session_is_distinct_from_execution_owner(tmp_path):
     project = tmp_path / "project"
-    worktree = tmp_path / "project_t001"
+    worktree = tmp_path / "project_t0001"
     worktree.mkdir()
     ledger = state_file(project, "ledger.jsonl")
     events = [
-        {"tid": "t001", "event": "start", "worktree": "../project_t001"},
-        {"tid": "t001", "event": "attempt_reserved", "attempt": 1, "execution_id": "exec-1"},
-        {"tid": "t001", "event": "execution_claimed", "attempt": 1, "execution_id": "exec-1", "owner_id": "worker-owner"},
+        {"tid": "t0001", "event": "start", "worktree": "../project_t0001"},
+        {"tid": "t0001", "event": "attempt_reserved", "attempt": 1, "execution_id": "exec-1"},
+        {"tid": "t0001", "event": "execution_claimed", "attempt": 1, "execution_id": "exec-1", "owner_id": "worker-owner"},
     ]
     ledger.write_text("".join(json.dumps(event) + "\n" for event in events))
-    assert statusline.bind(str(project), "host-session", "t001", 1, "exec-1", owner_id="worker-owner")
+    assert statusline.bind(str(project), "host-session", "t0001", 1, "exec-1", owner_id="worker-owner")
     assert statusline.current_worktree(str(project), "host-session") == str(worktree)
     assert statusline.current_worktree(str(project), "worker-owner") == ""
 
@@ -171,10 +174,10 @@ def test_native_merge_hook_rejects_source_without_current_protocol(consumer):
 
 def test_final_snapshot_rejects_duplicate_entry_ids(consumer):
     from _id_scan import IdScanError, validate_snapshot_ids
-    entries = consumer / "docs/pending"
+    entries = consumer / "docs/findings"
     entries.mkdir(parents=True)
-    (entries / "p001_first.md").write_text("first\n")
-    (entries / "p001_second.md").write_text("second\n")
+    (entries / "d0001_first.md").write_text("first\n")
+    (entries / "d0001_second.md").write_text("second\n")
     git_run(consumer, "add", "-A")
     with pytest.raises(IdScanError, match="编号重复"):
         validate_snapshot_ids(consumer)
@@ -184,14 +187,18 @@ def test_dependency_git_failure_preserves_cause(consumer, monkeypatch):
     import subprocess
     from repo_task import integration
     from repo_task.documents import dump_front_matter
-    task = consumer / "docs/tasks/t001_alpha"
+    task = consumer / "docs/tasks/t0001_alpha"
     task.mkdir(parents=True)
     base = git_run(consumer, "rev-parse", "HEAD").stdout.strip()
-    (task / "progress.md").write_text(dump_front_matter({"tid": "t001", "slug": "alpha", "status": "done"}))
+    (task / "progress.md").write_text(dump_front_matter({
+        "tid": "t0001", "slug": "alpha", "title": "alpha", "kind": "entry",
+        "status": "done", "delivery_mode": "standard", "review_level": "single",
+    }))
     receipt = {
-        "tid": "t001", "attempt": 1, "execution_id": "exec-1", "status": "done", "branch": "t001_alpha",
+        "tid": "t0001", "attempt": 1, "execution_id": "exec-1", "status": "done",
+        "delivery_mode": "standard", "branch": "t0001_alpha",
         "base_sha": base, "spec_source_sha": base, "tests": "passed", "blackbox": "passed", "review": "passed",
-        "review_scope": "0" * 16, "pending": [], "findings": [],
+        "review_scope": "0" * 16, "follow_up_tasks": [], "findings": [],
     }
     (task / "handoff.json").write_text(json.dumps(receipt))
     git_run(consumer, "add", "-A")
@@ -205,4 +212,4 @@ def test_dependency_git_failure_preserves_cause(consumer, monkeypatch):
 
     monkeypatch.setattr(integration, "_git", fail_log)
     with pytest.raises(TaskDataError, match="object database unavailable"):
-        integration._dependency_implementations("t001", repo=RepoContext.for_root(consumer))
+        integration._dependency_implementations("t0001", repo=RepoContext.for_root(consumer))

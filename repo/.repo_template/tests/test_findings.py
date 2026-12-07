@@ -42,13 +42,13 @@ def test_new_writes_identity_and_created_at(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     findings_mod.main(["new", "--slug", "uv_lock"])
-    assert capsys.readouterr().out.strip() == "docs/findings/d001_uv_lock.md"
+    assert capsys.readouterr().out.strip() == "docs/findings/d0001_uv_lock.md"
 
-    path = repo / "docs/findings/d001_uv_lock.md"
+    path = repo / "docs/findings/d0001_uv_lock.md"
     fm, body = parse_front_matter(path)
-    assert fm["did"] == "d001"
+    assert fm["did"] == "d0001"
     assert fm["slug"] == "uv_lock"
     assert CREATED_AT_RE.fullmatch(fm["created_at"])
     assert fm["created_at"].endswith("+08:00")
     assert "created_at_source" not in fm
-    assert body.startswith("# d001 ")
+    assert body.startswith("# d0001 ")

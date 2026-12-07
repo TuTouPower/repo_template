@@ -69,13 +69,38 @@ def test_direct_cli_from_external_cwd_and_copied_toolchain(tmp_path):
         errors="replace",
     )
     assert external.returncode == 0, external.stderr
-    assert "attempt" in external.stdout
-    assert "integrate-chain" in external.stdout
-    assert "ps" in external.stdout and "ledger" in external.stdout
+    expected_commands = (
+        "add", "edit", "promote", "park", "revive", "drop", "rewind",
+        "preflight", "run-begin", "review-status", "finish", "run-close",
+        "integrate", "list", "show", "plan", "view", "goal", "specs", "recovery",
+    )
+    for cmd in expected_commands:
+        assert cmd in external.stdout
+    for retired_mod in ("graph.py", "pending.py"):
+        assert not (SCRIPTS_DIR / "repo_task" / retired_mod).exists()
+        assert not (SCRIPTS_DIR / retired_mod).exists()
+    for retired_cmd in (
+        "merge-todo", "purge", "cleanup-worktree", "integrate-chain",
+        "finish-unwind", "finish-txn-clear", "review-upgrade",
+        "budget-raise", "goal-check",
+    ):
+        assert retired_cmd not in external.stdout
 
-    for command in ("cleanup-worktree", "integrate"):
+    recovery_help = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "task.py"), "recovery", "--help"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert recovery_help.returncode == 0, recovery_help.stderr
+    for sub in ("inspect", "resume", "unwind", "txn-clear", "ledger-import", "ledger-tail"):
+        assert sub in recovery_help.stdout
+
+    for command in (("recovery", "resume"), ("recovery", "unwind"), ("integrate",)):
         command_help = subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / "task.py"), command, "--help"],
+            [sys.executable, str(SCRIPTS_DIR / "task.py"), *command, "--help"],
             cwd=tmp_path,
             capture_output=True,
             text=True,
@@ -86,17 +111,6 @@ def test_direct_cli_from_external_cwd_and_copied_toolchain(tmp_path):
         assert "--attempt" in command_help.stdout
         assert "--execution-id" in command_help.stdout
     assert "--chain" not in command_help.stdout
-
-    chain_help = subprocess.run(
-        [sys.executable, str(SCRIPTS_DIR / "task.py"), "integrate-chain", "--help"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    assert chain_help.returncode == 0, chain_help.stderr
-    assert "tail_tid" in chain_help.stdout
 
     copied = tmp_path / "copied" / "scripts" / "repo_template"
     copied.mkdir(parents=True)
@@ -112,7 +126,7 @@ def test_direct_cli_from_external_cwd_and_copied_toolchain(tmp_path):
         errors="replace",
     )
     assert result.returncode == 0, result.stderr
-    assert "ps" in result.stdout
+    assert "recovery" in result.stdout and "integrate" in result.stdout
 
 
 def test_submodules_do_not_import_facade():

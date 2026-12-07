@@ -27,15 +27,20 @@ from test_repo_sync import _commit_consumer_baseline, _git, env
 def _write_task(repo: Path, tid: str, slug: str, *, status: str = "todo", depends_on: str = "") -> None:
     task_dir = repo / f"docs/tasks/{tid}_{slug}"
     task_dir.mkdir(parents=True, exist_ok=True)
-    (task_dir / "task.md").write_text(f"# {tid} {slug}\n\n- [ ] AC-001 行为\n", encoding="utf-8")
+    (task_dir / "task.md").write_text(f"# {tid} {slug}\n\n- [ ] AC-0001 行为\n", encoding="utf-8")
     fm = {
         "tid": tid,
         "slug": slug,
         "title": slug,
+        "kind": "entry",
         "status": status,
+        "delivery_mode": "standard" if status == "done" else "",
+        "resolution": "",
         "branch": "",
         "worktree": "",
         "review_level": "full",
+        "review_limit": "5",
+        "verify_limit": "5",
         "diff_anchor": "",
         "note": "",
     }
@@ -64,15 +69,15 @@ def _init_contract_ready_consumer(env_dict: dict) -> Path:
 
 def test_goal_snapshot_upgrades_v1_without_edges_including_done_tasks(env):
     consumer = _init_contract_ready_consumer(env)
-    _write_task(consumer, "t001", "alpha", status="done")
-    _write_task(consumer, "t002", "beta", status="done", depends_on="t001")
+    _write_task(consumer, "t0001", "alpha", status="done")
+    _write_task(consumer, "t0002", "beta", status="done", depends_on="t0001")
     _git(consumer, "add", "-A")
     _git(consumer, "commit", "-m", "done tasks")
 
     snap = state_file(consumer, "goal_queue.json")
     snap.parent.mkdir(parents=True, exist_ok=True)
     snap.write_text(
-        json.dumps({"version": 1, "created_at": "2026-09-17T08:03:47+08:00", "queue": ["t001", "t002"]}),
+        json.dumps({"version": 1, "created_at": "2026-09-17T08:03:47+08:00", "queue": ["t0001", "t0002"]}),
         encoding="utf-8",
     )
 
@@ -86,26 +91,26 @@ def test_goal_snapshot_upgrades_v1_without_edges_including_done_tasks(env):
     assert migrated == {
         "version": 2,
         "created_at": "2026-09-17T08:03:47+08:00",
-        "queue": ["t001", "t002"],
-        "edges": [{"type": "dep", "from": "t001", "to": "t002"}],
+        "queue": ["t0001", "t0002"],
+        "edges": [{"type": "dep", "from": "t0001", "to": "t0002"}],
     }
 
 
 def test_goal_snapshot_preserves_existing_edges_on_v1_to_v2(env):
     consumer = _init_contract_ready_consumer(env)
-    _write_task(consumer, "t001", "alpha")
-    _write_task(consumer, "t002", "beta")  # 主干当前无 depends_on，但历史快照已冻结边
+    _write_task(consumer, "t0001", "alpha")
+    _write_task(consumer, "t0002", "beta")  # 主干当前无 depends_on，但历史快照已冻结边
     _git(consumer, "add", "-A")
     _git(consumer, "commit", "-m", "tasks")
 
-    frozen_edges = [{"type": "dep", "from": "t001", "to": "t002"}]
+    frozen_edges = [{"type": "dep", "from": "t0001", "to": "t0002"}]
     snap = state_file(consumer, "goal_queue.json")
     snap.parent.mkdir(parents=True, exist_ok=True)
     snap.write_text(
         json.dumps({
             "version": 1,
             "created_at": "2026-11-05T10:00:00+08:00",
-            "queue": ["t001", "t002"],
+            "queue": ["t0001", "t0002"],
             "edges": frozen_edges,
         }),
         encoding="utf-8",
@@ -120,16 +125,16 @@ def test_goal_snapshot_preserves_existing_edges_on_v1_to_v2(env):
 
 def test_goal_snapshot_blocks_on_missing_tid_and_corrupt_json(env):
     consumer = _init_contract_ready_consumer(env)
-    _write_task(consumer, "t001", "alpha")
+    _write_task(consumer, "t0001", "alpha")
     _git(consumer, "add", "-A")
-    _git(consumer, "commit", "-m", "t001")
+    _git(consumer, "commit", "-m", "t0001")
     snap = state_file(consumer, "goal_queue.json")
     snap.parent.mkdir(parents=True, exist_ok=True)
     sync = env["sync"]
 
-    snap.write_text(json.dumps({"version": 1, "queue": ["t001", "t999"]}), encoding="utf-8")
+    snap.write_text(json.dumps({"version": 1, "queue": ["t0001", "t0999"]}), encoding="utf-8")
     assert goal_snapshot_migration_status(sync)
-    with pytest.raises(ctx.SyncError, match="t999"):
+    with pytest.raises(ctx.SyncError, match="t0999"):
         migrate_goal_snapshot(sync, env["src"], write=False)
 
     snap.write_text("{broken", encoding="utf-8")
@@ -142,7 +147,7 @@ def test_goal_snapshot_only_migration_persists_when_workspace_matches_head(env, 
     """即使工作区无交付差异，goal_queue.json 迁移也不得被 no_op 回滚。"""
     install_fake_md_kx(tmp_path, monkeypatch)
     consumer = _init_contract_ready_consumer(env)
-    _write_task(consumer, "t001", "alpha")
+    _write_task(consumer, "t0001", "alpha")
     _commit_consumer_baseline(consumer)
 
     from template_sync import transaction as tx_mod
@@ -154,7 +159,7 @@ def test_goal_snapshot_only_migration_persists_when_workspace_matches_head(env, 
 
     snap = state_file(consumer, "goal_queue.json")
     snap.write_text(
-        json.dumps({"version": 1, "created_at": "2026-09-17T08:03:47+08:00", "queue": ["t001"]}),
+        json.dumps({"version": 1, "created_at": "2026-09-17T08:03:47+08:00", "queue": ["t0001"]}),
         encoding="utf-8",
     )
     assert cmd_apply(argparse.Namespace(sync=env["sync"], skip_tests=True, decisions={})) == 0
@@ -165,12 +170,12 @@ def test_goal_snapshot_only_migration_persists_when_workspace_matches_head(env, 
 def test_goal_snapshot_rolls_back_on_apply_failure(env, tmp_path, monkeypatch):
     install_fake_md_kx(tmp_path, monkeypatch)
     consumer = _init_contract_ready_consumer(env)
-    _write_task(consumer, "t001", "alpha")
+    _write_task(consumer, "t0001", "alpha")
     _commit_consumer_baseline(consumer)
 
     snap = state_file(consumer, "goal_queue.json")
     snap.parent.mkdir(parents=True, exist_ok=True)
-    raw = json.dumps({"version": 1, "created_at": "2026-09-17T08:03:47+08:00", "queue": ["t001"]})
+    raw = json.dumps({"version": 1, "created_at": "2026-09-17T08:03:47+08:00", "queue": ["t0001"]})
     snap.write_text(raw, encoding="utf-8")
 
     from template_sync import apply as apply_mod
@@ -182,10 +187,10 @@ def test_goal_snapshot_rolls_back_on_apply_failure(env, tmp_path, monkeypatch):
 def test_goal_snapshot_and_state_root_combined_preview_and_apply(env, tmp_path, monkeypatch, capsys):
     install_fake_md_kx(tmp_path, monkeypatch)
     consumer = _init_contract_ready_consumer(env)
-    _write_task(consumer, "t001", "alpha")
+    _write_task(consumer, "t0001", "alpha")
     legacy = consumer / "docs/runtime/goal_queue.json"
     legacy.parent.mkdir(parents=True, exist_ok=True)
-    legacy.write_text('{"queue": ["t001"]}\n', encoding="utf-8")
+    legacy.write_text('{"queue": ["t0001"]}\n', encoding="utf-8")
     _commit_consumer_baseline(consumer)
 
     sync = env["sync"]
@@ -196,7 +201,7 @@ def test_goal_snapshot_and_state_root_combined_preview_and_apply(env, tmp_path, 
     assert cmd_apply(argparse.Namespace(sync=sync, skip_tests=True, decisions={})) == 0
     assert not legacy.exists()
     migrated = json.loads(state_file(consumer, "goal_queue.json").read_text(encoding="utf-8"))
-    assert migrated == {"version": 2, "created_at": "", "queue": ["t001"], "edges": []}
+    assert migrated == {"version": 2, "created_at": "", "queue": ["t0001"], "edges": []}
     assert goal_snapshot_migration_status(sync) == []
 
 

@@ -36,81 +36,81 @@ def _rows(plan):
 
 
 def test_plan_serial_json_gives_chain_and_base_and_keeps_existing_fields(git_repo):
-    # t003 单向声明冲突 t001；t002 与二者无关
-    _relate(git_repo, "t003", conflicts_with="t001")
+    # t0003 单向声明冲突 t0001；t0002 与二者无关
+    _relate(git_repo, "t0003", conflicts_with="t0001")
     plan = _plan_json(git_repo)
 
     assert plan["mode"] == "serial"
-    assert [chain["taskIds"] for chain in plan["chains"]] == [["t001", "t002", "t003"]]
+    assert [chain["taskIds"] for chain in plan["chains"]] == [["t0001", "t0002", "t0003"]]
     assert {"deferred", "unassigned", "crossings", "unlocks", "titles", "summary", "project"} <= set(plan)
     assert _rows(plan) == {
-        "t001": (1, None, "main"),
-        "t002": (2, None, "main"),
-        "t003": (1, "t001", "t001_alpha"),
+        "t0001": (1, None, "main"),
+        "t0002": (2, None, "main"),
+        "t0003": (1, "t0001", "t0001_alpha"),
     }
     assert plan["queue_chains"] == [
-        {"chain": 1, "taskIds": ["t001", "t003"], "tail": "t003"},
-        {"chain": 2, "taskIds": ["t002"], "tail": "t002"},
+        {"chain": 1, "taskIds": ["t0001", "t0003"], "tail": "t0003"},
+        {"chain": 2, "taskIds": ["t0002"], "tail": "t0002"},
     ]
 
 
 def test_plan_serial_depends_on_and_two_earlier_relations_form_one_chain(git_repo):
-    # t003 依赖 t001、与 t002 冲突：t001/t002 互无关系，三者仍归一条链
-    _relate(git_repo, "t003", depends_on="t001", conflicts_with="t002")
+    # t0003 依赖 t0001、与 t0002 冲突：t0001/t0002 互无关系，三者仍归一条链
+    _relate(git_repo, "t0003", depends_on="t0001", conflicts_with="t0002")
     plan = _plan_json(git_repo)
 
     assert _rows(plan) == {
-        "t001": (1, None, "main"),
-        "t002": (1, "t001", "t001_alpha"),
-        "t003": (1, "t002", "t002_beta"),
+        "t0001": (1, None, "main"),
+        "t0002": (1, "t0001", "t0001_alpha"),
+        "t0003": (1, "t0002", "t0002_beta"),
     }
-    assert [chain["tail"] for chain in plan["queue_chains"]] == ["t003"]
+    assert [chain["tail"] for chain in plan["queue_chains"]] == ["t0003"]
 
 
 def test_plan_serial_explicit_queue_keeps_order_and_recomputes_groups(git_repo):
-    _relate(git_repo, "t002", conflicts_with="t001,t003")
-    # 队列外 t002 不连边：只剩 t001/t003 无关，各自从主干起步
-    plan = _plan_json(git_repo, "t003", "t001")
-    assert [chain["taskIds"] for chain in plan["chains"]] == [["t003", "t001"]]
+    _relate(git_repo, "t0002", conflicts_with="t0001,t0003")
+    # 队列外 t0002 不连边：只剩 t0001/t0003 无关，各自从主干起步
+    plan = _plan_json(git_repo, "t0003", "t0001")
+    assert [chain["taskIds"] for chain in plan["chains"]] == [["t0003", "t0001"]]
     assert _rows(plan) == {
-        "t003": (1, None, "main"),
-        "t001": (2, None, "main"),
+        "t0003": (1, None, "main"),
+        "t0001": (2, None, "main"),
     }
-    # 含 t002 时三者经 t002 归一条链，base 按给定顺序紧邻前一成员
-    plan = _plan_json(git_repo, "t003", "t002", "t001")
+    # 含 t0002 时三者经 t0002 归一条链，base 按给定顺序紧邻前一成员
+    plan = _plan_json(git_repo, "t0003", "t0002", "t0001")
     assert _rows(plan) == {
-        "t003": (1, None, "main"),
-        "t002": (1, "t003", "t003_gamma"),
-        "t001": (1, "t002", "t002_beta"),
+        "t0003": (1, None, "main"),
+        "t0002": (1, "t0003", "t0003_gamma"),
+        "t0001": (1, "t0002", "t0002_beta"),
     }
 
 
 def test_plan_serial_explicit_queue_rejects_bad_queues(git_repo):
-    _relate(git_repo, "t002", depends_on="t001")
-    wrong_order = _task_cli(git_repo, "plan", "--serial", "t002", "t001")
+    _relate(git_repo, "t0002", depends_on="t0001")
+    wrong_order = _task_cli(git_repo, "plan", "--serial", "t0002", "t0001")
     assert wrong_order.returncode != 0
     assert "invalid_queue" in wrong_order.stderr
-    assert "t001" in wrong_order.stderr and "t002" in wrong_order.stderr
+    assert "t0001" in wrong_order.stderr and "t0002" in wrong_order.stderr
 
-    unknown = _task_cli(git_repo, "plan", "--serial", "t001", "t009")
-    assert unknown.returncode != 0 and "t009" in unknown.stderr
+    unknown = _task_cli(git_repo, "plan", "--serial", "t0001", "t0009")
+    assert unknown.returncode != 0 and "t0009" in unknown.stderr
 
-    duplicate = _task_cli(git_repo, "plan", "--serial", "t001", "t001")
+    duplicate = _task_cli(git_repo, "plan", "--serial", "t0001", "t0001")
     assert duplicate.returncode != 0 and "重复" in duplicate.stderr
 
-    without_serial = _task_cli(git_repo, "plan", "t001")
+    without_serial = _task_cli(git_repo, "plan", "t0001")
     assert without_serial.returncode != 0 and "--serial" in without_serial.stderr
 
 
 def test_plan_serial_text_lists_members_and_merge_commands(git_repo):
-    _relate(git_repo, "t002", depends_on="t001")
+    _relate(git_repo, "t0002", depends_on="t0001")
     result = _task_cli(git_repo, "plan", "--serial")
     assert result.returncode == 0, result.stderr
     assert "[链1 base=main]" in result.stdout
-    assert "[链1 base=t001_alpha]" in result.stdout
+    assert "[链1 base=t0001_alpha]" in result.stdout
     assert "[链2 base=main]" in result.stdout
-    assert "integrate-chain t002" in result.stdout
-    assert "integrate t003" in result.stdout
+    assert "integrate t0002" in result.stdout
+    assert "integrate t0003" in result.stdout
 
 
 def test_plan_batch_json_does_not_gain_queue_fields(git_repo):
@@ -131,11 +131,11 @@ def test_task_run_skill_and_architecture_describe_chain_grouping():
     assert "plan --serial --json" in skill
     assert "--base {base.branch}" in skill
     assert "只停当前链" in skill
-    assert "integrate {tid}" in skill and "integrate-chain {tail_tid}" in skill
+    assert "integrate {tid}" in skill
     assert "merge 不在启动授权内" in skill
     assert "后继 task 以刚完成的前一分支为 `--base`" not in skill
 
     architecture = (product / "docs" / "architecture.md").read_text(encoding="utf-8")
     assert "串成线性分支" not in architecture
-    assert "无关成员各自从默认分支起步" in architecture
-    assert "无可继续成员时才为 STOPPED" in architecture
+    assert "连通分量分链" in architecture
+    assert "后继以紧邻前一成员分支为 `--base`" in architecture

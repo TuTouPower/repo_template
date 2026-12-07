@@ -25,7 +25,7 @@ from repo_task import locks
 OWNER = "owner-repair"
 
 
-def _begin_flow(repo, tid="t001", owner=OWNER):
+def _begin_flow(repo, tid="t0001", owner=OWNER):
     context = ctx.RepoContext.for_root(repo)
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -40,7 +40,7 @@ def _begin_flow(repo, tid="t001", owner=OWNER):
 
 def test_judge_unknown_when_head_diverged_to_unrelated_commit(txn_repo, controlled_env):
     txn = commit_txn.begin(
-        txn_repo, tid=TID, attempt=1, execution_id="e" * 32, branch="t001_alpha",
+        txn_repo, tid=TID, attempt=1, execution_id="e" * 32, branch="t0001_alpha",
         diff_anchor="anchor", review_scope="scope", task_rel=TASK_REL,
         message_file="/tmp/message.txt",
     )
@@ -53,7 +53,7 @@ def test_judge_unknown_when_head_diverged_to_unrelated_commit(txn_repo, controll
 
 def test_judge_rejects_external_descendant_before_commit_phase(txn_repo, controlled_env):
     txn = commit_txn.begin(
-        txn_repo, tid=TID, attempt=1, execution_id="e" * 32, branch="t001_alpha",
+        txn_repo, tid=TID, attempt=1, execution_id="e" * 32, branch="t0001_alpha",
         diff_anchor="anchor", review_scope="scope", task_rel=TASK_REL,
         message_file="/tmp/message.txt",
     )
@@ -108,8 +108,8 @@ def test_load_rejects_nonregular_journal(txn_repo, controlled_env, tmp_path, cor
     if corrupt == "symlink":
         real = tmp_path / "journal.json"
         real.write_text(json.dumps({
-            "version": commit_txn.JOURNAL_VERSION, "tid": TID, "attempt": 1, "execution_id": "e" * 32,
-            "branch": "t001_alpha", "diff_anchor": "a", "review_scope": "s",
+            "version": commit_txn.JOURNAL_VERSION, "delivery_mode": "standard", "tid": TID, "attempt": 1, "execution_id": "e" * 32,
+            "branch": "t0001_alpha", "diff_anchor": "a", "review_scope": "s",
             "task_rel": TASK_REL, "message_file": "/tmp/m", "original_head": "h",
             "original_index_tree": "",
             "index_existed": False, "files": {}, "phase": "prepared",
@@ -148,7 +148,7 @@ def test_finish_txn_clear_holds_txn_lock(git_repo, monkeypatch):
 
     identity, worktree, message = _ready(git_repo)
     anchor = _git(worktree, "rev-parse", "HEAD").stdout.strip()
-    assert finish_cli(worktree, "t001", "owner-fin", message).returncode == 0
+    assert finish_cli(worktree, "t0001", "owner-fin", message).returncode == 0
     _committed_journal(worktree, anchor, message, execution_id=identity["execution_id"])
 
     paths: list[str] = []
@@ -162,7 +162,7 @@ def test_finish_txn_clear_holds_txn_lock(git_repo, monkeypatch):
 
     monkeypatch.setattr(locks, "file_lock", spy)
     context = ctx.RepoContext.for_root(git_repo)
-    recovery.cmd_finish_txn_clear(argparse.Namespace(tid="t001", repo=context))
+    recovery.cmd_finish_txn_clear(argparse.Namespace(tid="t0001", repo=context))
     assert str(commit_txn.txn_lock_path(worktree)) in paths
 
 
@@ -171,10 +171,10 @@ def test_finish_txn_clear_refuses_mismatched_identity(git_repo):
 
     _, worktree, message = _ready(git_repo)
     anchor = _git(worktree, "rev-parse", "HEAD").stdout.strip()
-    assert finish_cli(worktree, "t001", "owner-fin", message).returncode == 0
+    assert finish_cli(worktree, "t0001", "owner-fin", message).returncode == 0
     # 默认伪造 journal 身份与实现 commit 执行回执不符：拒绝清理。
     _committed_journal(worktree, anchor, message, execution_id="forged-execution")
-    result = _task_cli(git_repo, "finish-txn-clear", "t001")
+    result = _task_cli(git_repo, "recovery", "txn-clear", "t0001")
     assert result.returncode != 0
     assert "身份不符" in result.stderr
     assert commit_txn.load(worktree) is not None
@@ -187,14 +187,14 @@ def test_finish_rejects_message_file_resolving_into_task_dir(git_repo):
     from test_finish_atomic import _ready
 
     _, worktree, _ = _ready(git_repo)
-    task_dir = worktree / "docs/tasks/t001_alpha"
+    task_dir = worktree / "docs/tasks/t0001_alpha"
     linkdir = worktree.parent / "linkdir_repair"
     if linkdir.is_symlink() or linkdir.exists():
         linkdir.unlink()
     linkdir.symlink_to(task_dir, target_is_directory=True)
     before = _snapshot(git_repo, worktree)
 
-    result = finish_cli(worktree, "t001", "owner-fin", linkdir / "msg.txt")
+    result = finish_cli(worktree, "t0001", "owner-fin", linkdir / "msg.txt")
 
     assert result.returncode != 0
     assert "位于当前 task 目录内" in result.stderr
@@ -220,18 +220,18 @@ def test_verify_post_commit_scope_fingerprint_failure_is_diagnostic(git_repo, mo
 
 def test_recovery_reports_corrupt_for_unparseable_progress(git_repo):
     _begin_flow(git_repo)
-    worktree = _worktree(git_repo, "t001")
-    (worktree / "docs/tasks/t001_alpha/progress.md").write_text(
+    worktree = _worktree(git_repo, "t0001")
+    (worktree / "docs/tasks/t0001_alpha/progress.md").write_text(
         "no front matter here\n", encoding="utf-8"
     )
-    result = _task_cli(git_repo, "recovery", "t001")
+    result = _task_cli(git_repo, "recovery", "inspect", "t0001")
     assert result.returncode == 0, result.stderr
     state = json.loads(result.stdout)
     assert state["phase"] == "corrupt"
 
 
 def _amend_to_scope_mismatch(worktree):
-    task_dir = worktree / "docs/tasks/t001_alpha"
+    task_dir = worktree / "docs/tasks/t0001_alpha"
     (task_dir / "task.md").write_text(
         (task_dir / "task.md").read_text(encoding="utf-8") + "\n<!-- amend -->\n",
         encoding="utf-8",
@@ -244,7 +244,7 @@ def _finish_without_close(git_repo):
     from test_finish_atomic import _ready
 
     _, worktree, message = _ready(git_repo)
-    result = finish_cli(worktree, "t001", "owner-fin", message)
+    result = finish_cli(worktree, "t0001", "owner-fin", message)
     assert result.returncode == 0, result.stdout + result.stderr
     return worktree
 
@@ -252,7 +252,7 @@ def _finish_without_close(git_repo):
 def test_recovery_detects_review_mismatch_after_amend(git_repo):
     worktree = _finish_without_close(git_repo)
     _amend_to_scope_mismatch(worktree)
-    state = json.loads(_task_cli(git_repo, "recovery", "t001").stdout)
+    state = json.loads(_task_cli(git_repo, "recovery", "inspect", "t0001").stdout)
     assert state["phase"] == "review_mismatch"
 
 
@@ -263,7 +263,7 @@ def test_recovery_successor_failure_maps_to_needs_attention(git_repo, monkeypatc
         recovery, "_tip_has_successor",
         lambda *args, **kwargs: (_ for _ in ()).throw(ctx.TaskDataError("branch boom")),
     )
-    state = recovery.recovery_state("t001", repo=ctx.RepoContext.for_root(git_repo))
+    state = recovery.recovery_state("t0001", repo=ctx.RepoContext.for_root(git_repo))
     assert state["phase"] == "needs_attention"
     assert "后继分支判定失败" in state["action"]
 

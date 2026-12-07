@@ -21,9 +21,9 @@ def test_task_run_main_path_uses_run_begin_and_run_close_only():
     assert "run-close {tid} --owner-id {owner_id} --result done" in skill
     assert "--result blocked" in skill and "--result failed" in skill
     assert "--executor" not in skill
-    # 原语子命令只出现在恢复语境，不再是逐步调用清单
+    # 原语子命令统一收进 recovery 命名空间，不再作为日常主路径逐步调用清单
     assert "attempt reserve --executor" not in skill
-    assert "recovery.md" in skill and "只在恢复时使用" in skill
+    assert "recovery.md" in skill and "只在故障与异常中断恢复时使用" in skill
 
 
 def test_task_work_finishes_with_message_file_and_never_hand_writes_handoff():
@@ -31,14 +31,14 @@ def test_task_work_finishes_with_message_file_and_never_hand_writes_handoff():
     assert "task.py finish {tid} --owner-id {owner_id} --message-file {path}" in skill
     assert "ac_evidence" not in skill
     assert "不再包含" not in skill
-    assert "不手写 handoff" in skill
+    assert "不手写" in skill
     assert "`- 测试：`、`- 黑盒：`、`- review：`" in skill
     assert "待执行时填写" in skill
 
 
 def test_task_work_review_section_withdraws_all_ac_ticks_after_fail():
     skill = _text(SKILLS / "task-work" / "SKILL.md")
-    assert "review 判 FAIL 且随后要修改交付内容时，先把 `task.md` 全部 AC 撤回为 `- [ ]`" in skill
+    assert "review 判 FAIL 且随后要修改交付内容时，先把 `task.md` 全部 `AC-NNNN` 撤回为 `- [ ]`" in skill
     assert "修复后重跑测试与黑盒，逐条重新打勾，再派下一轮 review" in skill
     assert "只补报告或处置表、不改交付内容的 INCOMPLETE 不撤回" in skill
     assert "reviewer 不改 `task.md`" in skill
@@ -46,13 +46,13 @@ def test_task_work_review_section_withdraws_all_ac_ticks_after_fail():
 
 def test_task_integrate_does_not_require_explicit_identity():
     skill = _text(SKILLS / "task-integrate" / "SKILL.md")
-    assert "`integrate {tid}`" in skill
+    assert "task.py integrate {tid}" in skill
     assert "--attempt" not in skill and "--execution-id" not in skill
 
 
 def test_docs_describe_primitives_as_recovery_interface_and_finish_rollback():
     recovery = _text(DOCS / "recovery.md")
-    assert "恢复用低层接口" in recovery
+    assert "全部底层恢复原语已统一收敛到 `task.py recovery`" in recovery
     assert "finish 回滚语义" in recovery
     assert "finish_interrupted" in recovery
     usage = _text(DOCS / "usage.md")
@@ -60,12 +60,12 @@ def test_docs_describe_primitives_as_recovery_interface_and_finish_rollback():
     assert "机器生成" in usage and "不手写" in usage
     architecture = _text(DOCS / "architecture.md")
     assert "run-begin(start → reserve → claim)" in architecture
-    assert "低层原语" in architecture
+    assert "task.py recovery" in architecture
 
 
 def test_agents_md_states_handoff_is_generated_by_finish():
     agents = _text(PRODUCT / "AGENTS.md")
-    assert "执行回执由 `finish` 生成，不手写" in agents
+    assert "执行回执由 `finish` / `finish --direct` 生成，不手写" in agents
     assert "执行回执由实施侧在 `finish` 前写入" not in agents
 
 
@@ -77,14 +77,19 @@ def _agents_row(prefix):
 def test_task_dirs_stay_in_tasks_and_agents_has_no_archive_exception():
     """D1：task 终生固定在 docs/tasks/ 原位；archive 行不再有 task 归档表述。"""
     assert "唯一窄例外" not in _agents_row("|`docs/archive/`|")
-    tasks_row = _agents_row("|`docs/tasks/{tid}_{slug}/`|")
-    assert "原位表达" in tasks_row and "不迁入 archive" in tasks_row
+    tasks_row = _agents_row("|`docs/tasks/tNNNN_{slug}/`|")
+    assert "原位表达" in tasks_row and "不迁入 `archive/`" in tasks_row
     assert "docs/archive/tasks" not in tasks_row
     assert "`finish`/`drop` 由脚本移入" not in tasks_row
     agents = _text(PRODUCT / "AGENTS.md")
     assert "## 目录与读写规则" in agents and "## 开发原则" in agents
-    assert "每个 task 恰好一个实现 commit" in agents
+    assert "每个标准通道 task 恰好一个实现 commit" in agents
     assert "归档移动在集成时进入同一个 merge commit" not in agents
+    assert not (PRODUCT / "docs/pending").exists()
+    for retired in ("task-schedule", "task-combine", "pending-fix", "pending-record", "pending-to-task", "bug-to-pending"):
+        assert not (SKILLS / retired).exists()
+    for v3_skill in ("task-draft", "task-bug", "task-fix"):
+        assert (SKILLS / v3_skill / "SKILL.md").is_file()
 
 
 def test_private_local_dir_is_declared_and_ignored():
@@ -130,4 +135,6 @@ def test_evidence_commit_removed_and_amend_only_in_recovery_repair_section():
     assert "amend" in section
     assert "handoff.json" in section and "后继分支" in section
     architecture = _text(DOCS / "architecture.md")
-    assert "git mv" in architecture or "归档" in architecture.split("## 合并", 1)[1].split("\n## ", 1)[0]
+    merge_section = architecture.split("## 合并", 1)[1].split("\n## ", 1)[0]
+    assert "integrate {tid}" in merge_section
+    assert "原位" in architecture

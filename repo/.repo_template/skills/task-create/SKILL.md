@@ -1,6 +1,6 @@
 ---
 name: task-create
-description: 把用户需求拆成合格 todo task。用户批准立项或要求拆 task 时调用。
+description: 唯一 todo 正式立项、草稿整理聚合与依赖排期入口。新建合格 todo task，或核实聚合存量 draft 补全契约晋升 todo 并写入 depends_on / conflicts_with。用户批准立项、整理草稿或排依赖时调用。
 disable-model-invocation: true
 metadata:
   opencode/autoinvoke: "false"
@@ -8,24 +8,46 @@ metadata:
 
 # task-create
 
-把已确认需求拆成独立可验收的 todo task。严格模板见 `.repo_template/docs/task_template/`，目录与写权见 `AGENTS.md` 和 `.repo_template/docs/usage.md`。
+唯一正式立项（`todo`）与依赖排期入口：接新需求直建 `todo`，或核实整理存量 `draft` 原位扩写契约晋升 `todo`，并在同一轮内写入 `depends_on` / `conflicts_with`、跑通 `task.py plan` 校验后一次提交。严格模板见 `.repo_template/docs/task_template/`，目录与写权见 `AGENTS.md` 和 `.repo_template/docs/usage.md`。
 
 ## 组合契约
 
-仅用户显式授权入口或 registry.json 已登记父流程可执行；作为子流程时由父流程直接读取本正文，原样传递参数、identity、owner_id 与授权，不扩大授权。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
+仅用户显式授权入口或 `registry.json` 已登记父流程可执行；作为子流程时由父流程直接读取本正文，原样传递参数、identity、owner_id 与授权，不扩大授权。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
 
 ## 流程
 
-1. 按 effective status 查重；已有等价 task 时复用，不重复创建。
-2. 只澄清代码库无法回答且会改变范围、AC 或产品行为的问题。没有可靠推荐时不要伪造推荐。
-3. 拆分 task：每个 task 有单一交付结果、可证伪 AC 和最小依赖，并适合一个工程意义明确的实现 commit。
-4. 用 `task.py add` 创建目录，严格填写 `task.md` 和 `progress.md`：只替换占位符，不删除模板规范块，不手改 front matter。运行 `task.py specs list --json`，在上下文区填写 `- 关联 spec：<docs/specs 路径>`；无关联写 `- 关联 spec：无` 并说明原因。
-5. 按风险设置 `review_level`：安全、鉴权、资金、并发、迁移、协议兼容用 `full`；其它通常用 `single`。
-6. 对每个 task 运行 `task.py preflight {tid} --creation`。结构、AC、占位符或裸 `UNVERIFIED` 为 FAIL；已分类的 `UNVERIFIED-BLOCKING` 可作为 todo WARN，但仍不能 start。
-7. 列出新增 task、依赖建议和创建有效性结果，询问是否提交；同意后本批 task 用一个创建 commit 提交。
+### 1. 盘点候选与核实现状
+
+1. 运行 `task.py list` 查看全部有效状态，避免重复创建；`parked` 仅在用户明确经 `task.py revive <tid>` 复活后才纳入整理。
+2. 若整理存量 `draft`（显式指定 `tNNNN` 或全部 `draft`）：
+    - 逐条核对代码、specs 与测试：已过时或问题已消失，用 `task.py drop <tid> --resolution obsolete --reason ...` 原位淘汰；已有等价活跃或已完成 task，用 `--resolution duplicate --reason ...` 原位淘汰。
+    - 未明确可验证根因的 bug 草稿，直接读取 `.repo_template/skills/task-bug/SKILL.md` 以 `analysis-only` 模式跑完复现、根因、同类扫描与测试缺口分析后再定范围。
+    - 多条属于同一交付面的 `draft` 按主题聚合并选出主 `tNNNN`（仅当范围有产品取舍争议或影响极微小时询问用户），被合并条目用 `task.py drop <other_tid> --resolution combined --reason "合并入 <primary_tid>：..."` 原位收尾，并在主 `task.md` 写明来源与合并结论。
+
+### 2. 确定规格、契约与风险等级
+
+1. 只澄清代码库无法回答且会改变范围、AC 或产品行为的问题。没有可靠推荐时不要伪造推荐。
+2. 拆分与合并确保每个 `todo` 有单一交付结果、可独立验证的 `AC-NNNN`（0001~9999，禁止残留 `AC-0000` / `t0000`）与最小依赖，适合一个工程意义明确的实现 commit。
+3. 新建直立项用 `task.py add --slug <slug> --title <title> [--kind entry|bug]`；由 `draft` 晋升用 `task.py promote <tid> --scaffold` 原位保留既有 `## 背景` 并追加标准 `## 契约区` + `## 上下文区` 骨架。
+4. 严格填写 `task.md`（保留所有 `<!-- 规范 -->` 注释块，不手改 `progress.md` front matter）。运行 `task.py specs --json`，在上下文区填写 `- 关联 spec：<docs/specs 路径>`；无关联写 `- 关联 spec：无` 并说明原因。
+5. 按风险设定评审等级（安全、鉴权、资金、并发、迁移、协议兼容用 `full`；其它通常用 `single`）：由 `draft` 晋升的条目填完契约后直接运行 `task.py promote <tid> --review-level full|single` 正式切换 `status=todo`；新建或已有 `todo` 条目继续使用 `task.py edit <tid> --review-level full|single`。
+
+### 3. 同一轮内写齐依赖与并发冲突
+
+1. 对照当前所有有效 `todo` 与 `active` task（必要时查看活跃 worktree diff），只写可证实的边：
+    - `depends_on`：必须先获得的行为、接口或产物；
+    - `conflicts_with`：不宜并发的重叠改动面；
+    - 不确定或契约仍粗时明确标注待澄清，不猜边；禁止引用 `draft` / `parked` / `dropped`。
+2. 只用 `task.py edit <tid> --depends-on ... --conflicts-with ...` 写入，绝不手改 front matter。
+
+### 4. 门禁校验与单次提交
+
+1. 对本批每个 `todo` task 运行 `task.py preflight {tid} --creation`；结构、AC、占位符、`0000` 编号或裸 `UNVERIFIED` 为 FAIL；已分类的 `UNVERIFIED-BLOCKING` 可作为 `todo` WARN，但仍不能 `run-begin`。
+2. 运行 `task.py view` 与 `task.py plan` 校验无环与拓扑合法（依赖环、非法引用必须修正）。
+3. 列出本批新建/晋升/淘汰 `tNNNN`、依赖冲突边、`preflight --creation` 结果与 `plan` 建议，询问是否提交；同意后将本批完整产出用一个创建/立项 commit 提交（不混入无关代码）。
 
 ## 边界
 
-- 不实现、不 start、不 finish。
-- 只写本批 task 目录。
-- bug 分析走 `bug-to-pending`；pending 转 task 走 `pending-to-task`。
+- 不修改生产实现代码，不 `run-begin`，不 `finish`。
+- 只写本批目标 task 目录及配套清理/创建产出。
+- 发现经实验证实的长期技术事实，记入 `docs/findings/`（`findings.py new`）。

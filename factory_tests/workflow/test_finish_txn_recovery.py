@@ -30,7 +30,7 @@ class _RollbackInterrupted(Exception):
 
 def _run_finish_in_process(worktree: Path, message: Path, owner: str = OWNER) -> str:
     args = argparse.Namespace(
-        tid="t001", owner_id=owner, message_file=str(message),
+        tid="t0001", owner_id=owner, message_file=str(message),
         repo=ctx.RepoContext.for_root(worktree),
     )
     with pytest.raises(SystemExit) as exc:
@@ -45,7 +45,7 @@ def _seed_leftover_finish_txn(worktree: Path, message: Path):
     before_tree = commit_txn._write_tree_with_index(worktree, None)
     anchor = _git(worktree, "rev-parse", "HEAD").stdout.strip()
     txn = commit_txn.begin(
-        worktree, tid="t001", attempt=1, execution_id="x", branch="t001_alpha",
+        worktree, tid="t0001", attempt=1, execution_id="x", branch="t0001_alpha",
         diff_anchor=anchor, review_scope="x", task_rel=TASK_REL,
         message_file=str(message),
     )
@@ -98,7 +98,7 @@ def test_begin_aborts_when_snapshot_copy_digest_mismatch(
         _begin(txn_repo)
 
     assert (txn_repo / TASK_REL / "progress.md").read_text(encoding="utf-8") == (
-        "---\ntid: t001\n---\nbody\n"
+        "---\ntid: t0001\n---\nbody\n"
     )
     loaded = commit_txn.load(txn_repo)
     assert loaded is not None and loaded["files"] == {}
@@ -112,7 +112,7 @@ def test_rollback_refuses_tampered_snapshot_and_keeps_journal(txn_repo, controll
     txn = _begin(txn_repo)
     task_dir = txn_repo / TASK_REL
     commit_txn.write_file(
-        txn_repo, txn, ctx.PROGRESS_FILE, "---\ntid: t001\n---\nchanged\n"
+        txn_repo, txn, ctx.PROGRESS_FILE, "---\ntid: t0001\n---\nchanged\n"
     )
     snapshot = commit_txn.txn_dir(txn_repo) / commit_txn.FILES_DIR / "progress.md"
     snapshot.write_bytes(snapshot.read_bytes() + b"tampered")
@@ -122,7 +122,7 @@ def test_rollback_refuses_tampered_snapshot_and_keeps_journal(txn_repo, controll
 
     assert commit_txn.load(txn_repo) is not None
     assert (task_dir / "progress.md").read_text(encoding="utf-8") == (
-        "---\ntid: t001\n---\nchanged\n"
+        "---\ntid: t0001\n---\nchanged\n"
     )
 
 
@@ -133,7 +133,7 @@ def test_finish_refuses_rollback_when_snapshot_tampered(git_repo):
     snapshot.write_bytes(snapshot.read_bytes() + b"tampered")
 
     result = _task_cli(
-        worktree, "finish", "t001", "--owner-id", OWNER,
+        worktree, "finish", "t0001", "--owner-id", OWNER,
         "--message-file", str(message),
     )
 
@@ -173,13 +173,13 @@ def test_rollback_interruption_resumes_from_snapshot(git_repo, monkeypatch, fail
         # index 已替换后中断：暂存区先回到事务前，task 目录仍部分未还原。
         assert commit_txn._write_tree_with_index(worktree, None) == before_tree
 
-    state = json.loads(_task_cli(git_repo, "recovery", "t001").stdout)
+    state = json.loads(_task_cli(git_repo, "recovery", "inspect", "t0001").stdout)
     assert state["phase"] == "finish_txn_rollback_safe"
     assert "重跑 finish" in state["action"]
 
     monkeypatch.setattr(commit_txn.shutil, "copy2", real)
     rerun = _task_cli(
-        worktree, "finish", "t001", "--owner-id", "wrong-owner",
+        worktree, "finish", "t0001", "--owner-id", "wrong-owner",
         "--message-file", str(message),
     )
     assert rerun.returncode != 0
@@ -270,11 +270,13 @@ def test_timeout_after_commit_judges_committed_and_does_not_rollback(git_repo, m
     detail = _run_finish_in_process(worktree, message)
 
     assert "提交已产生" in detail and "不回滚" in detail
+    assert "recovery inspect t0001" in detail
+    assert "task.py recovery t0001" not in detail
     assert _git(worktree, "rev-parse", "HEAD").stdout.strip() != anchor
     assert _git(worktree, "rev-list", "--count", f"{anchor}..HEAD").stdout.strip() == "1"
     assert commit_txn.load(worktree) is None
     committed_progress = _git(
-        worktree, "show", "HEAD:docs/tasks/t001_alpha/progress.md"
+        worktree, "show", "HEAD:docs/tasks/t0001_alpha/progress.md"
     ).stdout
     assert 'status: "done"' in committed_progress
 

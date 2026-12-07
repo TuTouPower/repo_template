@@ -133,7 +133,7 @@ def _build_workflow_tasks_seed(seed_dir: Path, tasks: list[tuple[str, str]]) -> 
         shutil.copytree(TASK_TEMPLATE_DIR, seed_dir / ".repo_template" / "docs" / "task_template")
         shutil.copytree(TASK_TEMPLATE_DIR, tasks_dir / "task_template")
 
-        _, body = parse_front_matter(TASK_TEMPLATE_DIR / "progress.md")
+        tpl_fm, body = parse_front_matter(TASK_TEMPLATE_DIR / "progress.md")
         spec_text = valid_spec()
 
         for tid, slug in tasks:
@@ -142,14 +142,22 @@ def _build_workflow_tasks_seed(seed_dir: Path, tasks: list[tuple[str, str]]) -> 
             write_front_matter(
                 task_dir / "progress.md",
                 {
+                    **tpl_fm,
+                    "created_at_source": "",
                     "tid": tid,
                     "slug": slug,
                     "title": slug,
+                    "kind": "entry",
                     "status": "todo",
+                    "delivery_mode": "",
+                    "resolution": "",
                     "branch": "",
                     "worktree": "",
                     "review_level": "full",
                     "diff_anchor": "",
+                    "spec_source_sha": "",
+                    "depends_on": "",
+                    "conflicts_with": "",
                     "note": "",
                 },
                 body,
@@ -177,18 +185,18 @@ def _build_workflow_tasks_seed(seed_dir: Path, tasks: list[tuple[str, str]]) -> 
 
 
 def build_workflow_three_tasks_seed(seed_dir: Path) -> Path:
-    """构建工作流三任务种子仓库 (t001, t002, t003)。"""
+    """构建工作流三任务种子仓库 (t0001, t0002, t0003)。"""
     return _build_workflow_tasks_seed(
         seed_dir,
-        tasks=[("t001", "alpha"), ("t002", "beta"), ("t003", "gamma")],
+        tasks=[("t0001", "alpha"), ("t0002", "beta"), ("t0003", "gamma")],
     )
 
 
 def build_workflow_two_tasks_seed(seed_dir: Path) -> Path:
-    """构建工作流两任务种子仓库 (t001, t002)。"""
+    """构建工作流两任务种子仓库 (t0001, t0002)。"""
     return _build_workflow_tasks_seed(
         seed_dir,
-        tasks=[("t001", "alpha"), ("t002", "beta")],
+        tasks=[("t0001", "alpha"), ("t0002", "beta")],
     )
 
 
@@ -217,7 +225,7 @@ def build_sync_source_seed(seed_dir: Path) -> Path:
         (toolkit / "docs/task_template").mkdir(parents=True)
         (toolkit / "docs/task_template/task.md").write_text("# task\n", encoding="utf-8")
         (toolkit / "docs/task_template/progress.md").write_text(
-            "---\ntid: t000\n---\n## 实施笔记\n无\n", encoding="utf-8"
+            "---\ntid: t0000\n---\n## 实施笔记\n无\n", encoding="utf-8"
         )
         (toolkit / "docs/review_prompts").mkdir(parents=True)
         (toolkit / "docs/review_prompts/general_prompt.txt").write_text(
@@ -263,15 +271,29 @@ def build_full_product_tree_repo(dst: Path) -> Path:
         ignore=shutil.ignore_patterns(".git", ".scratch", "__pycache__", "*.pyc", ".pytest_cache"),
     )
 
-    task_dir = dst / "docs" / "tasks" / "t001_alpha"
+    task_dir = dst / "docs" / "tasks" / "t0001_alpha"
     shutil.copytree(TASK_TEMPLATE_DIR, task_dir)
-    _, body = parse_front_matter(TASK_TEMPLATE_DIR / "progress.md")
+    tpl_fm, body = parse_front_matter(TASK_TEMPLATE_DIR / "progress.md")
     write_front_matter(
         task_dir / "progress.md",
         {
-            "tid": "t001", "slug": "alpha", "title": "alpha", "status": "todo",
-            "branch": "", "worktree": "", "review_level": "full",
-            "diff_anchor": "", "note": "",
+            **tpl_fm,
+            "created_at_source": "",
+            "tid": "t0001",
+            "slug": "alpha",
+            "title": "alpha",
+            "kind": "entry",
+            "status": "todo",
+            "delivery_mode": "",
+            "resolution": "",
+            "branch": "",
+            "worktree": "",
+            "review_level": "full",
+            "diff_anchor": "",
+            "spec_source_sha": "",
+            "depends_on": "",
+            "conflicts_with": "",
+            "note": "",
         },
         body,
     )

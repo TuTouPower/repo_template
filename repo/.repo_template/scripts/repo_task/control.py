@@ -21,35 +21,14 @@ from .attempts import (
     terminal_attempt,
 )
 from .documents import tid_sort_key
-from .git_ops import _git, require_primary_worktree, worktree_paths
+from .git_ops import require_primary_worktree, worktree_paths
 from .integration import _cleanup_worktree, _resolve_integrate_branch, cmd_start
-from .ledger import ledger_append, ledger_read
+from .ledger import ledger_read
 from .locks import control_locked
-from .monitoring import compute_ps_rows, verify_integrate_ready
+from .monitoring import verify_integrate_ready
 from .plan import build_board_model, chain_letter, compute_batch_plan
 from .scheduling import compute_schedule
-from .store import discover_effective_sources, discover_effective_tasks, scan_tasks
-
-
-def cmd_effective_status(args):
-    repo = args.repo
-    """只读输出每个有效 task 的状态与读取来源（worktree / branch / main）。"""
-    require_primary_worktree(repo=repo)
-    entries = discover_effective_sources(repo=repo)
-    rows = [
-        e for e in entries.values()
-        if not getattr(args, "status", None) or e["status"] in args.status
-    ]
-    if not rows:
-        print("(no effective tasks)")
-        return
-    print("| tid    | status    | source  | read_at                           | note |")
-    print("|--------|-----------|---------|-----------------------------------|------|")
-    for e in sorted(rows, key=lambda r: tid_sort_key(r["tid"])):
-        read_at = e["read_at"] or "main"
-        print(
-            f"| {e['tid']:<6} | {e['status']:<8} | {e['source']:<7} | {read_at:<33} | {(e['note'] or '')[:40]} |"
-        )
+from .store import discover_effective_tasks, scan_tasks
 
 
 def cmd_view(args):
@@ -122,7 +101,30 @@ def cmd_view(args):
                     lines.append(f"    {left} ↔ {right}  — {left}: {tasks[left]['title']}")
                 else:
                     lines.append(f"    {left}  {right}")
-        lines.extend(["", f"[已结束] done={len(main_done_set)}  dropped={len(dropped_set)}"])
+        draft_list = sorted(
+            (tid for tid, t in tasks.items() if t["status"] == "draft"),
+            key=tid_sort_key,
+        )
+        parked_list = sorted(
+            (tid for tid, t in tasks.items() if t["status"] == "parked"),
+            key=tid_sort_key,
+        )
+        if draft_list:
+            lines.extend(["", f"[草稿箱] draft {len(draft_list)}"])
+            for tid in draft_list:
+                tag = f" [{tasks[tid].get('kind', 'entry')}]" if tasks[tid].get("kind") == "bug" else ""
+                lines.append(f"  {tid}  {tasks[tid]['title']}{tag}")
+        if parked_list:
+            lines.extend(["", f"[暂搁箱] parked {len(parked_list)}"])
+            for tid in parked_list:
+                lines.append(f"  {tid}  {tasks[tid]['title']}  — {tasks[tid].get('note', '')}")
+
+        direct_done = sum(
+            1 for tid in main_done_set
+            if tasks.get(tid, {}).get("delivery_mode") == "direct"
+        )
+        direct_desc = f"（direct={direct_done}）" if direct_done else ""
+        lines.extend(["", f"[已结束] done={len(main_done_set)}{direct_desc}  dropped={len(dropped_set)}"])
         if unmerged_done:
             lines.append(
                 f"  （{len(unmerged_done)} 个 done 在未合并分支，未入 main："
@@ -285,46 +287,11 @@ def _unbind_statusline(repo: ctx.RepoContext, owner_id: str, tid: str, session_i
         _statusline_diagnostic("解绑", repo, owner_id, tid, str(error))
 
 
-@control_locked
-def cmd_attempt_reserve(args):
-    repo = args.repo
-    require_primary_worktree(repo=repo)
-    _print_json(reserve_attempt(args.tid, args.model, repo=repo))
-
-
-@control_locked
-def cmd_attempt_claim(args):
-    repo = args.repo
-    require_primary_worktree(repo=repo)
-    attempt, execution_id = resolve_identity(
-        args.tid, args.attempt, args.execution_id, repo=repo
-    )
-    claimed = claim_execution(
-        args.tid, attempt, execution_id, args.owner_id, repo=repo,
-        replace_owner=args.replace_owner,
-        confirm_stopped=args.confirm_stopped,
-    )
-    session_id = _resolve_session_id(getattr(args, "session_id", None))
-    if session_id:
-        _bind_statusline(repo, args.owner_id, args.tid, attempt, execution_id, session_id)
-    _print_json(claimed)
-
-
-@control_locked
-def cmd_attempt_terminal(args):
-    repo = args.repo
-    require_primary_worktree(repo=repo)
-    attempt, execution_id = resolve_identity(
-        args.tid, args.attempt, args.execution_id, repo=repo
-    )
-    _print_json(terminal_attempt(args.tid, attempt, execution_id, args.status, repo=repo))
-
-
 def require_report_done_ready(
     tid: str, attempt: int, execution_id: str, *, repo: ctx.RepoContext
 ) -> None:
     """report=done 的门禁：最终提交须带 exact handoff 与同内容的 review PASS 证据。"""
-    suffix = "；先按 recovery 判定（review_repair / review_mismatch）处理后重跑 run-close"
+    suffix = "；先按 recovery inspect 判定（review_repair / review_mismatch）处理后重跑 run-close"
     try:
         verdict, kind, detail = verify_integrate_ready(tid, attempt, execution_id, repo=repo)
     except ctx.TaskDataError as error:
@@ -333,29 +300,8 @@ def require_report_done_ready(
         sys.exit(f"report=done 拒绝：{detail}{suffix}")
 
 
-@control_locked
-def cmd_attempt_report(args):
-    repo = args.repo
-    require_primary_worktree(repo=repo)
-    attempt, execution_id = resolve_identity(
-        args.tid, args.attempt, args.execution_id, repo=repo
-    )
-    if args.status == "done":
-        require_report_done_ready(args.tid, attempt, execution_id, repo=repo)
-    _print_json(report_attempt(
-        args.tid,
-        attempt,
-        execution_id,
-        args.status,
-        sha=args.sha,
-        fail_class=args.fail_class,
-        reason=args.reason,
-        repo=repo,
-    ))
-
-
 def _recovery_hint(tid: str) -> str:
-    return f"运行 `python3 .repo_template/scripts/task.py recovery {tid}` 判定现场"
+    return f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 判定现场"
 
 
 def _require_fresh_run(tid: str, *, repo: ctx.RepoContext) -> None:
@@ -364,6 +310,11 @@ def _require_fresh_run(tid: str, *, repo: ctx.RepoContext) -> None:
     task = discover_effective_tasks(repo=repo).get(tid)
     if task is None:
         sys.exit(f"run-begin 拒绝：{tid} 不存在")
+    if task["status"] in ctx.UNSCHEDULED_STATUSES:
+        sys.exit(
+            f"run-begin 拒绝：{tid} 有效状态为 {task['status']}（草稿/暂搁不可进重装通道）；"
+            f"正式立项请先走 /task-create（promote {tid}），低风险直修请走 /task-fix {tid}"
+        )
     if task["status"] != "todo":
         sys.exit(f"run-begin 拒绝：{tid} 有效状态为 {task['status']}（仅 todo 可新启动）；{hint}，不做隐式恢复")
     if attempts_for_tid(tid, ledger_read(tid=tid, repo=repo)):
@@ -372,6 +323,7 @@ def _require_fresh_run(tid: str, *, repo: ctx.RepoContext) -> None:
     path = (repo.primary_root / rel).resolve()
     if path.exists() or str(path) in worktree_paths(repo=repo):
         sys.exit(f"run-begin 拒绝：worktree {rel} 已存在；{hint}，不做隐式恢复")
+    from .git_ops import _git
     branch = f"{tid}_{task['slug']}"
     if _git(
         ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo
@@ -533,30 +485,3 @@ def cmd_ledger_tail(args):
             if event.get(key):
                 parts.append(f"{key}={event[key]}")
         print(" ".join(parts))
-
-
-def cmd_ps(args):
-    repo = args.repo
-    require_primary_worktree(repo=repo)
-    events = ledger_read(repo=repo)
-    effective = discover_effective_tasks(allow_corrupt=True, repo=repo)
-    main_statuses = {task["tid"]: task["status"] for task in scan_tasks(repo=repo)}
-    rows = compute_ps_rows(events, effective, main_statuses, repo=repo)
-    if not args.all:
-        rows = [row for row in rows if row["state"] not in ctx.TERMINAL_STATUSES]
-    if not rows:
-        print("（无在飞 task；--all 显示已结束）")
-        return
-    headers = [
-        "tid", "attempt", "execution_id", "executor", "model",
-        "state", "note",
-    ]
-    cells = [[str(row.get(key) or "-") for key in headers] for row in rows]
-    # execution_id 32 位 hex 在 ps 表格中截断前 8 位展示；ledger tail 保留全量。
-    for row in cells:
-        if len(row[2]) > 8:
-            row[2] = row[2][:8]
-    widths = [max(len(headers[i]), *(len(row[i]) for row in cells)) for i in range(len(headers))]
-    print("  ".join(headers[i].ljust(widths[i]) for i in range(len(headers))))
-    for row in cells:
-        print("  ".join(row[i].ljust(widths[i]) for i in range(len(headers))))

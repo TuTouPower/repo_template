@@ -23,13 +23,16 @@ def _git(repo, *args):
     )
 
 
-def _write_task(tasks_dir, tid, slug, *, status="todo", depends_on="", conflicts_with=""):
+def _write_task(
+    tasks_dir, tid, slug, *, status="todo", depends_on="", conflicts_with="", kind="entry",
+):
     task_dir = tasks_dir / f"{tid}_{slug}"
     task_dir.mkdir(parents=True)
     write_front_matter(
         task_dir / "progress.md",
         {
-            "tid": tid, "slug": slug, "title": slug, "status": status,
+            "tid": tid, "slug": slug, "title": slug, "kind": kind, "status": status,
+            "delivery_mode": "standard" if status == "done" else "", "resolution": "",
             "branch": "", "worktree": "", "review_level": "full",
             "review_limit": "5", "verify_limit": "5", "diff_anchor": "",
             "depends_on": depends_on, "conflicts_with": conflicts_with, "note": "",
@@ -42,13 +45,14 @@ def _write_task(tasks_dir, tid, slug, *, status="todo", depends_on="", conflicts
 def schedule_repo(tmp_path):
     repo = tmp_path / "repo"
     tasks = repo / "docs/tasks"
-    archive = repo / "docs/archive/tasks"
     template = tasks / "task_template"
     template.mkdir(parents=True)
-    archive.mkdir(parents=True)
     write_front_matter(
         template / "progress.md",
-        {"tid": "t000", "slug": "task_template", "title": "template", "status": "todo"},
+        {
+            "tid": "t0000", "slug": "task_template", "title": "template",
+            "kind": "entry", "status": "draft", "delivery_mode": "", "resolution": "",
+        },
         "# template\n",
     )
     _git(repo, "init", "-b", "main")
@@ -61,8 +65,8 @@ def schedule_repo(tmp_path):
 
 
 def test_dependency_cycle_returns_stable_path():
-    dependencies = {"t001": ["t003"], "t002": [], "t003": ["t005"], "t005": ["t001"]}
-    assert _dependency_cycle(dependencies) == ["t001", "t003", "t005", "t001"]
+    dependencies = {"t0001": ["t0003"], "t0002": [], "t0003": ["t0005"], "t0005": ["t0001"]}
+    assert _dependency_cycle(dependencies) == ["t0001", "t0003", "t0005", "t0001"]
 
 
 def test_dependency_deep_chain_no_recursion_error():
@@ -81,25 +85,25 @@ def test_dependency_deep_chain_no_recursion_error():
 
 
 def test_dependency_controls_readiness(schedule_repo):
-    _write_task(schedule_repo.tasks_dir, "t001", "alpha")
-    _write_task(schedule_repo.tasks_dir, "t002", "beta", depends_on="t001")
+    _write_task(schedule_repo.tasks_dir, "t0001", "alpha")
+    _write_task(schedule_repo.tasks_dir, "t0002", "beta", depends_on="t0001")
     schedule = compute_schedule(repo=schedule_repo)
-    assert schedule["selected"] == ["t001"]
-    assert schedule["waiting_deps"] == [("t001", "t002")]
+    assert schedule["selected"] == ["t0001"]
+    assert schedule["waiting_deps"] == [("t0001", "t0002")]
 
 
 def test_todo_conflict_is_hint_not_tie_break(schedule_repo):
-    _write_task(schedule_repo.tasks_dir, "t001", "alpha", conflicts_with="t002")
-    _write_task(schedule_repo.tasks_dir, "t002", "beta")
+    _write_task(schedule_repo.tasks_dir, "t0001", "alpha", conflicts_with="t0002")
+    _write_task(schedule_repo.tasks_dir, "t0002", "beta")
     schedule = compute_schedule(repo=schedule_repo)
-    assert schedule["selected"] == ["t001", "t002"]
+    assert schedule["selected"] == ["t0001", "t0002"]
     assert schedule["blocked_conflicts"] == []
-    assert schedule["conflicts"]["t002"] == {"t001"}
+    assert schedule["conflicts"]["t0002"] == {"t0001"}
 
 
 def test_active_conflict_blocks_parallel_recommendation(schedule_repo):
-    _write_task(schedule_repo.tasks_dir, "t001", "alpha", status="active", conflicts_with="t002")
-    _write_task(schedule_repo.tasks_dir, "t002", "beta")
+    _write_task(schedule_repo.tasks_dir, "t0001", "alpha", status="active", conflicts_with="t0002")
+    _write_task(schedule_repo.tasks_dir, "t0002", "beta")
     schedule = compute_schedule(repo=schedule_repo)
     assert schedule["selected"] == []
-    assert schedule["blocked_conflicts"] == [("t002", "t001")]
+    assert schedule["blocked_conflicts"] == [("t0002", "t0001")]

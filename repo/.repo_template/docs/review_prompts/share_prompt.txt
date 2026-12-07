@@ -3,7 +3,7 @@
 本报告必须含一行审查范围指纹，格式精确如下（整行照抄，禁止反引号、加粗或列表前缀等 markdown 修饰）：
 reviewed_scope: {review_scope_fingerprint}
 
-指纹按相对 `{diff_anchor}` 的完整 worktree 内容变化计算，包含未跟踪交付文件，绑定 review_level，排除 progress.md 正文 / 处置表 / pending / findings 等流程文件。实施方派审前须对明确的新交付文件执行 `git add -N`，让它们同时出现在 reviewer 的 `git diff` 中。`task.py review-status --task-dir <task_dir>` 重算当前指纹比对：
+指纹按相对 `{diff_anchor}` 的完整 worktree 内容变化计算，包含未跟踪交付文件，绑定 review_level，排除 progress.md 正文 / 处置表 / 纯新增的旁支 draft task / findings 等流程文件。实施方派审前须对明确的新交付文件执行 `git add -N`，让它们同时出现在 reviewer 的 `git diff` 中。`task.py review-status --task-dir <task_dir>` 重算当前指纹比对：
 
 - 报告缺 `reviewed_scope` 行，或指纹与当前不一致 → 判定「审查后又改动，PASS 失效」，overall=INCOMPLETE，须重审。
 - 多轮追加时，`## Round N` 小节内写**本轮** reviewed_scope 行；脚本取全文最后一条与当前比对。
@@ -32,8 +32,8 @@ reviewed_scope: {review_scope_fingerprint}
 
 结论段（`## 结论`）必须含 `### AC 复验方式` 小节，**每条 AC 一行**，格式精确如下（冒号、逗号全角半角均可；`<证据>` / `<原因>` 换成一句话）：
 
-- `- AC-NNN：TICK-VALID，re_verified。<证据>`
-- `- AC-NNN：TICK-VOID，trust_prior。<原因>`
+- `- AC-NNNN：TICK-VALID，re_verified。<证据>`
+- `- AC-NNNN：TICK-VOID，trust_prior。<原因>`
 
 每行由三段组成：
 
@@ -102,7 +102,7 @@ Round N（N≥2）在对应报告文件末尾追加 `## Round N (YYYY-MM-DDThh:m
 
 ### 系统性缺口去重
 
-发现跨 task 的测试基础设施、公共代码、环境或工具链缺口时，先只读运行 `.repo_template/scripts/task.py list`，必要时 `.repo_template/scripts/task.py show <tid>` 查找等价 follow-up。**仅允许** `list` / `show`（只读）；禁止 `add` / `start` / `finish` 等写命令。已有 task 时在结论引用 tid，不重复报告同一 finding；当前 diff 扩大问题或缺口直接影响当前正确性、安全、协议兼容、测试可信度时，仍报告本次新增影响。
+发现跨 task 的测试基础设施、公共代码、环境或工具链缺口时，先只读运行 `.repo_template/scripts/task.py list`，必要时 `.repo_template/scripts/task.py show <tid>` 查找等价 follow-up。**仅允许** `list` / `show`（只读）；禁止 `add` / `edit` / `finish` 等写命令。已有 task 时在结论引用 tid，不重复报告同一 finding；当前 diff 扩大问题或缺口直接影响当前正确性、安全、协议兼容、测试可信度时，仍报告本次新增影响。
 
 reviewer 只建议 follow-up 标题、slug 和阻断性。
 
@@ -141,4 +141,4 @@ reviewer 只建议 follow-up 标题、slug 和阻断性。
 
 ### 风险升级
 
-实际变更涉及鉴权、数据迁移、协议等高风险面而 review_level=single 时，报告 blocking finding，要求实施方通过 review-upgrade 升 full 后重新派审；reviewer 不自行改 front matter。
+实际变更涉及鉴权、数据迁移、协议等高风险面而 review_level=single 时，报告 blocking finding，要求实施方通过 `task.py edit <tid> --review-level full --reason ...` 升 full 后重新派审；reviewer 不自行改 front matter。

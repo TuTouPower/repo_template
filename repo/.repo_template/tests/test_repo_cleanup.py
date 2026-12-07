@@ -511,16 +511,35 @@ def _old(path):
     os.utime(path, (old, old), follow_symlinks=False)
 
 
-def _pending(repo, pid, slug, status, body, *, resolution="", reason=""):
-    target = repo / "docs/pending" / f"{pid}_{slug}.md"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    extra = ""
-    if resolution:
-        extra += f"resolution: {resolution}\n"
-    if reason:
-        extra += f"reason: {reason}\n"
-    target.write_text(f"---\npid: {pid}\nslug: {slug}\nstatus: {status}\n{extra}---\n\n# {pid}\n\n{body}\n", encoding="utf-8")
-    return target
+def _task_ref(repo, tid, slug, status, body, *, kind="entry", delivery_mode="", resolution="", note=""):
+    tdir = repo / "docs/tasks" / f"{tid}_{slug}"
+    tdir.mkdir(parents=True, exist_ok=True)
+    (tdir / "task.md").write_text(f"# Task spec\n\n## 背景\n\n{body}\n", encoding="utf-8")
+    (tdir / "progress.md").write_text(
+        "---\n"
+        f'tid: "{tid}"\n'
+        f'slug: "{slug}"\n'
+        f'title: "{slug}"\n'
+        f'kind: "{kind}"\n'
+        'created_at: ""\n'
+        'created_at_source: ""\n'
+        f'status: "{status}"\n'
+        f'delivery_mode: "{delivery_mode}"\n'
+        f'resolution: "{resolution}"\n'
+        'branch: ""\n'
+        'worktree: ""\n'
+        f'review_level: "{"full" if status in ("todo", "active") or delivery_mode == "standard" else ""}"\n'
+        'review_limit: "5"\n'
+        'verify_limit: "5"\n'
+        'diff_anchor: ""\n'
+        'spec_source_sha: ""\n'
+        'depends_on: ""\n'
+        'conflicts_with: ""\n'
+        f'note: "{note}"\n'
+        "---\n\n# Task 进展\n",
+        encoding="utf-8",
+    )
+    return tdir
 
 
 def _issue(repo, stamp, issue_url=""):
@@ -533,47 +552,56 @@ def _issue(repo, stamp, issue_url=""):
     copy.write_text(front + "# copy\n", encoding="utf-8")
     return full, copy
 
-def test_pending_reference_protects_recent_draft(tmp_path):
+
+@pytest.mark.parametrize("status", ["draft", "parked", "todo", "active"])
+def test_non_terminal_task_reference_protects_recent_scratch(tmp_path, status):
     repo = tmp_path / "repo"
-    target = repo / ".scratch/repro_p001"
+    target = repo / ".scratch/repro_t0001"
     target.mkdir(parents=True)
     (target / "out.txt").write_text("draft\n", encoding="utf-8")
-    _pending(repo, "p001", "fix", "todo", "- 线索：`.scratch/repro_p001`")
+    _task_ref(
+        repo, "t0001", "fix", status, "- 线索：`.scratch/repro_t0001`",
+        note=("暂搁原因" if status == "parked" else ""),
+    )
     init_repo(repo)
 
     result = rc.scan_repository(repo, list(rc.DEFAULT_CATEGORIES), [])
-    assert any(item["path"] == ".scratch/repro_p001" for item in result.protected)
-    assert not any(h["path"].startswith(".scratch/repro_p001") for h in result.hits)
+    assert any(item["path"] == ".scratch/repro_t0001" for item in result.protected)
+    assert not any(h["path"].startswith(".scratch/repro_t0001") for h in result.hits)
     keeps = [item["path"] for item in result.protected]
     rc.apply_delete(repo, result.hits, keeps)
     assert (target / "out.txt").is_file()
 
 
-def test_pending_reference_expires_after_three_days(tmp_path):
+def test_task_reference_expires_after_three_days(tmp_path):
     repo = tmp_path / "repo"
-    target = repo / ".scratch/repro_p001"
+    target = repo / ".scratch/repro_t0001"
     target.mkdir(parents=True)
     (target / "out.txt").write_text("draft\n", encoding="utf-8")
-    _pending(repo, "p001", "fix", "todo", "- 线索：`.scratch/repro_p001`")
+    _task_ref(repo, "t0001", "fix", "draft", "- 线索：`.scratch/repro_t0001`")
     init_repo(repo)
     _old(target)
     _old(target / "out.txt")
 
     result = rc.scan_repository(repo, list(rc.DEFAULT_CATEGORIES), [])
     hits = {h["path"]: h for h in result.hits}
-    assert "超期" in hits[".scratch/repro_p001/out.txt"]["reason"]
+    assert "超期" in hits[".scratch/repro_t0001/out.txt"]["reason"]
     rc.apply_delete(repo, result.hits, [])
     assert not target.exists()
 
 
-def test_closed_pending_reference_no_longer_protects(tmp_path):
+@pytest.mark.parametrize("status,kwargs", [
+    ("done", {"delivery_mode": "direct"}),
+    ("dropped", {"resolution": "obsolete", "note": "已废弃"}),
+])
+def test_terminal_task_reference_no_longer_protects(tmp_path, status, kwargs):
     repo = tmp_path / "repo"
-    target = repo / ".scratch/repro_p001"
+    target = repo / ".scratch/repro_t0001"
     target.mkdir(parents=True)
     (target / "out.txt").write_text("draft\n", encoding="utf-8")
-    _pending(
-        repo, "p001", "fix", "closed", "- 线索：`.scratch/repro_p001`",
-        resolution="resolved", reason="fixed",
+    _task_ref(
+        repo, "t0001", "fix", status, "- 线索：`.scratch/repro_t0001`",
+        **kwargs,
     )
     init_repo(repo)
 
@@ -585,33 +613,33 @@ def test_closed_pending_reference_no_longer_protects(tmp_path):
 
 def test_dir_mtime_old_but_inner_file_new_stays_protected(tmp_path):
     repo = tmp_path / "repo"
-    target = repo / ".scratch/repro_p001"
+    target = repo / ".scratch/repro_t0001"
     target.mkdir(parents=True)
     inner = target / "out.txt"
     inner.write_text("draft\n", encoding="utf-8")
-    _pending(repo, "p001", "fix", "todo", "- 线索：`.scratch/repro_p001`")
+    _task_ref(repo, "t0001", "fix", "draft", "- 线索：`.scratch/repro_t0001`")
     init_repo(repo)
     _old(target)
     os.utime(inner, None)
 
     result = rc.scan_repository(repo, list(rc.DEFAULT_CATEGORIES), [])
-    assert any(item["path"] == ".scratch/repro_p001" for item in result.protected)
+    assert any(item["path"] == ".scratch/repro_t0001" for item in result.protected)
 
 
-def test_corrupt_pending_skips_scratch(tmp_path):
+def test_corrupt_task_skips_scratch(tmp_path):
     repo = tmp_path / "repo"
     (repo / ".scratch/exp").mkdir(parents=True)
     (repo / ".scratch/exp/tmp.txt").write_text("x\n", encoding="utf-8")
     (repo / "scripts").mkdir()
     (repo / "scripts/debug.log").write_text("log\n", encoding="utf-8")
-    _pending(repo, "p001", "fix", "todo", "- 线索：`.scratch/exp`")
-    (repo / "docs/pending/p001_fix.md").write_text(
-        '---\npid: "p001"\n---\n# broken\n', encoding="utf-8"
+    tdir = _task_ref(repo, "t0001", "fix", "draft", "- 线索：`.scratch/exp`")
+    (tdir / "progress.md").write_text(
+        '---\ntid: "t0001"\n---\n# broken\n', encoding="utf-8"
     )
     init_repo(repo)
 
     result = rc.scan_repository(repo, list(rc.DEFAULT_CATEGORIES), [])
-    assert result.scratch_note and "pending 条目损坏" in result.scratch_note
+    assert result.scratch_note and "任务目录损坏" in result.scratch_note
     assert not any(h["path"].startswith(".scratch/") for h in result.hits)
     assert "scripts/debug.log" in {h["path"] for h in result.hits}
 
@@ -732,3 +760,99 @@ def test_node_plan_token_covers_file_contents(tmp_path: Path):
     os.utime(index, ns=(st.st_atime_ns, st.st_mtime_ns))
     after = rc.compute_plan_token(repo, ["node"], [], result)
     assert before != after
+
+
+def _git_cmd(cwd: Path, *args: str) -> str:
+    res = subprocess.run(
+        ["git", *args], cwd=cwd, capture_output=True, text=True,
+        encoding="utf-8", env=get_controlled_git_env(),
+    )
+    assert res.returncode == 0, res.stderr
+    return res.stdout
+
+
+def test_active_worktree_and_unmerged_branch_followup_draft_protects_scratch(tmp_path: Path):
+    """P2 #5：主仓、活跃 worktree 与未合入分支均保护旁支新建 draft 的 .scratch/ 引用，且不复活主干已终态旧快照。"""
+    repo = init_repo(tmp_path / "repo")
+    _task_ref(repo, "t0001", "alpha", "todo", "主任务 alpha")
+    _task_ref(repo, "t0002", "beta", "todo", "旧草稿引用 .scratch/stale_t2.py")
+    _git_cmd(repo, "add", "docs")
+    _git_cmd(repo, "commit", "-m", "seed t0001 and t0002")
+
+    wt = tmp_path / "repo.worktrees/t0001_alpha"
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    _git_cmd(repo, "worktree", "add", "-b", "t0001_alpha", str(wt))
+
+    # worktree 内 t0001 active + 新建纯旁支 draft t0004 引用 .scratch/followup_repro.py
+    t1_prog = wt / "docs/tasks/t0001_alpha/progress.md"
+    t1_prog.write_text(
+        t1_prog.read_text(encoding="utf-8")
+        .replace('status: "todo"', 'status: "active"')
+        .replace('branch: ""', 'branch: "t0001_alpha"'),
+        encoding="utf-8",
+    )
+    _task_ref(wt, "t0004", "followup", "draft", "复现脚本：.scratch/followup_repro.py")
+
+    # 主干上 t0002 已完成（不能被未合并分支/worktree 的旧 todo 快照复活保护）
+    _task_ref(repo, "t0002", "beta", "done", "旧草稿引用 .scratch/stale_t2.py", delivery_mode="standard")
+    _git_cmd(repo, "add", "docs/tasks/t0002_beta")
+    _git_cmd(repo, "commit", "-m", "mark t0002 done on main")
+
+    for base_dir in (repo, wt):
+        (base_dir / ".scratch").mkdir(exist_ok=True)
+        (base_dir / ".scratch/followup_repro.py").write_text("repro\n", encoding="utf-8")
+    (repo / ".scratch/stale_t2.py").write_text("stale\n", encoding="utf-8")
+    (repo / ".scratch/unowned.py").write_text("unowned\n", encoding="utf-8")
+    (wt / ".scratch/wt_unowned.py").write_text("wt unowned\n", encoding="utf-8")
+
+    # 1. 主仓默认分支扫描：保护 worktree 中纯新增 t0004 引用的主仓 .scratch/followup_repro.py
+    refs_main = rc.open_scratch_references(rc.RepoContext.for_root(repo))
+    assert refs_main == {".scratch/followup_repro.py": "t0004"}
+    scan_main = rc.scan_repository(repo, ["scratch"], [])
+    assert scan_main.scratch_note is None
+    assert {item["path"]: item["reason"] for item in scan_main.protected}[".scratch/followup_repro.py"].startswith("主人 t0004")
+    main_hit_paths = {hit["path"] for hit in scan_main.hits}
+    assert {".scratch/stale_t2.py", ".scratch/unowned.py"} <= main_hit_paths
+
+    # 2. 在登记 worktree 内扫描：同样识别并保护 t0004 引用的 .scratch/followup_repro.py
+    refs_wt = rc.open_scratch_references(rc.RepoContext.for_root(wt))
+    assert refs_wt == {".scratch/followup_repro.py": "t0004"}
+    scan_wt = rc.scan_repository(wt, ["scratch"], [])
+    assert scan_wt.scratch_note is None
+    assert any(
+        item["path"] == ".scratch/followup_repro.py" and "主人 t0004" in item["reason"]
+        for item in scan_wt.protected
+    )
+    assert any(hit["path"] == ".scratch/wt_unowned.py" for hit in scan_wt.hits)
+
+    # 3. 模拟 run-close 移除 worktree、仅剩未合入分支 t0001_alpha 时，主仓扫描仍保护 t0004 引用
+    _task_ref(wt, "t0001", "alpha", "done", "主任务 alpha", delivery_mode="standard")
+    _git_cmd(wt, "add", "docs/tasks")
+    _git_cmd(wt, "commit", "-m", "feat(t0001): finish with followup draft")
+    _git_cmd(repo, "worktree", "remove", "--force", str(wt))
+
+    refs_branch = rc.open_scratch_references(rc.RepoContext.for_root(repo))
+    assert refs_branch == {".scratch/followup_repro.py": "t0004"}
+    scan_after_close = rc.scan_repository(repo, ["scratch"], [])
+    assert any(
+        item["path"] == ".scratch/followup_repro.py" and "主人 t0004" in item["reason"]
+        for item in scan_after_close.protected
+    )
+
+
+def test_open_scratch_references_still_rejects_feature_branch_in_primary(tmp_path: Path):
+    """主仓非默认分支（非登记 task worktree）仍拒绝扫描，防止误删 .scratch/。"""
+    repo = init_repo(tmp_path / "repo")
+    _task_ref(repo, "t0001", "alpha", "todo", "引用 .scratch/wip.py")
+    _git_cmd(repo, "add", "docs")
+    _git_cmd(repo, "commit", "-m", "seed t0001")
+    (repo / ".scratch").mkdir(exist_ok=True)
+    (repo / ".scratch/wip.py").write_text("wip\n", encoding="utf-8")
+    _git_cmd(repo, "checkout", "-b", "feature/other")
+
+    with pytest.raises(rc.TaskDataError, match="主仓默认分支或登记 task worktree"):
+        rc.open_scratch_references(rc.RepoContext.for_root(repo))
+    result = rc.scan_repository(repo, ["scratch"], [])
+    assert result.scratch_note is not None
+    assert not result.hits
+    assert (repo / ".scratch/wip.py").exists()

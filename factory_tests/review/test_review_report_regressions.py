@@ -35,34 +35,34 @@ SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
     "<!-- s999 -->\n`d001 = date()`",
 ])
 def test_finish_ignores_non_references_and_fenced_examples(git_repo, snippet):
-    begun = _task_cli(git_repo, "run-begin", "t001", "--owner-id", "owner-a")
+    begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "owner-a")
     assert begun.returncode == 0, begun.stderr
-    worktree = _worktree(git_repo, "t001")
-    spec = worktree / "docs/tasks/t001_alpha/task.md"
+    worktree = _worktree(git_repo, "t0001")
+    spec = worktree / "docs/tasks/t0001_alpha/task.md"
     spec.write_text(spec.read_text() + "\n" + snippet + "\n", encoding="utf-8")
-    message = prepare_finish(worktree, "t001", "alpha")
-    result = finish_cli(worktree, "t001", "owner-a", message)
+    message = prepare_finish(worktree, "t0001", "alpha")
+    result = finish_cli(worktree, "t0001", "owner-a", message)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def _spike(root, decision="- 决定：是", followup="- 后续 task：t001"):
-    directory = root / "docs/spikes/s001_probe"
+def _spike(root, decision="- 决定：是", followup="- 后续 task：t0001"):
+    directory = root / "docs/spikes/s0001_probe"
     directory.mkdir(parents=True)
-    finding = root / "docs/findings/d001_verified.md"
+    finding = root / "docs/findings/d0001_verified.md"
     finding.parent.mkdir(parents=True)
     finding.write_text("# Verified\n", encoding="utf-8")
     report = directory / "report.md"
     report.write_text(
-        "---\nsid: \"s001\"\nslug: \"probe\"\nstatus: \"completed\"\n---\n"
+        "---\nsid: \"s0001\"\nslug: \"probe\"\nstatus: \"completed\"\n---\n"
         "## 结论\n已验证。\n## 是否采纳\n" + decision + "\n" + followup +
-        "\n## 关联 findings\n- `d001`\n\n```python\nd1 = date()\nd999 = date()\n```\n",
+        "\n## 关联 findings\n- `d0001`\n\n```python\nd1 = date()\nd999 = date()\n```\n",
         encoding="utf-8",
     )
     return directory
 
 
 @pytest.mark.parametrize("decision", ["- 决定：是", "- 决定： 是", "- 决定: 是", "- 决定 :\t否", "* 决定: 否"])
-@pytest.mark.parametrize("followup", ["- 后续 task： t001", "- 后续 task: `t001`", "- 无需后续理由: 已验证无需修改"])
+@pytest.mark.parametrize("followup", ["- 后续 task： t0001", "- 后续 task: `t0001`", "- 无需后续理由: 已验证无需修改"])
 def test_spike_accepts_markdown_field_spacing_without_scanning_code(tmp_path, decision, followup):
     directory = _spike(tmp_path, decision, followup)
     validate_spike(tmp_path, directory)
@@ -71,51 +71,51 @@ def test_spike_accepts_markdown_field_spacing_without_scanning_code(tmp_path, de
 def test_missing_real_finding_and_spike_references_still_block(tmp_path):
     directory = _spike(tmp_path)
     report = directory / "report.md"
-    report.write_text(report.read_text().replace("`d001`", "`d003`"), encoding="utf-8")
+    report.write_text(report.read_text().replace("`d0001`", "`d0003`"), encoding="utf-8")
     with pytest.raises(ValueError, match="findings"):
         validate_spike(tmp_path, directory)
 
 
 def test_finish_does_not_require_unrelated_historical_task_directories(git_repo):
-    begun = _task_cli(git_repo, "run-begin", "t001", "--owner-id", "owner-a")
+    begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "owner-a")
     assert begun.returncode == 0, begun.stderr
-    worktree = _worktree(git_repo, "t001")
+    worktree = _worktree(git_repo, "t0001")
 
     def write_specs(root):
         (root / "docs/specs").mkdir()
         (root / "docs/specs/feature.md").write_text(
-            "---\nslug: feature\nstatus: active\ntasks: [t001, t998]\n---\n\n# Current feature\n",
+            "---\nslug: feature\nstatus: active\ntasks: [t0001, t0998]\n---\n\n# Current feature\n",
             encoding="utf-8",
         )
         (root / "docs/specs/old.md").write_text(
-            "---\nslug: old\nstatus: retired\ntasks: [t999]\n---\n\n# Historical feature\n",
+            "---\nslug: old\nstatus: retired\ntasks: [t0999]\n---\n\n# Historical feature\n",
             encoding="utf-8",
         )
 
-    message = prepare_finish(worktree, "t001", "alpha", mutate=write_specs)
-    result = finish_cli(worktree, "t001", "owner-a", message)
+    message = prepare_finish(worktree, "t0001", "alpha", mutate=write_specs)
+    result = finish_cli(worktree, "t0001", "owner-a", message)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_historical_missing_spec_does_not_block_current_finish(git_repo):
-    begun = _task_cli(git_repo, "run-begin", "t001", "--owner-id", "owner-a")
+    begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "owner-a")
     assert begun.returncode == 0, begun.stderr
-    worktree = _worktree(git_repo, "t001")
+    worktree = _worktree(git_repo, "t0001")
 
     def write_specs(root):
         (root / "docs/specs").mkdir()
         (root / "docs/specs/feature.md").write_text(
-            "---\nslug: feature\nstatus: active\ntasks: [t001]\n---\n\n# Current feature\n",
+            "---\nslug: feature\nstatus: active\ntasks: [t0001]\n---\n\n# Current feature\n",
             encoding="utf-8",
         )
 
-    message = prepare_finish(worktree, "t001", "alpha", mutate=write_specs)
-    result = finish_cli(worktree, "t001", "owner-a", message)
+    message = prepare_finish(worktree, "t0001", "alpha", mutate=write_specs)
+    result = finish_cli(worktree, "t0001", "owner-a", message)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_current_task_spec_reference_remains_a_hard_gate(git_repo):
-    directory = git_repo / "docs/tasks/t001_alpha"
+    directory = git_repo / "docs/tasks/t0001_alpha"
     progress = directory / "progress.md"
     progress.write_text(
         "\n".join(
@@ -125,7 +125,7 @@ def test_current_task_spec_reference_remains_a_hard_gate(git_repo):
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="未进入任何 active spec"):
-        check_finalization(git_repo, "t001", directory)
+        check_finalization(git_repo, "t0001", directory)
 
 
 def test_control_lock_is_reentrant_in_one_thread_without_child_hang(git_repo):
@@ -178,7 +178,7 @@ def test_sync_validation_child_fails_fast_instead_of_waiting_for_parent_lock(git
     monkeypatch.setattr(ctx, "CONSUMER_TEST_TIMEOUT", 5)
     with git_common_lock(git_repo, CONTROL_LOCK_NAME):
         assert not _run_tests(git_repo)
-    assert not list((git_repo / "docs/tasks").glob("t004_*"))
+    assert not list((git_repo / "docs/tasks").glob("t0004_*"))
 
 
 def test_sync_validation_can_test_mutating_cli_in_an_isolated_repository(git_repo, monkeypatch):
@@ -190,28 +190,34 @@ def test_sync_validation_can_test_mutating_cli_in_an_isolated_repository(git_rep
     monkeypatch.setattr(ctx, "CONSUMER_TEST_TIMEOUT", 10)
     with git_common_lock(git_repo, CONTROL_LOCK_NAME):
         assert _run_tests(git_repo)
-    assert list((isolated / "docs/tasks").glob("t004_isolated"))
-    assert not list((git_repo / "docs/tasks").glob("t004_*"))
+    assert list((isolated / "docs/tasks").glob("t0004_isolated"))
+    assert not list((git_repo / "docs/tasks").glob("t0004_*"))
 
 
 def test_ledger_rollback_cannot_overwrite_a_newer_execution_receipt(git_repo):
-    assert _task_cli(git_repo, "start", "t001").returncode == 0
-    first = _reserve(git_repo, "t001")
-    for identity in (first,):
-        assert _task_cli(git_repo, "attempt", "terminal", "t001", *_identity_args(identity), "--status", "stopped").returncode == 0
-        assert _task_cli(git_repo, "attempt", "report", "t001", *_identity_args(identity), "--status", "blocked", "--reason", "external condition").returncode == 0
+    import argparse
+    from repo_task import attempts, context as rctx, integration
+
+    repo_ctx = rctx.RepoContext.for_root(git_repo)
+    integration.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
+    first = attempts.reserve_attempt("t0001", repo=repo_ctx)
+    attempts.terminal_attempt("t0001", first["attempt"], first["execution_id"], "stopped", repo=repo_ctx)
+    attempts.report_attempt(
+        "t0001", first["attempt"], first["execution_id"], "blocked",
+        reason="external condition", repo=repo_ctx,
+    )
     ledger = state_file(git_repo, "ledger.jsonl")
     old_ledger = ledger.read_bytes()
-    second = _reserve(git_repo, "t001")
+    second = attempts.reserve_attempt("t0001", repo=repo_ctx)
     assert second["attempt"] > first["attempt"]
-    receipt = worktree_state_file(_worktree(git_repo, "t001"), "repo-task-execution.json")
+    receipt = worktree_state_file(_worktree(git_repo, "t0001"), "repo-task-execution.json")
     newer_receipt = receipt.read_bytes()
     ledger.write_bytes(old_ledger)
-    result = _task_cli(git_repo, "attempt", "reserve", "t001")
-    assert result.returncode != 0 and "identity 不一致" in result.stderr
+    with pytest.raises(rctx.TaskDataError, match="identity 不一致"):
+        attempts.reserve_attempt("t0001", repo=repo_ctx)
     assert ledger.read_bytes() == old_ledger
     assert receipt.read_bytes() == newer_receipt
-    state = _task_cli(git_repo, "recovery", "t001")
+    state = _task_cli(git_repo, "recovery", "inspect", "t0001")
     assert json.loads(state.stdout)["phase"] == "runtime_mismatch"
 
 

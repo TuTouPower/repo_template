@@ -33,6 +33,8 @@ CATEGORIES = (
     "blocked_deps",
     "blocked_conflict",
     "todo",
+    "draft",
+    "parked",
     "done",
     "dropped",
 )
@@ -91,6 +93,8 @@ def classify_node(
     if not task:
         return "todo"
     status = task["status"]
+    if status in ctx.UNSCHEDULED_STATUSES:
+        return status
     if status == "active":
         return "active"
     if status in ctx.TERMINAL_STATUSES:
@@ -119,7 +123,10 @@ def build_board_model(schedule: dict | None = None, *, repo) -> dict:
         nodes.append({
             "id": tid,
             "title": task.get("title") or tid,
+            "kind": task.get("kind") or ctx.DEFAULT_TASK_KIND,
             "status": task["status"],
+            "delivery_mode": task.get("delivery_mode") or "",
+            "resolution": task.get("resolution") or "",
             "category": classify_node(
                 tid, tasks, schedule,
                 waiting_tids=waiting_tids, blocked_tids=blocked_tids,
@@ -484,7 +491,7 @@ def compute_queue_topology(
     """按分链结果为每个成员选 base：链首用默认分支，其后用同链紧邻前一成员的分支。
 
     返回 {members, queue_chains}：members 按队列顺序给出 taskId / chain（1 起的分量编号）
-    / base{tid, branch}；queue_chains 给出各链成员与链尾（合并阶段 integrate-chain 的参数）。
+    / base{tid, branch}；queue_chains 给出各链成员与链尾（合并阶段 integrate 的参数）。
     队列中依赖排在依赖者之后时拒绝。
     """
     position = {tid: index for index, tid in enumerate(queue)}
@@ -749,7 +756,7 @@ def format_plan_text(plan: dict, *, copy_only: bool = False) -> str:
                 lines.append(f"  链{item['chain']}: integrate {item['tail']}")
             else:
                 lines.append(
-                    f"  链{item['chain']}: integrate-chain {item['tail']}"
+                    f"  链{item['chain']}: integrate {item['tail']}"
                     f"  ({' -> '.join(item['taskIds'])})"
                 )
         lines.append("")
@@ -776,8 +783,8 @@ def format_plan_text(plan: dict, *, copy_only: bool = False) -> str:
             )
             if row.get("join"):
                 lines.append(
-                    "    注：分叉汇流时 start 须 --base 指向最后完成的前置分支；"
-                    "其余前置宜先 integrate-chain 合主干"
+                    "    注：分叉汇流时 run-begin 须 --base 指向最后完成的前置分支；"
+                    "其余前置宜先 integrate 合主干"
                 )
         lines.append("")
 

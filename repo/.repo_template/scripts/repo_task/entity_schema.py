@@ -3,9 +3,9 @@
 schema 是消费方读取实体身份与创建时间的机器契约：
 - `identity_files`：定义实体身份的文件（相对条目根）；其余附属文件不参与身份判断。
 - `metadata_file`：承载 front matter（含 `created_at`）的文件。
-- `{entry}`：规范条目名（`pNNN_slug` / `dNNN_slug` / `sNNN_slug` 等索引前缀加 slug）。
+- `{entry}`：规范条目名（`dNNNN_slug` / `sNNNN_slug` 等索引前缀加 slug）。
 
-版本 1 只有标记、没有实体声明，识别为待迁移旧版而非损坏。
+版本 1 与版本 2（含独立 pending 实体）识别为待迁移旧版而非损坏。
 """
 import copy
 import json
@@ -14,8 +14,22 @@ from pathlib import Path
 from .context import TaskDataError
 
 SCHEMA_PATH = ".repo_template/entity_schema.json"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 ENTITY_SPECS = {
+    "task": {
+        "identity_files": ["progress.md", "task.md"],
+        "metadata_file": "progress.md",
+    },
+    "spike": {
+        "identity_files": ["report.md"],
+        "metadata_file": "report.md",
+    },
+    "finding": {
+        "identity_files": ["{entry}.md"],
+        "metadata_file": "{entry}.md",
+    },
+}
+V2_ENTITY_SPECS = {
     "task": {
         "identity_files": ["progress.md", "task.md"],
         "metadata_file": "progress.md",
@@ -34,6 +48,7 @@ ENTITY_SPECS = {
     },
 }
 LEGACY_SCHEMA_VERSION = 1
+V2_SCHEMA_VERSION = 2
 
 
 def schema_document() -> dict:
@@ -42,7 +57,7 @@ def schema_document() -> dict:
 
 
 def classify_schema(data, *, source: str) -> bool:
-    """返回是否当前版本；可识别的旧版返回 False；其余结构非法抛 TaskDataError。"""
+    """返回是否当前版本；可识别的旧版（v1 / v2）返回 False；其余结构非法抛 TaskDataError。"""
     if (
         isinstance(data, dict)
         and set(data) == {"version"}
@@ -52,6 +67,15 @@ def classify_schema(data, *, source: str) -> bool:
         return False
     if not isinstance(data, dict) or set(data) != {"version", "entities"}:
         raise TaskDataError(f"不支持的实体 schema：{source} = {data!r}")
+    if type(data["version"]) is int and data["version"] == V2_SCHEMA_VERSION:
+        entities = data["entities"]
+        if (
+            isinstance(entities, dict)
+            and set(entities) == set(V2_ENTITY_SPECS)
+            and all(entities[name] == spec for name, spec in V2_ENTITY_SPECS.items())
+        ):
+            return False
+        raise TaskDataError(f"不支持的旧版 v2 实体 schema 结构：{source} = {data!r}")
     if type(data["version"]) is not int or data["version"] != SCHEMA_VERSION:
         raise TaskDataError(
             f"不支持的实体 schema 版本：{source} = {data['version']!r}"

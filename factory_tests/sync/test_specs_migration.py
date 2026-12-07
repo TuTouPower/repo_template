@@ -69,7 +69,7 @@ def test_only_slug_uses_index_tasks(consumer):
     reports = migrate_specs_layout(sync, write=True)
     specs = {spec["slug"]: spec for spec in load_specs(consumer)}
     assert specs["feature"]["status"] == "active"
-    assert specs["feature"]["tasks"] == ["t001", "t002"]
+    assert specs["feature"]["tasks"] == ["t0001", "t0002"]
     assert specs["feature"]["body"].strip() == "# Feature"
     assert any("docs/specs/feature.md -> front matter" in line for line in reports)
 
@@ -84,7 +84,7 @@ def test_slug_plus_tid_drops_extra_field_and_reports(consumer):
     reports = migrate_specs_layout(sync, write=True)
     specs = {spec["slug"]: spec for spec in load_specs(consumer)}
     assert specs["feature"]["status"] == "active"
-    assert specs["feature"]["tasks"] == ["t001"]
+    assert specs["feature"]["tasks"] == ["t0001"]
     assert not (consumer / "docs/specs_index.md").exists()
     assert any("丢弃多余字段" in line and "tid=t001" in line for line in reports)
 
@@ -99,7 +99,7 @@ def test_full_front_matter_matching_index(consumer):
     migrate_specs_layout(sync, write=True)
     specs = {spec["slug"]: spec for spec in load_specs(consumer)}
     assert specs["feature"]["status"] == "active"
-    assert specs["feature"]["tasks"] == ["t001", "t002"]
+    assert specs["feature"]["tasks"] == ["t0001", "t0002"]
     assert specs["feature"]["body"].strip() == "# Feature"
 
 
@@ -126,8 +126,8 @@ def test_full_front_matter_without_index_row_keeps_tasks(consumer):
     reports = migrate_specs_layout(sync, write=True)
     specs = {spec["slug"]: spec for spec in load_specs(consumer)}
     assert specs["feature"]["status"] == "active"
-    assert specs["feature"]["tasks"] == ["t003"]
-    assert any("无索引行，沿用 front matter tasks: [t003]" in line for line in reports)
+    assert specs["feature"]["tasks"] == ["t0003"]
+    assert any("无索引行，沿用 front matter tasks: [t0003]" in line for line in reports)
 
 
 def test_slug_mismatch_aborts_without_writes(consumer):
@@ -168,7 +168,7 @@ def test_archive_front_matter_forces_retired_and_drops_extra_field(consumer):
     reports = migrate_specs_layout(sync, write=True)
     specs = {spec["slug"]: spec for spec in load_specs(consumer)}
     assert specs["old"]["status"] == "retired"
-    assert specs["old"]["tasks"] == ["t002"]
+    assert specs["old"]["tasks"] == ["t0002"]
     assert not (consumer / "docs/archive/specs").exists()
     assert any("由 active 改为 retired" in line for line in reports)
     assert any("丢弃多余字段" in line and "tid=t002" in line for line in reports)
@@ -281,7 +281,7 @@ def test_status_detects_extra_front_matter_field(consumer):
 def test_status_empty_and_zero_write_for_canonical_spec(consumer):
     _write_spec(
         consumer, "feature.md",
-        render_spec_text("feature", "active", ["t001"], "# Feature\n"),
+        render_spec_text("feature", "active", ["t0001"], "# Feature\n"),
     )
     sync = ctx.SyncContext.for_consumer(consumer)
     assert specs_migration_status(sync) == []

@@ -323,7 +323,7 @@ def resolve_start_base(
     if registered:
         raise ctx.TaskDataError(
             f"--base {base_branch!r} 仍登记 worktree：{', '.join(registered)}；"
-            "先 cleanup-worktree"
+            "先 run-close 或清理 worktree"
         )
     return base_branch, base_sha
 

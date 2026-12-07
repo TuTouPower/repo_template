@@ -97,6 +97,9 @@ html.dark .pill.runnable { color: #6ee7b7; }
 html.dark .pill.blocked_deps { color: #fdba74; }
 .pill.blocked_conflict { border-color: #ef4444; color: #b91c1c; }
 html.dark .pill.blocked_conflict { color: #fca5a5; }
+.pill.draft { border-color: #93c5fd; color: #1e40af; }
+html.dark .pill.draft { color: #93c5fd; border-color: #3b82f6; }
+.pill.parked { opacity: 0.85; }
 .pill.done, .pill.dropped { opacity: 0.75; }
 
 .pulse-dot { position: relative; width: 8px; height: 8px; }

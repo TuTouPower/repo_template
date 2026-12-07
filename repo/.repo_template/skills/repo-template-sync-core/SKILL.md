@@ -17,7 +17,7 @@ metadata:
 
 ## 流程
 
-1. **核验**：来源 clean、固定 SHA 与输入相符。读取本机 state、共享 policy 与可移植 manifest；无 state 时 `--source` 提供临时身份，不提前 init。工作区与暂存区必须完全干净（含未跟踪文件，忽略文件除外）；检查所有登记 worktree 与未结束同步/图事务，存在则先收尾。
+1. **核验**：来源 clean、固定 SHA 与输入相符。读取本机 state、共享 policy 与可移植 manifest；无 state 时 `--source` 提供临时身份，不提前 init。工作区与暂存区必须完全干净（含未跟踪文件，忽略文件除外）；检查所有登记 worktree、未合入 task 分支与未结束同步/遗留图事务，存在则先收尾。
 2. **预览**：status、plan 列出迁移明细。数据阻断项只报告并给修复方案；用户批准后修复，修复再单独批准并提交，然后同步。明确硬同步、共享裁定、保护项和删除候选。确认 `testing.md` 项目验证策略已选定；模板默认未确认不得作为业务绿灯。旧版各门禁章节存在多个 bash/sh 块时，先按 `sync.md`「testing.md 单块门禁迁移」人工收敛，再 apply；同步不会覆盖该消费仓自有文件。
 3. **裁定**：工具链/入口按模板；gitignore、prettierignore、MCP 做安全合并；宿主 settings 只合明确无 secret 片段。AGENTS 项目区原样保留，模板区整块替换；缺少两区标记时由 apply 内置迁移。
 4. **apply**：再次确认工作区全净。迁移与模板同步只开一个事务。运行 `apply --expected-commit {来源完整SHA}`，带完整 `--decision`。不得跳过模板契约测试。保留 `testing.md` 存在性、项目策略配置和命令格式检查，但不执行消费仓 doctor/test/blackbox。正式写盘从该 commit 的 Git archive 快照读取，源工作区后续变化不影响本次 apply。失败后按下一步核对回滚状态，不据退出码假定现场已恢复。

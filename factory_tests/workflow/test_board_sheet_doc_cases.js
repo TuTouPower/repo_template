@@ -28,7 +28,7 @@ function extractFunction(text, name) {
 const fnSrc = extractFunction(src, 'renderSheetDoc');
 
 function makeEnv() {
-  const vars = { selectedId: 't001', activeTab: 'task' };
+  const vars = { selectedId: 't0001', activeTab: 'task' };
   const body = {
     children: [],
     set textContent(v) { if (v === '') this.children = []; },
@@ -37,7 +37,7 @@ function makeEnv() {
   };
   const pending = [];
   const sandbox = {
-    nodes: new Map([['t001', { id: 't001' }], ['t002', { id: 't002' }]]),
+    nodes: new Map([['t0001', { id: 't0001' }], ['t0002', { id: 't0002' }]]),
     state: { get selectedId() { return vars.selectedId; } },
     sheetDocCache: {},
     sheetDocRequestSeq: 0,
@@ -91,7 +91,7 @@ async function successOutOfOrder() {
   const env = makeEnv();
   env.renderSheetDoc('task');
   assert.strictEqual(env.pending.length, 1, '任务 A 应发起一次文档请求');
-  env.vars.selectedId = 't002';
+  env.vars.selectedId = 't0002';
   env.renderSheetDoc('task');
   assert.strictEqual(env.pending.length, 2, '任务 B 应发起一次文档请求');
 
@@ -110,7 +110,7 @@ async function failureAfterOpeningAnotherTask() {
   const env = makeEnv();
   env.renderSheetDoc('task');
   assert.strictEqual(env.pending.length, 1, 'A 应发起一次文档请求');
-  env.vars.selectedId = 't002';
+  env.vars.selectedId = 't0002';
   env.vars.activeTab = 'detail';
   env.body.children = [{ tag: 'div', text: 'DETAIL-B' }];
   fail(env, 0, 'A 请求失败');

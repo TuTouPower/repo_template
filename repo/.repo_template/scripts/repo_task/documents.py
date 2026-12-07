@@ -411,7 +411,7 @@ def _extract_markdown_section(text: str, level: int, title: str) -> str | None:
         return None
     return "\n".join(lines[start:])
 
-AC_ID_RE = re.compile(r"AC-\d{3}")
+AC_ID_RE = re.compile(rf"AC-{ctx.CANONICAL_4DIGIT_RE}(?![0-9])")
 H2_HEADING_RE = re.compile(r"^##[ \t]+(.+?)[ \t]*$")
 
 # 缩进代码块：行首 4 空格或制表符（CommonMark 规则）。fence 统一后只识别 0-3
@@ -459,7 +459,7 @@ def _strip_code_blocks(text: str) -> str:
     用于 AC/验收标准提取。
 
     fenced 示例早有跳过先例（Issue #31）；缩进代码块同理：示例里的
-    `- [x] AC-001` 不得被算作真实勾选。段落续行误伤属保守取舍：
+    `- [x] AC-0001` 不得被算作真实勾选。段落续行误伤属保守取舍：
     真实 AC 条目一律顶格（0 缩进），模板从不缩进 AC 行。
     """
     lines = []
@@ -474,7 +474,7 @@ def _strip_code_blocks(text: str) -> str:
 
 
 def extract_ac_ids(spec_text: str) -> list[str]:
-    """从 spec 验收标准节提取 AC-NNN 编号，按出现顺序去重。跳过代码块示例（Issue #31）。"""
+    """从 spec 验收标准节提取 AC-NNNN 编号，按出现顺序去重。跳过代码块示例（Issue #31）。"""
     acceptance = _extract_markdown_section(spec_text, 3, "验收标准")
     if not acceptance:
         return []
@@ -488,7 +488,7 @@ def extract_ac_ids(spec_text: str) -> list[str]:
 
 
 def extract_ac_statuses(spec_text: str) -> list[tuple[str, bool]]:
-    """从 task.md(spec) 验收标准节提取 (AC-NNN, is_checked) 列表。
+    """从 task.md(spec) 验收标准节提取 (AC-NNNN, is_checked) 列表。
 
     跳过代码块示例（Issue #31）。按行扫描 `- [ ]` 或 `- [x]` / `- [X]`。
     """
@@ -499,7 +499,10 @@ def extract_ac_statuses(spec_text: str) -> list[tuple[str, bool]]:
     results: list[tuple[str, bool]] = []
     seen: set[str] = set()
     for line in cleaned.splitlines():
-        match = re.match(r"^\s*-\s*\[([ xX])\]\s*(?:\[deploy\]\s*)?(AC-\d{3})", line)
+        match = re.match(
+            rf"^\s*-\s*\[([ xX])\]\s*(?:\[deploy\]\s*)?(AC-{ctx.CANONICAL_4DIGIT_RE})(?![0-9])",
+            line,
+        )
         if match:
             box = match.group(1)
             ac_id = match.group(2)
@@ -530,6 +533,162 @@ def _extract_guide_blocks(text: str) -> list[str]:
             elif stripped:
                 current.append(stripped)
     return blocks
+
+
+_TEMPLATE_EXAMPLE_ROW_RE = re.compile(r"^\|[ \t]*t0000_code_f0000[ \t]*\|")
+
+
+def draft_task_md(kind: str) -> str:
+    """生成轻量草稿态 task.md（仅含 # Task spec + ## 背景，严格为正式契约的前缀）。"""
+    if kind == "bug":
+        return (
+            "# Task spec\n\n"
+            "## 背景\n\n"
+            "- 现象：{发生什么预期外行为}\n"
+            "- 影响：{受影响的功能和范围；含已确认同类位点并集}\n"
+            "- 根因：{可验证机制与分类；已确认同类位点清单或「已扫无同类」}\n"
+            "- 测试缺口：{现有测试为何漏过、应补哪层验证；须覆盖各已确认位点}\n"
+            "- 线索：{`.scratch/` 最小复现路径；无则写「无」}\n"
+        )
+    if kind == "entry":
+        return (
+            "# Task spec\n\n"
+            "## 背景\n\n"
+            "- 来源：{用户提出 / t0000 遗留 / 技术债自查}\n"
+            "- 内容：{要做什么、为什么值得做、当前背景}\n"
+        )
+    raise ctx.TaskDataError(f"未知 task kind：{kind!r}（期望 {ctx.TASK_KINDS}）")
+
+
+def has_contract_section(spec_text: str) -> bool:
+    """判断 task.md 是否已包含正式 ## 契约区 标题（围栏外）。"""
+    return (2, "契约区") in _markdown_headings(spec_text)
+
+
+def append_contract_skeleton(spec_text: str, *, repo: ctx.RepoContext) -> str:
+    """原位保留草稿 task.md 全部 ## 背景，追加标准 ## 契约区 与 ## 上下文区骨架。"""
+    if has_contract_section(spec_text):
+        raise ctx.TaskDataError("task.md 已包含「## 契约区」，无需重复追加骨架")
+    missing_draft = _missing_heading_sequence(spec_text, ctx.DRAFT_SPEC_REQUIRED_HEADINGS)
+    if missing_draft:
+        raise ctx.TaskDataError(
+            "task.md 缺草稿必需标题，无法追加契约骨架：" + "、".join(missing_draft)
+        )
+    template_path = repo.template_dir / "task.md"
+    if not template_path.is_file():
+        raise ctx.TaskDataError(f"缺 task 模板：{repo.rel(template_path)}")
+    template_lines = template_path.read_text(encoding="utf-8").splitlines()
+    contract_idx = None
+    fence = ctx.FenceState()
+    for idx, line in enumerate(template_lines):
+        if fence.feed(line):
+            continue
+        heading = ctx.HEADING_RE.fullmatch(line)
+        if heading and len(heading.group(1)) == 2 and heading.group(2).strip() == "契约区":
+            contract_idx = idx
+            break
+    if contract_idx is None:
+        raise ctx.TaskDataError(f"task 模板 {repo.rel(template_path)} 缺「## 契约区」")
+    skeleton = "\n".join(template_lines[contract_idx:]).strip()
+    return spec_text.rstrip() + "\n\n" + skeleton + "\n"
+
+
+def _progress_lines_for_placeholder_scan(task_body: str) -> list[str]:
+    """过滤 progress.md 中模板自带的 t0000_code_f0000 示例表行后再扫占位符。"""
+    lines = []
+    for line in _visible_markdown_lines(task_body):
+        if _TEMPLATE_EXAMPLE_ROW_RE.match(line.strip()):
+            continue
+        lines.append(line)
+    return lines
+
+
+def _check_progress_structure(
+    task_body: str,
+    *,
+    allow_template_placeholders: bool,
+    problems: list[str],
+) -> None:
+    missing_task_headings = _missing_heading_sequence(task_body, ctx.PROGRESS_REQUIRED_HEADINGS)
+    if missing_task_headings:
+        problems.append(
+            f"{ctx.PROGRESS_FILE} 缺必需标题、标题层级错误或顺序错误："
+            + "、".join(missing_task_headings)
+        )
+
+    visible_task_lines = {line.strip() for line in _visible_markdown_lines(task_body)}
+    missing_guidance = [
+        line for line in ctx.IMPLEMENTATION_NOTE_GUIDANCE if line not in visible_task_lines
+    ]
+    if missing_guidance:
+        problems.append(f"{ctx.PROGRESS_FILE} 实施笔记缺当前模板固定说明；先运行 repo-template-sync 强制迁移")
+
+    notes = _extract_markdown_section(task_body, 2, "实施笔记")
+    if notes is not None:
+        payload_lines = [
+            line.strip()
+            for line in _visible_markdown_lines(notes)
+            if line.strip() and line.strip() not in ctx.IMPLEMENTATION_NOTE_GUIDANCE
+        ]
+        if not payload_lines:
+            problems.append(f"{ctx.PROGRESS_FILE} 实施笔记为空；无事项时写「无」")
+
+    if not allow_template_placeholders:
+        scan_text = _strip_inline_code("\n".join(_progress_lines_for_placeholder_scan(task_body)))
+        placeholders = ctx.TEMPLATE_PLACEHOLDER_RE.findall(scan_text)
+        if placeholders:
+            problems.append(
+                f"{ctx.PROGRESS_FILE} 残留 {len(placeholders)} 个模板占位符："
+                + "、".join(sorted(set(placeholders))[:3])
+            )
+        id_placeholders = ctx.PLACEHOLDER_ID_RE.findall(scan_text)
+        if id_placeholders:
+            problems.append(
+                f"{ctx.PROGRESS_FILE} 残留模板占位编号 0000："
+                + "、".join(sorted(set(id_placeholders))[:3])
+            )
+
+
+def validate_draft_task_documents(
+    spec_text: str,
+    task_body: str,
+    *,
+    allow_template_placeholders: bool = False,
+) -> tuple[list[str], list[str]]:
+    """校验草稿/直修态 task 文档（# Task spec + 非空 ## 背景 + progress.md 骨架）。"""
+    problems: list[str] = []
+    warnings: list[str] = []
+
+    missing_headings = _missing_heading_sequence(spec_text, ctx.DRAFT_SPEC_REQUIRED_HEADINGS)
+    if missing_headings:
+        problems.append(
+            "task.md 缺草稿必需标题、标题层级错误或顺序错误：" + "、".join(missing_headings)
+        )
+    bg = _extract_markdown_section(spec_text, 2, "背景")
+    if bg is not None and not [line.strip() for line in _visible_markdown_lines(bg) if line.strip()]:
+        problems.append("task.md「## 背景」内容为空")
+
+    if not allow_template_placeholders:
+        visible_spec = _strip_inline_code("\n".join(_visible_markdown_lines(spec_text)))
+        placeholders = ctx.TEMPLATE_PLACEHOLDER_RE.findall(visible_spec)
+        if placeholders:
+            problems.append(
+                f"task.md 残留 {len(placeholders)} 个模板占位符："
+                + "、".join(sorted(set(placeholders))[:3])
+            )
+        id_placeholders = ctx.PLACEHOLDER_ID_RE.findall(visible_spec)
+        if id_placeholders:
+            problems.append(
+                "task.md 残留模板占位编号 0000："
+                + "、".join(sorted(set(id_placeholders))[:3])
+            )
+
+    _check_progress_structure(
+        task_body,
+        allow_template_placeholders=allow_template_placeholders,
+        problems=problems,
+    )
+    return problems, warnings
 
 
 def validate_task_documents(
@@ -580,11 +739,14 @@ def validate_task_documents(
             if not (stripped.startswith("- [ ]") or stripped.startswith("- [x]") or stripped.startswith("- [X]")):
                 continue
             match = re.match(
-                r"^-\s*\[([ xX])\]\s*(?:\[deploy\]\s*)?(AC-\d{3})", stripped
+                rf"^-\s*\[([ xX])\]\s*(?:\[deploy\]\s*)?(AC-{ctx.CANONICAL_4DIGIT_RE})(?![0-9])",
+                stripped,
             )
             if not match:
+                if allow_template_placeholders and re.match(r"^-\s*\[([ xX])\]\s*(?:\[deploy\]\s*)?AC-0000(?![0-9])", stripped):
+                    continue
                 problems.append(
-                    "task.md 验收标准条目缺 AC 编号（格式 `- [ ] AC-NNN：`，"
+                    "task.md 验收标准条目缺有效四位 AC 编号（格式 `- [ ] AC-0001：`，不可用 AC-0000，"
                     f"[deploy] 位于编号前）：{stripped[:60]}"
                 )
                 continue
@@ -595,38 +757,25 @@ def validate_task_documents(
                 problems.append(f"task.md AC 编号重复：{ac_id}")
             ac_ids.append(ac_id)
 
-    missing_task_headings = _missing_heading_sequence(task_body, ctx.PROGRESS_REQUIRED_HEADINGS)
-    if missing_task_headings:
-        problems.append(
-            f"{ctx.PROGRESS_FILE} 缺必需标题、标题层级错误或顺序错误："
-            + "、".join(missing_task_headings)
-        )
-
-
-    visible_task_lines = {line.strip() for line in _visible_markdown_lines(task_body)}
-    missing_guidance = [
-        line for line in ctx.IMPLEMENTATION_NOTE_GUIDANCE if line not in visible_task_lines
-    ]
-    if missing_guidance:
-        problems.append(f"{ctx.PROGRESS_FILE} 实施笔记缺当前模板固定说明；先运行 repo-template-sync 强制迁移")
-
-    notes = _extract_markdown_section(task_body, 2, "实施笔记")
-    if notes is not None:
-        payload_lines = [
-            line.strip()
-            for line in _visible_markdown_lines(notes)
-            if line.strip() and line.strip() not in ctx.IMPLEMENTATION_NOTE_GUIDANCE
-        ]
-        if not payload_lines:
-            problems.append(f"{ctx.PROGRESS_FILE} 实施笔记为空；无事项时写「无」")
+    _check_progress_structure(
+        task_body,
+        allow_template_placeholders=allow_template_placeholders,
+        problems=problems,
+    )
 
     if not allow_template_placeholders:
-        visible_text = "\n".join(_visible_markdown_lines(spec_text + "\n" + task_body))
-        placeholders = ctx.TEMPLATE_PLACEHOLDER_RE.findall(_strip_inline_code(visible_text))
+        visible_spec = _strip_inline_code("\n".join(_visible_markdown_lines(spec_text)))
+        placeholders = ctx.TEMPLATE_PLACEHOLDER_RE.findall(visible_spec)
         if placeholders:
             problems.append(
-                f"task.md / {ctx.PROGRESS_FILE} 残留 {len(placeholders)} 个模板占位符："
+                f"task.md 残留 {len(placeholders)} 个模板占位符："
                 + "、".join(sorted(set(placeholders))[:3])
+            )
+        id_placeholders = ctx.PLACEHOLDER_ID_RE.findall(visible_spec)
+        if id_placeholders:
+            problems.append(
+                "task.md 残留模板占位编号 0000："
+                + "、".join(sorted(set(id_placeholders))[:3])
             )
 
     if creation:

@@ -18,8 +18,8 @@ from task_flow_support import finish_cli, prepare_finish
 from repo_task.documents import parse_front_matter, write_front_matter
 from repo_task.monitoring import review_scope_fingerprint
 
-ACTIVE = "docs/tasks/t001_alpha"
-ARCHIVE = "docs/archive/tasks/t001_alpha"
+ACTIVE = "docs/tasks/t0001_alpha"
+ARCHIVE = "docs/archive/tasks/t0001_alpha"
 
 
 def _merge_changes(repo, rev="HEAD"):
@@ -45,17 +45,18 @@ def _integrated(repo, tid, identity):
 
 def test_finish_keeps_task_dir_in_place_with_status_done(git_repo):
     _begin(git_repo)
-    worktree = _worktree(git_repo, "t001")
-    message = prepare_finish(worktree, "t001", "alpha")
+    worktree = _worktree(git_repo, "t0001")
+    message = prepare_finish(worktree, "t0001", "alpha")
 
-    result = finish_cli(worktree, "t001", OWNER, message)
+    result = finish_cli(worktree, "t0001", OWNER, message)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert (worktree / ACTIVE).is_dir()
     assert not (worktree / ARCHIVE).exists()
     fm, _ = parse_front_matter(worktree / ACTIVE / "progress.md")
     assert fm["status"] == "done"
-    assert fm["branch"] == "t001_alpha"
+    assert fm["delivery_mode"] == "standard"
+    assert fm["branch"] == "t0001_alpha"
     assert fm["worktree"] == ""
     assert "worktree 未移除" not in fm["note"]
     committed = _git(worktree, "show", "--name-only", "--format=", "HEAD").stdout.split()
@@ -67,11 +68,11 @@ def test_finish_keeps_task_dir_in_place_with_status_done(git_repo):
 
 def test_finish_is_rejected_outside_the_task_worktree(git_repo):
     _begin(git_repo)
-    worktree = _worktree(git_repo, "t001")
-    message = prepare_finish(worktree, "t001", "alpha")
+    worktree = _worktree(git_repo, "t0001")
+    message = prepare_finish(worktree, "t0001", "alpha")
 
     primary = _task_cli(
-        git_repo, "finish", "t001", "--owner-id", OWNER, "--message-file", str(message)
+        git_repo, "finish", "t0001", "--owner-id", OWNER, "--message-file", str(message)
     )
 
     assert primary.returncode != 0
@@ -80,37 +81,37 @@ def test_finish_is_rejected_outside_the_task_worktree(git_repo):
 
 def test_done_in_active_dir_is_not_executable_and_listed_as_done(git_repo):
     _begin(git_repo)
-    worktree = _worktree(git_repo, "t001")
-    message = prepare_finish(worktree, "t001", "alpha")
-    assert finish_cli(worktree, "t001", OWNER, message).returncode == 0
+    worktree = _worktree(git_repo, "t0001")
+    message = prepare_finish(worktree, "t0001", "alpha")
+    assert finish_cli(worktree, "t0001", OWNER, message).returncode == 0
 
     # worktree 内 list 读到原位 done
     listed = _task_cli(worktree, "list", "--status", "done")
-    assert listed.returncode == 0 and "t001" in listed.stdout
+    assert listed.returncode == 0 and "t0001" in listed.stdout
     # 主仓有效状态：来自 worktree 的 done
-    effective = _task_cli(git_repo, "effective-status")
+    effective = _task_cli(git_repo, "list")
     assert effective.returncode == 0, effective.stderr
-    row = next(line for line in effective.stdout.splitlines() if line.startswith("| t001"))
+    row = next(line for line in effective.stdout.splitlines() if line.startswith("| t0001"))
     assert "done" in row and "worktree" in row
-    # done 不是可执行成员：不进 plan，也不能重复 start
+    # done 不是可执行成员：不进 plan，也不能重复 run-begin
     plan = _task_cli(git_repo, "plan")
     assert plan.returncode == 0, plan.stderr
-    assert "t001" not in plan.stdout
-    restart = _task_cli(git_repo, "start", "t001")
+    assert "t0001" not in plan.stdout
+    restart = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", OWNER)
     assert restart.returncode != 0
 
 
 # --------------------------------------------------------------------------
-# integrate / integrate-chain：所有成员目录保留在 docs/tasks/ 原位，无物理归档
+# integrate：所有成员目录保留在 docs/tasks/ 原位，无物理归档
 # --------------------------------------------------------------------------
 
 
 def test_integrate_merge_commit_keeps_task_in_place_without_archive(git_repo):
-    identity, branch, _ = _prepare_done(git_repo, "t001", "alpha")
+    identity, branch, _ = _prepare_done(git_repo, "t0001", "alpha")
     before = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
     tip_note = _git(git_repo, "show", f"{branch}:{ACTIVE}/progress.md").stdout
 
-    merge = _integrated(git_repo, "t001", identity)
+    merge = _integrated(git_repo, "t0001", identity)
 
     assert _git(git_repo, "rev-parse", f"{merge}^1").stdout.strip() == before
     assert len(_git(git_repo, "rev-parse", f"{merge}^@").stdout.split()) == 2
@@ -122,43 +123,43 @@ def test_integrate_merge_commit_keeps_task_in_place_without_archive(git_repo):
     assert (git_repo / ACTIVE / "progress.md").is_file()
     assert (git_repo / ACTIVE / "handoff.json").is_file()
     assert (git_repo / ACTIVE / "progress.md").read_text("utf-8") == tip_note
-    assert not (git_repo / "docs/archive/tasks/t001_alpha").exists()
+    assert not (git_repo / "docs/archive/tasks/t0001_alpha").exists()
     assert _git(git_repo, "status", "--porcelain").stdout == ""
     assert len([e for e in _read_ledger(git_repo) if e["event"] == "integrated"]) == 1
 
 
 def test_integrate_chain_keeps_all_members_in_place_without_archive(git_repo):
-    first, first_branch, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", first)
-    second, _, _ = _prepare_done(git_repo, "t002", "beta", base=first_branch)
-    _cleanup(git_repo, "t002", second)
+    first, first_branch, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", first)
+    second, _, _ = _prepare_done(git_repo, "t0002", "beta", base=first_branch)
+    _cleanup(git_repo, "t0002", second)
     merges_before = int(_git(git_repo, "rev-list", "--merges", "--count", "HEAD").stdout)
 
-    assert _task_cli(git_repo, "integrate-chain", "t002").returncode == 0
+    assert _task_cli(git_repo, "integrate", "t0002").returncode == 0
     # 准备阶段：所有成员留在 docs/tasks/
     staged = _git(git_repo, "diff", "--cached", "--no-renames", "--name-only").stdout.split()
-    assert "docs/tasks/t001_alpha/handoff.json" in staged
-    assert "docs/tasks/t002_beta/handoff.json" in staged
+    assert "docs/tasks/t0001_alpha/handoff.json" in staged
+    assert "docs/tasks/t0002_beta/handoff.json" in staged
     assert not [p for p in staged if p.startswith("docs/archive/")]
-    finished = _task_cli(git_repo, "integrate-chain", "t002", "--continue")
+    finished = _task_cli(git_repo, "integrate", "t0002", "--continue")
     assert finished.returncode == 0, finished.stderr
 
     assert int(_git(git_repo, "rev-list", "--merges", "--count", "HEAD").stdout) == merges_before + 1
-    for name in ("t001_alpha", "t002_beta"):
+    for name in ("t0001_alpha", "t0002_beta"):
         assert (git_repo / "docs/tasks" / name / "handoff.json").is_file()
         assert (git_repo / "docs/tasks" / name / "progress.md").is_file()
         assert not (git_repo / "docs/archive/tasks" / name).exists()
 
 
 def test_integrate_continue_rejects_tampered_core_asset_before_commit(git_repo):
-    identity, _, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", identity)
-    assert _task_cli(git_repo, "integrate", "t001", *_identity_args(identity)).returncode == 0
+    identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", identity)
+    assert _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity)).returncode == 0
     handoff = git_repo / ACTIVE / "handoff.json"
     handoff.write_text(json.dumps({"tampered": True}), encoding="utf-8")
     _git(git_repo, "add", ACTIVE + "/handoff.json")
 
-    finished = _task_cli(git_repo, "integrate", "t001", *_identity_args(identity), "--continue")
+    finished = _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity), "--continue")
     assert finished.returncode != 0
     # 该场景篡改的是 merge 准备后新增的 handoff.json（非冲突路径），唯一应触发的是
     # 「偏离 Git 自动合并结果」门禁；旧 or 断言允许第二层门禁误触发也通过（DS L282）。
@@ -166,13 +167,13 @@ def test_integrate_continue_rejects_tampered_core_asset_before_commit(git_repo):
 
 
 def test_manual_merge_then_integrate_keeps_in_place_without_extra_commit(git_repo):
-    identity, branch, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", identity)
-    assert _git(git_repo, "merge", "--no-ff", "-m", "merge(t001): t001_alpha", branch).returncode == 0
+    identity, branch, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", identity)
+    assert _git(git_repo, "merge", "--no-ff", "-m", "merge(t0001): t0001_alpha", branch).returncode == 0
     merge = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
     assert (git_repo / ACTIVE).is_dir()
 
-    result = _task_cli(git_repo, "integrate", "t001", *_identity_args(identity))
+    result = _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity))
 
     assert result.returncode == 0, result.stderr
     assert (git_repo / ACTIVE).is_dir()
@@ -185,27 +186,27 @@ def test_manual_merge_then_integrate_keeps_in_place_without_extra_commit(git_rep
 
 
 def test_conflicted_task_doc_resolution_diverging_from_tip_is_rejected(git_repo):
-    identity, _, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", identity)
+    identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", identity)
     # 主干在 task 运行期间改写分支打勾的同一行，制造 task.md 的 modify/modify 冲突
     spec = git_repo / ACTIVE / "task.md"
     spec.write_text(
-        spec.read_text("utf-8").replace("- [ ] AC-001", "- [ ] AC-001 主干改写"), encoding="utf-8",
+        spec.read_text("utf-8").replace("- [ ] AC-0001", "- [ ] AC-0001 主干改写"), encoding="utf-8",
     )
     _git(git_repo, "add", "-A")
     _git(git_repo, "commit", "-m", "main edit task.md")
-    branch_text = _git(git_repo, "show", f"t001_alpha:{ACTIVE}/task.md").stdout
+    branch_text = _git(git_repo, "show", f"t0001_alpha:{ACTIVE}/task.md").stdout
 
-    prepared = _task_cli(git_repo, "integrate", "t001", *_identity_args(identity))
+    prepared = _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity))
 
     assert prepared.returncode != 0
     assert "task.md" in prepared.stderr
     assert _git(git_repo, "rev-parse", "--verify", "MERGE_HEAD", check=False).returncode == 0
-    resolved = branch_text.replace("- [x] AC-001", "- [x] AC-001 人工合并")
+    resolved = branch_text.replace("- [x] AC-0001", "- [x] AC-0001 人工合并")
     spec.write_text(resolved, encoding="utf-8")
     _git(git_repo, "add", ACTIVE + "/task.md")
 
-    finished = _task_cli(git_repo, "integrate", "t001", *_identity_args(identity), "--continue")
+    finished = _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity), "--continue")
 
     # 门禁严格拦截：原始冲突路径也不得在 merge 期间修改成员核心资产
     assert finished.returncode != 0
@@ -218,14 +219,14 @@ def test_conflicted_task_doc_resolution_diverging_from_tip_is_rejected(git_repo)
 
 
 def _prepared_merge(repo):
-    identity, _, _ = _prepare_done(repo, "t001", "alpha")
-    _cleanup(repo, "t001", identity)
-    assert _task_cli(repo, "integrate", "t001", *_identity_args(identity)).returncode == 0
+    identity, _, _ = _prepare_done(repo, "t0001", "alpha")
+    _cleanup(repo, "t0001", identity)
+    assert _task_cli(repo, "integrate", "t0001", *_identity_args(identity)).returncode == 0
     return identity
 
 
 def _continue(repo, identity):
-    return _task_cli(repo, "integrate", "t001", *_identity_args(identity), "--continue")
+    return _task_cli(repo, "integrate", "t0001", *_identity_args(identity), "--continue")
 
 
 def _assert_rejected(repo, identity, needle):
@@ -255,9 +256,9 @@ def test_staged_edit_of_task_side_file_is_rejected(git_repo):
 
 def test_moving_a_non_member_task_dir_is_rejected(git_repo):
     identity = _prepared_merge(git_repo)
-    _git(git_repo, "mv", "docs/tasks/t002_beta", "docs/t002_beta")
+    _git(git_repo, "mv", "docs/tasks/t0002_beta", "docs/t0002_beta")
 
-    _assert_rejected(git_repo, identity, "t002_beta")
+    _assert_rejected(git_repo, identity, "t0002_beta")
 
 
 def test_altered_content_inside_member_dir_is_rejected(git_repo):
@@ -279,11 +280,11 @@ def test_extra_file_inside_member_dir_is_rejected(git_repo):
 
 def test_tampering_non_member_core_asset_during_merge_is_rejected(git_repo):
     identity = _prepared_merge(git_repo)
-    other = git_repo / "docs/tasks/t002_beta"
+    other = git_repo / "docs/tasks/t0002_beta"
     (other / "progress.md").write_text("tampered\n", encoding="utf-8")
-    _git(git_repo, "add", "docs/tasks/t002_beta/progress.md")
+    _git(git_repo, "add", "docs/tasks/t0002_beta/progress.md")
 
-    _assert_rejected(git_repo, identity, "docs/tasks/t002_beta/progress.md")
+    _assert_rejected(git_repo, identity, "docs/tasks/t0002_beta/progress.md")
 
 
 # --------------------------------------------------------------------------
@@ -294,47 +295,50 @@ def test_tampering_non_member_core_asset_during_merge_is_rejected(git_repo):
 def _legacy_archived_history(repo):
     """旧布局历史：实现 commit 在旧路径添加 handoff.json，主干迁移后在规范路径，通过对象 OID 定位。"""
     base = _git(repo, "rev-parse", "HEAD").stdout.strip()
-    _git(repo, "checkout", "-q", "-b", "t001_alpha")
-    old_path = "docs/archive/tasks/t001_alpha"
+    _git(repo, "checkout", "-q", "-b", "t0001_alpha")
+    old_path = "docs/archive/tasks/t0001_alpha"
     (repo / old_path).mkdir(parents=True, exist_ok=True)
     handoff_content = json.dumps({
-        "tid": "t001", "attempt": 1, "execution_id": "legacy", "status": "done",
-        "branch": "t001_alpha", "base_sha": base, "spec_source_sha": base,
-        "tests": "t", "blackbox": "b", "review": "r", "pending": [], "findings": [],
+        "tid": "t0001", "attempt": 1, "execution_id": "legacy", "status": "done",
+        "delivery_mode": "standard", "branch": "t0001_alpha",
+        "base_sha": base, "spec_source_sha": base,
+        "tests": "t", "blackbox": "b", "review": "r",
+        "follow_up_tasks": [], "findings": [],
         "review_scope": "legacy_scope_1234",
     }, indent=2) + "\n"
     (repo / old_path / "handoff.json").write_text(handoff_content, encoding="utf-8")
     _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "feat(t001): legacy implementation commit")
+    _git(repo, "commit", "-q", "-m", "feat(t0001): legacy implementation commit")
     implementation = _git(repo, "rev-parse", "HEAD").stdout.strip()
 
     _git(repo, "checkout", "-q", "main")
-    # 主干合并并迁移到规范固定路径 docs/tasks/t001_alpha/
-    _git(repo, "merge", "--no-ff", "-q", "-m", "merge(t001): t001_alpha", "t001_alpha")
+    # 主干合并并迁移到规范固定路径 docs/tasks/t0001_alpha/
+    _git(repo, "merge", "--no-ff", "-q", "-m", "merge(t0001): t0001_alpha", "t0001_alpha")
     (repo / ACTIVE / "handoff.json").write_text(handoff_content, encoding="utf-8")
     note = repo / ACTIVE / "progress.md"
     fm, body = parse_front_matter(note)
     fm["status"] = "done"
+    fm["delivery_mode"] = "standard"
     write_front_matter(note, fm, body)
     if (repo / old_path).exists():
         _git(repo, "rm", "-rf", "docs/archive")
     _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "chore(t001): migration to canonical docs/tasks/ path")
-    _git(repo, "branch", "-D", "t001_alpha")
+    _git(repo, "commit", "-q", "-m", "chore(t0001): migration to canonical docs/tasks/ path")
+    _git(repo, "branch", "-D", "t0001_alpha")
     return base, implementation
 
 
 def test_dependency_implementation_found_for_handoff_added_under_active_dir(git_repo):
     from repo_task import integration
 
-    identity, branch, implementation = _prepare_done(git_repo, "t001", "alpha")
-    _integrated(git_repo, "t001", identity)
+    identity, branch, implementation = _prepare_done(git_repo, "t0001", "alpha")
+    _integrated(git_repo, "t0001", identity)
     assert not _git(git_repo, "branch", "--list", branch).stdout.strip()
     added = _git(git_repo, "show", "--name-status", "--format=", implementation).stdout
     assert f"A\t{ACTIVE}/handoff.json" in added
 
     assert integration._dependency_implementations(
-        "t001", repo=RepoContext.for_root(git_repo)
+        "t0001", repo=RepoContext.for_root(git_repo)
     ) == [implementation]
 
 
@@ -344,7 +348,7 @@ def test_dependency_implementation_found_for_legacy_history_added_under_archive(
     _, implementation = _legacy_archived_history(git_repo)
 
     assert integration._dependency_implementations(
-        "t001", repo=RepoContext.for_root(git_repo)
+        "t0001", repo=RepoContext.for_root(git_repo)
     ) == [implementation]
 
 
@@ -352,8 +356,8 @@ def test_dependency_implementation_rejects_base_sha_not_matching_first_parent(gi
     from repo_task import integration
     from repo_task.context import TaskDataError
 
-    identity, _, _ = _prepare_done(git_repo, "t001", "alpha")
-    _integrated(git_repo, "t001", identity)
+    identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _integrated(git_repo, "t0001", identity)
     handoff = git_repo / ACTIVE / "handoff.json"
     payload = json.loads(handoff.read_text("utf-8"))
     payload["base_sha"] = "0" * 40
@@ -362,7 +366,7 @@ def test_dependency_implementation_rejects_base_sha_not_matching_first_parent(gi
     _git(git_repo, "commit", "-q", "-m", "tamper handoff base_sha")
 
     with pytest.raises(TaskDataError, match=r"handoff\.base_sha"):
-        integration._dependency_implementations("t001", repo=RepoContext.for_root(git_repo))
+        integration._dependency_implementations("t0001", repo=RepoContext.for_root(git_repo))
 
 
 @pytest.mark.parametrize(("mutator", "expected"), [
@@ -380,8 +384,8 @@ def test_dependency_implementation_rejects_invalid_handoff_fields(git_repo, muta
     from repo_task import integration
     from repo_task.context import TaskDataError
 
-    identity, _, _ = _prepare_done(git_repo, "t001", "alpha")
-    _integrated(git_repo, "t001", identity)
+    identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _integrated(git_repo, "t0001", identity)
     handoff = git_repo / ACTIVE / "handoff.json"
     payload = json.loads(handoff.read_text("utf-8"))
     mutator(payload)
@@ -390,7 +394,7 @@ def test_dependency_implementation_rejects_invalid_handoff_fields(git_repo, muta
     _git(git_repo, "commit", "-q", "-m", "tamper handoff fields")
 
     with pytest.raises(TaskDataError, match=expected):
-        integration._dependency_implementations("t001", repo=RepoContext.for_root(git_repo))
+        integration._dependency_implementations("t0001", repo=RepoContext.for_root(git_repo))
 
 
 # --------------------------------------------------------------------------
@@ -399,20 +403,20 @@ def test_dependency_implementation_rejects_invalid_handoff_fields(git_repo, muta
 
 
 def _insert_gap_commit_before_implementation(worktree, first_tip):
-    """在 t002 实现 commit 与前驱 tip 之间插入一个无 task handoff 的空 commit。"""
+    """在 t0002 实现 commit 与前驱 tip 之间插入一个无 task handoff 的空 commit。"""
     implementation = _git(worktree, "rev-parse", "HEAD").stdout.strip()
     _git(worktree, "reset", "--hard", first_tip)
     _git(worktree, "commit", "--allow-empty", "-m", "gap commit without task handoff")
     gap = _git(worktree, "rev-parse", "HEAD").stdout.strip()
     _git(worktree, "cherry-pick", implementation)
-    task_dir = worktree / "docs/tasks/t002_beta"
+    task_dir = worktree / "docs/tasks/t0002_beta"
     fm, body = parse_front_matter(task_dir / "progress.md")
     fm["diff_anchor"] = gap
     write_front_matter(task_dir / "progress.md", fm, body)
     payload = json.loads((task_dir / "handoff.json").read_text("utf-8"))
     payload["base_sha"] = gap
     payload["review_scope"] = review_scope_fingerprint(
-        gap, "docs/tasks/t002_beta", repo_root=worktree
+        gap, "docs/tasks/t0002_beta", repo_root=worktree
     )
     (task_dir / "handoff.json").write_text(
         json.dumps(payload, ensure_ascii=False), encoding="utf-8"
@@ -423,14 +427,14 @@ def _insert_gap_commit_before_implementation(worktree, first_tip):
 
 
 def test_chain_rejects_non_task_commit_between_members(git_repo):
-    first, first_branch, first_tip = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", first)
-    second, _, _ = _prepare_done(git_repo, "t002", "beta", base=first_branch)
-    worktree = _worktree(git_repo, "t002")
+    first, first_branch, first_tip = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", first)
+    second, _, _ = _prepare_done(git_repo, "t0002", "beta", base=first_branch)
+    worktree = _worktree(git_repo, "t0002")
     _insert_gap_commit_before_implementation(worktree, first_tip)
-    _cleanup(git_repo, "t002", second)
+    _cleanup(git_repo, "t0002", second)
 
-    result = _task_cli(git_repo, "integrate-chain", "t002")
+    result = _task_cli(git_repo, "integrate", "t0002")
 
     assert result.returncode != 0
     assert "链不连续" in result.stderr
@@ -438,30 +442,32 @@ def test_chain_rejects_non_task_commit_between_members(git_repo):
 
 
 def test_chain_rejects_predecessor_advanced_after_successor_fork(git_repo):
-    first, first_branch, first_head = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", first)
-    second, _, _ = _prepare_done(git_repo, "t002", "beta", base=first_branch)
-    _cleanup(git_repo, "t002", second)
+    first, first_branch, first_head = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", first)
+    second, _, _ = _prepare_done(git_repo, "t0002", "beta", base=first_branch)
+    _cleanup(git_repo, "t0002", second)
     _git(git_repo, "checkout", "-q", first_branch)
     _git(git_repo, "commit", "--allow-empty", "-m", "predecessor advanced after fork")
     _git(git_repo, "checkout", "-q", "main")
     assert _git(git_repo, "rev-parse", first_branch).stdout.strip() != first_head
 
-    result = _task_cli(git_repo, "integrate-chain", "t002")
+    result = _task_cli(git_repo, "integrate", "t0002")
 
     assert result.returncode != 0
     assert "不是 HEAD 的祖先" in result.stderr
-    assert "integrate-chain" in result.stderr
+    assert "整链合并" in result.stderr
     assert not [e for e in _read_ledger(git_repo) if e["event"] == "integrated"]
 
 
 def test_single_integrate_rejects_base_not_merged(git_repo):
-    first, first_branch, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", first)
-    second, _, _ = _prepare_done(git_repo, "t002", "beta", base=first_branch)
-    _cleanup(git_repo, "t002", second)
+    first, first_branch, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", first)
+    second, _, _ = _prepare_done(git_repo, "t0002", "beta", base=first_branch)
+    _cleanup(git_repo, "t0002", second)
+    # 脱离本地前驱分支，使 integrate 走单体入口而非整链合一，从而校验 base_sha 已合并主干。
+    _git(git_repo, "branch", "-D", first_branch)
 
-    result = _task_cli(git_repo, "integrate", "t002", *_identity_args(second))
+    result = _task_cli(git_repo, "integrate", "t0002", *_identity_args(second))
 
     assert result.returncode != 0
     assert "不是 HEAD 的祖先" in result.stderr
@@ -482,8 +488,8 @@ def test_auto_conflict_resolution_preserves_conflict_when_main_edits_definition_
     git_repo, tamper_kind
 ):
     """A06：主干修改了 title、review_level、note、未知字段或正文时，拒绝自动覆盖，保留原生冲突。"""
-    identity, _, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", identity)
+    identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", identity)
     note_path = git_repo / ACTIVE / "progress.md"
     fm, body = parse_front_matter(note_path)
     if tamper_kind == "title":
@@ -503,7 +509,7 @@ def test_auto_conflict_resolution_preserves_conflict_when_main_edits_definition_
     _git(git_repo, "add", str(note_path.relative_to(git_repo)))
     _git(git_repo, "commit", "-m", f"main edit {tamper_kind}")
 
-    prepared = _task_cli(git_repo, "integrate", "t001", *_identity_args(identity))
+    prepared = _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity))
 
     assert prepared.returncode != 0
     assert "progress.md" in prepared.stderr
@@ -514,92 +520,92 @@ def test_auto_conflict_resolution_accepts_authorized_review_upgrade_and_limits(g
     """A06：分支经授权执行 review-upgrade 与 limits 调大时，三方比较认可合法演进。"""
     from repo_task.integration import _is_pure_todo_to_done_member_conflict
 
-    first, first_branch, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", first)
+    first, first_branch, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", first)
     added = _task_cli(
         git_repo, "add", "--title", "delta", "--slug", "delta", "--review-level", "single"
     )
     assert added.returncode == 0, added.stderr
-    t004_dir = git_repo / "docs/tasks/t004_delta"
-    (t004_dir / "task.md").write_text(valid_spec(), encoding="utf-8")
-    t004_note = t004_dir / "progress.md"
-    t004_note.write_text(
-        t004_note.read_text(encoding="utf-8") + "\n- specs_index: not_applicable: 测试。\n",
+    t0004_dir = git_repo / "docs/tasks/t0004_delta"
+    (t0004_dir / "task.md").write_text(valid_spec(), encoding="utf-8")
+    t0004_note = t0004_dir / "progress.md"
+    t0004_note.write_text(
+        t0004_note.read_text(encoding="utf-8") + "\n- specs_index: not_applicable: 测试。\n",
         encoding="utf-8",
     )
     _git(git_repo, "add", "-A")
-    _git(git_repo, "commit", "-m", "add t004 on main")
+    _git(git_repo, "commit", "-m", "add t0004 on main")
 
     begun = _task_cli(
-        git_repo, "run-begin", "t004", "--owner-id", OWNER, "--base", first_branch
+        git_repo, "run-begin", "t0004", "--owner-id", OWNER, "--base", first_branch
     )
     assert begun.returncode == 0, begun.stderr
-    wt4 = _worktree(git_repo, "t004")
-    assert _task_cli(wt4, "review-upgrade", "t004", "--reason", "安全面扩大").returncode == 0
-    assert _task_cli(wt4, "limits", "t004", "--review", "8", "--reason", "用户批准").returncode == 0
-    msg4 = prepare_finish(wt4, "t004", "delta")
-    assert finish_cli(wt4, "t004", OWNER, msg4).returncode == 0
+    wt4 = _worktree(git_repo, "t0004")
+    assert _task_cli(wt4, "edit", "t0004", "--review-level", "full", "--reason", "安全面扩大").returncode == 0
+    assert _task_cli(wt4, "edit", "t0004", "--review-limit", "8", "--reason", "用户批准").returncode == 0
+    msg4 = prepare_finish(wt4, "t0004", "delta")
+    assert finish_cli(wt4, "t0004", OWNER, msg4).returncode == 0
     assert _task_cli(
-        git_repo, "run-close", "t004", "--owner-id", OWNER, "--result", "done"
+        git_repo, "run-close", "t0004", "--owner-id", OWNER, "--result", "done"
     ).returncode == 0
 
     assert _is_pure_todo_to_done_member_conflict(
-        "t004_delta", ["t001_alpha", "t004_delta"], "docs/tasks/t004_delta/progress.md",
+        "t0004_delta", ["t0001_alpha", "t0004_delta"], "docs/tasks/t0004_delta/progress.md",
         repo=RepoContext.for_root(git_repo),
     )
 
 
 def test_authorized_review_upgrade_runs_full_chain_and_preserves_tips(git_repo):
-    """DS L290：helper 只测私有判定不足；补完整 integrate-chain/--continue 成功路径，
+    """DS L290：helper 只测私有判定不足；补完整 integrate/--continue 成功路径，
     并断言 merge commit 保留成员核心资产的分支 tip 内容、无物理归档与派生 index。"""
-    first, first_branch, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", first)
+    first, first_branch, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", first)
     added = _task_cli(
         git_repo, "add", "--title", "delta", "--slug", "delta", "--review-level", "single"
     )
     assert added.returncode == 0, added.stderr
-    t004_dir = git_repo / "docs/tasks/t004_delta"
-    (t004_dir / "task.md").write_text(valid_spec(), encoding="utf-8")
-    t004_note = t004_dir / "progress.md"
-    t004_note.write_text(
-        t004_note.read_text(encoding="utf-8") + "\n- specs_index: not_applicable: 测试。\n",
+    t0004_dir = git_repo / "docs/tasks/t0004_delta"
+    (t0004_dir / "task.md").write_text(valid_spec(), encoding="utf-8")
+    t0004_note = t0004_dir / "progress.md"
+    t0004_note.write_text(
+        t0004_note.read_text(encoding="utf-8") + "\n- specs_index: not_applicable: 测试。\n",
         encoding="utf-8",
     )
     _git(git_repo, "add", "-A")
-    _git(git_repo, "commit", "-m", "add t004 on main")
+    _git(git_repo, "commit", "-m", "add t0004 on main")
 
     begun = _task_cli(
-        git_repo, "run-begin", "t004", "--owner-id", OWNER, "--base", first_branch
+        git_repo, "run-begin", "t0004", "--owner-id", OWNER, "--base", first_branch
     )
     assert begun.returncode == 0, begun.stderr
-    wt4 = _worktree(git_repo, "t004")
-    assert _task_cli(wt4, "review-upgrade", "t004", "--reason", "安全面扩大").returncode == 0
-    assert _task_cli(wt4, "limits", "t004", "--review", "8", "--reason", "用户批准").returncode == 0
-    msg4 = prepare_finish(wt4, "t004", "delta")
-    assert finish_cli(wt4, "t004", OWNER, msg4).returncode == 0
+    wt4 = _worktree(git_repo, "t0004")
+    assert _task_cli(wt4, "edit", "t0004", "--review-level", "full", "--reason", "安全面扩大").returncode == 0
+    assert _task_cli(wt4, "edit", "t0004", "--review-limit", "8", "--reason", "用户批准").returncode == 0
+    msg4 = prepare_finish(wt4, "t0004", "delta")
+    assert finish_cli(wt4, "t0004", OWNER, msg4).returncode == 0
     assert _task_cli(
-        git_repo, "run-close", "t004", "--owner-id", OWNER, "--result", "done"
+        git_repo, "run-close", "t0004", "--owner-id", OWNER, "--result", "done"
     ).returncode == 0
 
-    t001_tip_note = _git(git_repo, "show", "t001_alpha:docs/tasks/t001_alpha/progress.md").stdout
-    t004_tip_note = _git(git_repo, "show", "t004_delta:docs/tasks/t004_delta/progress.md").stdout
+    t0001_tip_note = _git(git_repo, "show", "t0001_alpha:docs/tasks/t0001_alpha/progress.md").stdout
+    t0004_tip_note = _git(git_repo, "show", "t0004_delta:docs/tasks/t0004_delta/progress.md").stdout
     before = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
 
-    assert _task_cli(git_repo, "integrate-chain", "t004").returncode == 0
-    finished = _task_cli(git_repo, "integrate-chain", "t004", "--continue")
+    assert _task_cli(git_repo, "integrate", "t0004").returncode == 0
+    finished = _task_cli(git_repo, "integrate", "t0004", "--continue")
     assert finished.returncode == 0, finished.stderr
 
     merge = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
     assert _git(git_repo, "rev-parse", f"{merge}^1").stdout.strip() == before
     assert len(_git(git_repo, "rev-parse", f"{merge}^@").stdout.split()) == 2
     changes = _merge_changes(git_repo, merge)
-    assert changes["docs/tasks/t001_alpha/handoff.json"] == "A"
-    assert changes["docs/tasks/t004_delta/handoff.json"] == "A"
+    assert changes["docs/tasks/t0001_alpha/handoff.json"] == "A"
+    assert changes["docs/tasks/t0004_delta/handoff.json"] == "A"
     assert not [path for path in changes if path.startswith("docs/archive/")]
     assert "docs/tasks_index.json" not in changes
-    assert (git_repo / "docs/tasks/t001_alpha/progress.md").read_text("utf-8") == t001_tip_note
-    assert (git_repo / "docs/tasks/t004_delta/progress.md").read_text("utf-8") == t004_tip_note
-    fm, _ = parse_front_matter(git_repo / "docs/tasks/t004_delta/progress.md")
+    assert (git_repo / "docs/tasks/t0001_alpha/progress.md").read_text("utf-8") == t0001_tip_note
+    assert (git_repo / "docs/tasks/t0004_delta/progress.md").read_text("utf-8") == t0004_tip_note
+    fm, _ = parse_front_matter(git_repo / "docs/tasks/t0004_delta/progress.md")
     assert fm["review_level"] == "full"
     assert str(fm["review_limit"]) == "8"
     # finish 流程会留下未跟踪的 .scratch/ 草稿，只断言已跟踪文件无残留改动
@@ -609,33 +615,33 @@ def test_authorized_review_upgrade_runs_full_chain_and_preserves_tips(git_repo):
 
 def test_materialize_task_dir_rejects_symlink_and_preserves_executable_mode(git_repo):
     """A09：materialize 保留 100644/100755，遇到 120000 symlink 在零写入前拒绝且不残留 worktree/分支。"""
-    first, first_branch, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", first)
+    first, first_branch, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", first)
     added = _task_cli(git_repo, "add", "--title", "delta", "--slug", "delta")
     assert added.returncode == 0, added.stderr
-    t004_dir = git_repo / "docs/tasks/t004_delta"
-    (t004_dir / "task.md").write_text(valid_spec(), encoding="utf-8")
-    script = t004_dir / "helper.sh"
+    t0004_dir = git_repo / "docs/tasks/t0004_delta"
+    (t0004_dir / "task.md").write_text(valid_spec(), encoding="utf-8")
+    script = t0004_dir / "helper.sh"
     script.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
     script.chmod(0o755)
-    link = t004_dir / "bad_link"
+    link = t0004_dir / "bad_link"
     link.symlink_to("task.md")
     _git(git_repo, "add", "-A")
-    _git(git_repo, "commit", "-m", "add t004 with symlink")
+    _git(git_repo, "commit", "-m", "add t0004 with symlink")
 
-    failed = _task_cli(git_repo, "start", "t004", "--base", first_branch)
+    failed = _task_cli(git_repo, "run-begin", "t0004", "--owner-id", OWNER, "--base", first_branch)
     assert failed.returncode != 0
     assert "mode=120000" in failed.stderr
-    assert not _worktree(git_repo, "t004").exists()
-    assert not _git(git_repo, "branch", "--list", "t004_delta").stdout.strip()
+    assert not _worktree(git_repo, "t0004").exists()
+    assert not _git(git_repo, "branch", "--list", "t0004_delta").stdout.strip()
 
     # 移除 symlink 后，普通文件与 100755 可执行文件正常物化
     link.unlink()
     _git(git_repo, "add", "-A")
-    _git(git_repo, "commit", "-m", "remove symlink from t004")
-    ok = _task_cli(git_repo, "start", "t004", "--base", first_branch)
+    _git(git_repo, "commit", "-m", "remove symlink from t0004")
+    ok = _task_cli(git_repo, "run-begin", "t0004", "--owner-id", OWNER, "--base", first_branch)
     assert ok.returncode == 0, ok.stderr
-    wt4_script = _worktree(git_repo, "t004") / "docs/tasks/t004_delta/helper.sh"
+    wt4_script = _worktree(git_repo, "t0004") / "docs/tasks/t0004_delta/helper.sh"
     assert wt4_script.is_file() and not wt4_script.is_symlink()
     assert wt4_script.stat().st_mode & 0o111
 

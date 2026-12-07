@@ -53,11 +53,11 @@ def test_link_local_files_excludes_foreign_and_worktree_envs(git_repo):
     (git_repo / "docs/.env").write_text("DOCS=1\n")
 
     # 3. 其它已登记 worktree 内部的 .env
-    other_wt = git_repo / "worktrees/t001_alpha"
+    other_wt = git_repo / "worktrees/t0001_alpha"
     other_wt.mkdir(parents=True, exist_ok=True)
     (other_wt / ".env").write_text("OTHER_WT=1\n")
 
-    new_wt = git_repo / "worktrees/t002_beta"
+    new_wt = git_repo / "worktrees/t0002_beta"
     new_wt.mkdir(parents=True, exist_ok=True)
 
     linked = worktrees.link_local_files(new_wt, repo=ctx.RepoContext.for_root(git_repo))
@@ -67,7 +67,7 @@ def test_link_local_files_excludes_foreign_and_worktree_envs(git_repo):
     assert (new_wt / ".env").is_symlink()
     assert not (new_wt / ".scratch/.env").exists()
     assert not (new_wt / "artifacts/.env").exists()
-    assert not (new_wt / "worktrees/t001_alpha/.env").exists()
+    assert not (new_wt / "worktrees/t0001_alpha/.env").exists()
 
 def test_link_local_files_skips_private_local_dir(git_repo):
     """仓库根 local/ 是用户私有目录：其中备份的 .env 不得被默认 .env 扫描链入 worktree。"""
@@ -76,7 +76,7 @@ def test_link_local_files_skips_private_local_dir(git_repo):
     (git_repo / ".env").write_text("ROOT=1\n")
     (git_repo / "local/backup").mkdir(parents=True)
     (git_repo / "local/backup/.env").write_text("BACKUP=1\n")
-    new_wt = git_repo / "worktrees/t002_beta"
+    new_wt = git_repo / "worktrees/t0002_beta"
     new_wt.mkdir(parents=True, exist_ok=True)
 
     linked = worktrees.link_local_files(new_wt, repo=ctx.RepoContext.for_root(git_repo))
@@ -101,7 +101,7 @@ def test_start_links_worktree_include_ignored_paths(git_repo):
     assert not (wt / "config/app.yaml").is_symlink()
     # 目录软链不匹配 `/data/` 这类仅目录规则；须仍被忽略，不能被 git add 误暂存。
     status = _git(wt, "status", "--porcelain").stdout.splitlines()
-    assert status == [" M docs/tasks/t001_alpha/progress.md"]
+    assert status == [" M docs/tasks/t0001_alpha/progress.md"]
     # 托管 exclude 只补软链路径：主仓未被忽略的在途文件仍可见。
     assert _git(git_repo, "status", "--porcelain").stdout.splitlines() == ["?? notes.txt"]
     common = Path(_git(git_repo, "rev-parse", "--git-common-dir").stdout.strip())
@@ -116,11 +116,11 @@ def test_worktree_removal_keeps_linked_primary_data(git_repo):
     _start(git_repo)
     wt = _worktree_path(git_repo)
     repo_ctx = ctx.RepoContext.for_root(git_repo)
-    rel = repo_ctx.worktree_rel("t001")
+    rel = repo_ctx.worktree_rel("t0001")
     _git(wt, "commit", "-am", "active")
 
     removed, message = worktrees.remove_worktree(
-        rel, expected_branch="t001_alpha", repo=repo_ctx, tid="t001",
+        rel, expected_branch="t0001_alpha", repo=repo_ctx, tid="t0001",
     )
 
     assert removed, message
@@ -139,7 +139,7 @@ def test_forced_worktree_discard_does_not_follow_unmanaged_dir_link(git_repo):
 
     repo_ctx = ctx.RepoContext.for_root(git_repo)
     removed, message = worktrees.discard_worktree(
-        repo_ctx.worktree_rel("t001"), repo=repo_ctx, tid="t001",
+        repo_ctx.worktree_rel("t0001"), repo=repo_ctx, tid="t0001",
     )
 
     assert removed, message

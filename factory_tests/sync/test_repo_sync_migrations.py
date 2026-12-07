@@ -227,20 +227,20 @@ def test_force_migrate_workflow_updates_old_task_documents(env):
     old_spec, old_task = _old_task_documents(current_spec, current_task)
 
     # 1. 活跃任务：构造真实旧版文件布局 (spec.md 为需求规格, task.md 为过程总账)
-    task_dir = consumer / 'docs/tasks/t001_old'
+    task_dir = consumer / 'docs/tasks/t0001_old'
     task_dir.mkdir(parents=True)
     active_old_task = (
-        old_task.replace('tid: t000', 'tid: t001')
+        old_task.replace('tid: t0000', 'tid: t0001')
         .replace('slug: example_slug', 'slug: old')
     )
     (task_dir / 'spec.md').write_text(old_spec, encoding="utf-8")
     (task_dir / 'task.md').write_text(active_old_task, encoding="utf-8")
 
     # 2. 归档任务：构造真实旧版文件布局 (spec.md + task.md)
-    archive_dir = consumer / 'docs/archive/tasks/t002_archived_old'
+    archive_dir = consumer / 'docs/archive/tasks/t0002_archived_old'
     archive_dir.mkdir(parents=True)
     archived_old_task = (
-        old_task.replace('tid: t000', 'tid: t002')
+        old_task.replace('tid: t0000', 'tid: t0002')
         .replace('slug: example_slug', 'slug: archived_old')
         .replace('status: blocked', 'status: done')
     )
@@ -254,10 +254,10 @@ def test_force_migrate_workflow_updates_old_task_documents(env):
 
     # 迁移状态应检出活跃和归档下的旧文件
     migrations, worktrees, errors = workflow_migration_status(env['src'], sync=env["sync"])
-    assert 'docs/tasks/t001_old/spec.md' in migrations
-    assert 'docs/tasks/t001_old/task.md' in migrations
-    assert 'docs/archive/tasks/t002_archived_old/spec.md' in migrations
-    assert 'docs/archive/tasks/t002_archived_old/task.md' in migrations
+    assert 'docs/tasks/t0001_old/spec.md' in migrations
+    assert 'docs/tasks/t0001_old/task.md' in migrations
+    assert 'docs/archive/tasks/t0002_archived_old/spec.md' in migrations
+    assert 'docs/archive/tasks/t0002_archived_old/task.md' in migrations
     assert worktrees == [] and errors == []
 
     changed: set[Path] = set()
@@ -304,8 +304,8 @@ def test_force_migrate_workflow_updates_old_task_documents(env):
 
     # 迁移后：store.py 扫描正常解析任务
     tasks = task_store._scan_tasks_in_directory(consumer / 'docs/tasks')
-    assert [t['tid'] for t in tasks] == ['t001']
-    assert tasks[0]['status'] == 'active' and tasks[0]['dir'] == 'docs/tasks/t001_old'
+    assert [t['tid'] for t in tasks] == ['t0001']
+    assert tasks[0]['status'] == 'active' and tasks[0]['dir'] == 'docs/tasks/t0001_old'
 
 
 def test_task_migration_only_reads_schema_fields_from_frontmatter(env):
@@ -392,12 +392,12 @@ def test_workflow_migration_upgrades_legacy_backlog_status_and_preflight_passes(
     _install_current_workflow_templates(env['src'])
     current_spec, current_task = _install_current_workflow_templates(consumer)
     (consumer / '.repo_template/entity_schema.json').write_text(entity_schema_text(), encoding='utf-8')
-    task_dir = consumer / 'docs/tasks/t001_legacy'
+    task_dir = consumer / 'docs/tasks/t0001_legacy'
     task_dir.mkdir(parents=True)
     (task_dir / 'task.md').write_text(current_spec, encoding='utf-8')
     (task_dir / 'progress.md').write_text(
         current_task
-        .replace('tid: t000', 'tid: t001', 1)
+        .replace('tid: t0000', 'tid: t0001', 1)
         .replace('slug: example_slug', 'slug: legacy', 1)
         .replace('status: todo', 'status: backlog  # legacy', 1),
         encoding='utf-8',
@@ -412,9 +412,9 @@ def test_workflow_migration_upgrades_legacy_backlog_status_and_preflight_passes(
 
     changed: set[Path] = set()
     reports = force_migrate_workflow_tasks(changed, sync=env['sync'])
-    assert any('docs/tasks/t001_legacy/progress.md' in r for r in reports)
+    assert any('docs/tasks/t0001_legacy/progress.md' in r for r in reports)
     tasks = task_store._scan_tasks_in_directory(consumer / 'docs/tasks')
-    assert [(t['tid'], t['status']) for t in tasks] == [('t001', 'todo')]
+    assert [(t['tid'], t['status']) for t in tasks] == [('t0001', 'todo')]
 
 def test_workflow_migration_lists_every_unintegrated_done_branch(env):
     consumer = env['consumer']

@@ -16,7 +16,7 @@ from repo_task.context import RepoContext
 from review_support import ac_review_section
 from test_dispatch_integration import git_repo, _task_cli  # noqa: F401  (fixture + CLI helper)
 
-SPEC = "# task\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-001：甲\n"
+SPEC = "# task\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：甲\n"
 
 
 def _git(repo, *args):
@@ -32,14 +32,14 @@ def test_main_real_fingerprint_pass_then_stale(tmp_path, monkeypatch, capsys):
     _git(repo, "init", "-b", "main")
     _git(repo, "config", "user.email", "t@t")
     _git(repo, "config", "user.name", "t")
-    task_dir = repo / "docs/tasks/t001_alpha"
+    task_dir = repo / "docs/tasks/t0001_alpha"
     task_dir.mkdir(parents=True)
     (task_dir / "task.md").write_text(SPEC, encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-m", "base")
     anchor = _git(repo, "rev-parse", "HEAD").stdout.strip()
     (task_dir / "progress.md").write_text(
-        "---\ntid: t001\nreview_level: single\ndiff_anchor: "
+        "---\ntid: t0001\nreview_level: single\ndiff_anchor: "
         + anchor + "\n---\n## Review 处置\n",
         encoding="utf-8",
     )
@@ -77,25 +77,25 @@ def test_task_cli_review_status_is_single_entry_without_legacy_param(git_repo):
     assert "--task-dir" in help_result.stdout
     assert "--max-review-round" not in help_result.stdout
 
-    task_dir = git_repo / "docs/tasks/t001_alpha"
+    task_dir = git_repo / "docs/tasks/t0001_alpha"
     (task_dir / "task.md").write_text(SPEC, encoding="utf-8")
     _git(git_repo, "add", "-A")
     _git(git_repo, "commit", "-m", "base")
     anchor = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
     (task_dir / "progress.md").write_text(
-        "---\ntid: t001\nreview_level: single\nreview_limit: 8\nverify_limit: 7\n"
+        "---\ntid: t0001\nreview_level: single\nreview_limit: 8\nverify_limit: 7\n"
         "diff_anchor: " + anchor + "\n---\n## Review 处置\n",
         encoding="utf-8",
     )
     scope = crs.monitoring_scope_fingerprint(
-        anchor, "docs/tasks/t001_alpha", repo_root=git_repo
+        anchor, "docs/tasks/t0001_alpha", repo_root=git_repo
     )
     (task_dir / "review_general.md").write_text(
         f"verdict: PASS\n\nreviewed_scope: {scope}\n\n{ac_review_section(SPEC)}",
         encoding="utf-8",
     )
 
-    result = _task_cli(git_repo, "review-status", "--task-dir", "docs/tasks/t001_alpha")
+    result = _task_cli(git_repo, "review-status", "--task-dir", "docs/tasks/t0001_alpha")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "max_review_round=8" in result.stdout
     assert "max_verify_round=7" in result.stdout

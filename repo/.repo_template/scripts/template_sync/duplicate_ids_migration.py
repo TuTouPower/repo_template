@@ -140,13 +140,20 @@ def occupied_max_ids(consumer: Path, extra_nums: dict[str, list[int]] | None = N
     return max_ids
 
 
+_MIGRATION_TARGET_DIRS = {
+    "t": "docs/tasks",
+    "p": "docs/pending",
+    "d": "docs/findings",
+    "s": "docs/spikes",
+}
+
+
 def assign_final_ids(
     consumer: Path,
     candidates_by_prefix: dict[str, list[CandidateIdentity]],
     occupied_max: dict[str, int],
 ) -> dict[tuple[str, str, int], RenumberDecision]:
-    """按 d -> p -> s、原编号升序分配最终编号；同号分组按首次提交时间稳定保留。"""
-    target_dir_map = {p: s.current_dir for p, s in ENTITIES.items()}
+    """按 d -> p -> s、原编号升序分配四位最终编号；同号分组按首次提交时间稳定保留。"""
     decisions: dict[tuple[str, str, int], RenumberDecision] = {}
     running_max = dict(occupied_max)
     for prefix in ("d", "p", "s"):
@@ -158,7 +165,10 @@ def assign_final_ids(
         grouped: dict[int, list[CandidateIdentity]] = {}
         for item in candidates_by_prefix.get(prefix, ()):
             grouped.setdefault(item.orig_num, []).append(item)
-        base_dir = target_dir_map[prefix]
+        base_dir = _MIGRATION_TARGET_DIRS[prefix]
+
+        def _entry_id(num: int) -> str:
+            return f"p{num:04d}" if prefix == "p" else canonical_entry_id(prefix, num)
 
         def _target(num_id: str, slug: str, is_dir: bool) -> str:
             return (
@@ -169,12 +179,13 @@ def assign_final_ids(
 
         for orig_num in sorted(grouped):
             group = grouped[orig_num]
+            norm_orig_id = _entry_id(orig_num)
             if len(group) == 1:
                 only = group[0]
                 decisions[(prefix, only.identity_key, only.ordinal)] = RenumberDecision(
-                    prefix, orig_num, only.orig_id, orig_num, only.orig_id,
+                    prefix, orig_num, only.orig_id, orig_num, norm_orig_id,
                     only.slug, only.identity_key,
-                    _target(only.orig_id, only.slug, only.is_dir), only.ordinal,
+                    _target(norm_orig_id, only.slug, only.is_dir), only.ordinal,
                     from_ledger=only.ledger,
                 )
                 continue
@@ -195,15 +206,15 @@ def assign_final_ids(
             )
             winner = ordered[0]
             decisions[(prefix, winner.identity_key, winner.ordinal)] = RenumberDecision(
-                prefix, orig_num, winner.orig_id, orig_num, winner.orig_id,
+                prefix, orig_num, winner.orig_id, orig_num, norm_orig_id,
                 winner.slug, winner.identity_key,
-                _target(winner.orig_id, winner.slug, winner.is_dir), winner.ordinal,
+                _target(norm_orig_id, winner.slug, winner.is_dir), winner.ordinal,
                 from_ledger=winner.ledger,
             )
             for dup in ordered[1:]:
                 running_max[prefix] = running_max.get(prefix, 0) + 1
                 new_num = running_max[prefix]
-                new_id = canonical_entry_id(prefix, new_num)
+                new_id = _entry_id(new_num)
                 decisions[(prefix, dup.identity_key, dup.ordinal)] = RenumberDecision(
                     prefix, orig_num, dup.orig_id, new_num, new_id,
                     dup.slug, dup.identity_key,
@@ -381,15 +392,25 @@ def collect_tracked_project_files(consumer: Path) -> list[str]:
     return sorted(rels)
 
 
+_PROVENANCE_PREFIXES = (
+    "- 迁移来源：原 ",
+    "- 原 pending `",
+    "- specs_index: not_applicable: 历史 pending ",
+)
+
+
 def build_reference_reports(
     *,
     renumbered: list[RenumberDecision],
     entity_final_texts: dict[str, tuple[str, str]],
     outside_doc_texts: dict[str, str],
     protected_asset_texts: dict[str, str],
+    deterministic_mappings: dict[str, tuple[str, str]] | None = None,
+    deterministic_old_rels: dict[str, str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """生成裸编号待复核引用与受保护 task 历史引用报告，不改写、不声称引用已修复。"""
-    if not renumbered:
+    deterministic = dict(deterministic_mappings or {})
+    if not renumbered and not deterministic:
         return [], []
     by_orig: dict[str, list[RenumberDecision]] = {}
     for dec in renumbered:
@@ -399,9 +420,14 @@ def build_reference_reports(
         kept = decs[0].kept_source_rel or orig_id
         pairs = "，".join(f"{d.source_rel} -> {d.final_id} ({d.target_rel})" for d in decs)
         mapping[orig_id] = f"{orig_id} 保留 {kept}；{pairs}"
+    for orig_id, (final_id, target_rel) in sorted(deterministic.items()):
+        if orig_id not in mapping:
+            mapping[orig_id] = f"确定映射：{orig_id} -> {final_id} ({target_rel})"
+    if not mapping:
+        return [], []
     id_re = re.compile(
         r"(?<![A-Za-z0-9_])("
-        + "|".join(re.escape(oid) for oid in sorted(by_orig))
+        + "|".join(re.escape(oid) for oid in sorted(mapping, key=lambda s: (-len(s), s)))
         + r")(?![0-9A-Za-z_])"
     )
     old_rels = {
@@ -409,6 +435,9 @@ def build_reference_reports(
         for d in renumbered
         if not d.from_ledger
     }
+    for rel, orig_id in (deterministic_old_rels or {}).items():
+        if rel not in old_rels and orig_id in mapping:
+            old_rels[rel] = orig_id
     bare_reports: list[str] = []
     protected_reports: list[str] = []
 
@@ -418,6 +447,9 @@ def build_reference_reports(
     ] + [(rel, None, text) for rel, text in sorted(outside_doc_texts.items())]
     for rel, own_id, text in normal_docs:
         for lineno, line in enumerate(text.splitlines(), 1):
+            stripped = line.lstrip()
+            if any(stripped.startswith(pref) for pref in _PROVENANCE_PREFIXES):
+                continue
             for oid in sorted(set(id_re.findall(line))):
                 if oid != own_id:
                     bare_reports.append(
@@ -425,6 +457,9 @@ def build_reference_reports(
                     )
     for rel, text in sorted(protected_asset_texts.items()):
         for lineno, line in enumerate(text.splitlines(), 1):
+            stripped = line.lstrip()
+            if any(stripped.startswith(pref) for pref in _PROVENANCE_PREFIXES):
+                continue
             matched = set(id_re.findall(line))
             for old_rel, oid in old_rels.items():
                 if old_rel in line:

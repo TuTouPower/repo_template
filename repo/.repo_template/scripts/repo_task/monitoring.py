@@ -7,28 +7,21 @@ import re
 import stat
 import tempfile
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Callable, Iterable, Mapping
 
 import repo_task.context as ctx
 from .handoff import validate_handoff
 
-from .attempts import (
-    attempt_for_identity,
-    attempts_for_tid,
-    current_attempt_record,
-    in_flight_attempts,
-    overlapping_attempts,
-    project_attempts,
-)
 from .documents import (
     _extract_markdown_section,
     _visible_markdown_lines,
     extract_ac_ids,
     extract_ac_statuses,
     parse_front_matter_text,
+    validate_draft_task_documents,
 )
 from .git_ops import _git, _git_bytes, has_unmerged_commits, worktree_paths
-from .store import _task_branch_names, git_text_at_ref, load_task_at_ref
+from .store import _task_branch_names, git_text_at_ref, load_task_at_ref, task_record
 
 
 def _ledger_tid_sort_key(tid: str):
@@ -71,26 +64,85 @@ def is_task_core_asset_name(filename: str) -> bool:
     )
 
 
+def _allowed_new_draft_task_dirs(
+    before_entries: Mapping[str, tuple[str, str]],
+    after_entries: Mapping[str, tuple[str, str]],
+    owner_names: Iterable[str],
+    *,
+    blob_reader: Callable[[str, str], str] | None = None,
+) -> set[str]:
+    """白名单判定：允许 worktree 纯新增且合法的 draft 旁支 task 目录。"""
+    if blob_reader is None:
+        return set()
+    owners = set(owner_names)
+    legal_modes = ("100644", "100755")
+    touched_dirs: set[str] = set()
+    for path in before_entries.keys() | after_entries.keys():
+        parts = path.split("/")
+        if len(parts) < 3 or parts[0] != "docs" or parts[1] != "tasks":
+            continue
+        name = parts[2]
+        if name == "task_template" or name in owners:
+            continue
+        if before_entries.get(path) != after_entries.get(path):
+            touched_dirs.add(name)
+
+    allowed: set[str] = set()
+    for name in sorted(touched_dirs):
+        if not ctx.TASK_BRANCH_RE.fullmatch(name):
+            continue
+        prefix = f"docs/tasks/{name}/"
+        if any(path.startswith(prefix) for path in before_entries):
+            continue
+        dir_after = {
+            path: entry for path, entry in after_entries.items()
+            if path.startswith(prefix)
+        }
+        spec_path = f"{prefix}task.md"
+        prog_path = f"{prefix}{ctx.PROGRESS_FILE}"
+        if set(dir_after.keys()) != {spec_path, prog_path}:
+            continue
+        if any(mode not in legal_modes for mode, _oid in dir_after.values()):
+            continue
+        try:
+            spec_text = blob_reader(spec_path, dir_after[spec_path][1])
+            prog_text = blob_reader(prog_path, dir_after[prog_path][1])
+            fm, body = parse_front_matter_text(prog_text, source=prog_path)
+            record = task_record(fm, directory=f"docs/tasks/{name}", source=prog_path)
+        except (ctx.TaskDataError, OSError, UnicodeError):
+            continue
+        if record.get("status") != "draft":
+            continue
+        problems, _warnings = validate_draft_task_documents(spec_text, body)
+        if problems:
+            continue
+        allowed.add(name)
+    return allowed
+
+
 def validate_task_core_asset_changes(
     before_entries: Mapping[str, tuple[str, str]],
     after_entries: Mapping[str, tuple[str, str]],
     owner_names: Iterable[str],
+    *,
+    blob_reader: Callable[[str, str], str] | None = None,
 ) -> None:
     """共享核心资产所有权校验（lifecycle 与 integration 共用）。
 
     输入：完整的路径与条目字典/映射 path -> (mode, oid)（未被 review 规则过滤）；
-    owner_names 为当前授权修改的 task 规范目录名集合（如 {"t001_foo"}）。
+    owner_names 为当前授权修改的 task 规范目录名集合（如 {"t0001_foo"}）。
     核心资产定义：任何 task 目录（docs/tasks/{tid}_{slug}/）下的 progress.md、
     task.md、handoff.json、review_*.md（含子目录下同名文件）。
     目录识别与 scan_tasks 对齐：docs/tasks/ 下任意一级子目录（模板目录除外）都是
     task 目录，不依赖目录名正则，避免非常规目录名绕过保护。
-    算法：遍历 before 与 after 并集，若任何路径属于非 owner 的 task 且命中核心资产，
-    若存在新增、删除、内容变化（OID 变化）或模式变化，立即抛出 TaskDataError 阻断。
-    允许修改非核心补充文件（普通文件需已审查），但绝不允许篡改非 owner 核心资产。
-    非法模式（symlink 120000 / gitlink 160000）仅在本次变更新引入时拒绝；历史存量
-    且未改动的非法模式不阻断无关 task 的 start/finish。
+    白名单：纯粹新增（before 中无任何文件）、仅含常规文件 task.md + progress.md、
+    且经 blob_reader 校验为合法 draft 态的新 tNNNN_{slug} 目录放行；其余任何
+    非 owner 核心资产变更或非法模式引入一律抛出 TaskDataError 阻断。
     """
-    owners = set(owner_names)
+    allowed_drafts = _allowed_new_draft_task_dirs(
+        before_entries, after_entries, owner_names, blob_reader=blob_reader
+    )
+    owners = set(owner_names) | allowed_drafts
     all_paths = set(before_entries.keys()) | set(after_entries.keys())
     legal_modes = ("100644", "100755")
 
@@ -204,6 +256,58 @@ def git_worktree_entries(
     return entries
 
 
+def git_index_entries(root: Path) -> dict[str, tuple[str, str]]:
+    """读取当前 Git index 已暂存条目：path -> (mode, oid)。"""
+    cached_out = _required_git_bytes(["ls-files", "--stage", "-z"], root)
+    entries: dict[str, tuple[str, str]] = {}
+    for item in cached_out.split(b"\0"):
+        if not item:
+            continue
+        meta, raw_p = item.split(b"\t", 1)
+        mode, oid, _stage = meta.decode("ascii").split()
+        entries[os.fsdecode(raw_p)] = (mode, oid)
+    return entries
+
+
+allowed_new_draft_task_dirs = _allowed_new_draft_task_dirs
+
+
+def validate_legacy_disposition_refs(
+    owner_tid: str,
+    legacy_refs: Mapping[str, str],
+    *,
+    allowed_new_draft_tids: set[str],
+    existing_tasks: Mapping[str, dict],
+    allow_existing_done: bool = False,
+) -> list[str]:
+    """校验最后一轮 status=遗留 的 fix_ref 目标合法性，返回去重排序后的 tid 列表。"""
+    validated: set[str] = set()
+    for fid, target_tid in sorted(legacy_refs.items()):
+        if target_tid == owner_tid:
+            raise ctx.TaskDataError(
+                f"遗留项 {fid} 的 fix_ref={target_tid} 不能指向当前 task 自身"
+            )
+        if target_tid in allowed_new_draft_tids:
+            validated.add(target_tid)
+            continue
+        target = existing_tasks.get(target_tid)
+        if target is None:
+            raise ctx.TaskDataError(
+                f"遗留项 {fid} 引用的 fix_ref={target_tid} 不存在，或新增草稿未进入交付暂存"
+            )
+        target_status = target.get("status")
+        if (
+            target_status == "corrupt"
+            or target_status == "dropped"
+            or (not allow_existing_done and target_status in ctx.TERMINAL_STATUSES)
+        ):
+            raise ctx.TaskDataError(
+                f"遗留项 {fid} 引用的 fix_ref={target_tid} 状态为 {target_status!r}，不能作为遗留跟踪目标"
+            )
+        validated.add(target_tid)
+    return sorted(validated, key=lambda item: int(item[1:]))
+
+
 def implementation_commit(ref: str, base_sha: str, *, repo) -> str:
     """校验执行分支形状：base_sha..ref 恰好一个非 merge 实现 commit，first parent 等于 base_sha。"""
     resolved = []
@@ -231,8 +335,9 @@ def implementation_commit(ref: str, base_sha: str, *, repo) -> str:
 
 # 仓库级 review 门禁指纹排除（非 task 目录路径）。
 SCOPE_FINGERPRINT_EXCLUDES = (
-    ":(exclude)docs/pending", ":(exclude)docs/findings",
-    ":(exclude)docs/archive", ":(exclude)docs/spikes",
+    ":(exclude)docs/findings",
+    ":(exclude)docs/archive",
+    ":(exclude)docs/spikes",
     ":(exclude).scratch",
 )
 
@@ -343,6 +448,14 @@ def review_scope_fingerprint(
     try:
         before = _review_tree(root, diff_anchor, task_name)
         after = _review_tree(root, ref, task_name) if ref else _review_worktree(root, task_name)
+        def _scope_blob_reader(path: str, _oid: str) -> str:
+            if ref:
+                return git_text_at_ref(ref, path, root=root, repo=repo)
+            return (root / path).read_text(encoding="utf-8")
+        allowed_drafts = _allowed_new_draft_task_dirs(
+            before, after, {task_name}, blob_reader=_scope_blob_reader
+        )
+        excluded_prefixes = tuple(f"docs/tasks/{name}/" for name in allowed_drafts)
         digest = hashlib.sha256(b"repo-task-review-scope-v2\0")
         task_path = f"docs/tasks/{task_name}/{ctx.PROGRESS_FILE}"
         review_level = "full"
@@ -360,6 +473,8 @@ def review_scope_fingerprint(
                 raise ctx.TaskDataError(f"review_level 非法：{review_level!r}")
         _hash_part(digest, b"review_level", review_level.encode())
         for path in sorted(before.keys() | after.keys()):
+            if excluded_prefixes and path.startswith(excluded_prefixes):
+                continue
             if before.get(path) == after.get(path):
                 continue
             _hash_part(digest, b"path", os.fsencode(path))
@@ -481,8 +596,10 @@ def worktree_dirty_summary(root: Path) -> str:
 # progress.md「收尾报告 / 验收与验证」中的模板占位；handoff 的 tests/blackbox/review 不得是这些值
 HANDOFF_PLACEHOLDERS = ("待执行时填写",)
 _SUMMARY_LINES = (("tests", "测试"), ("blackbox", "黑盒"), ("review", "review"))
-_PENDING_PATH_RE = re.compile(r"^docs/pending/(p[0-9]+)_[^/]+\.md$")
-_FINDING_PATH_RE = re.compile(r"^docs/findings/(d[0-9]+)_[^/]+\.md$")
+_FOLLOW_UP_PATH_RE = re.compile(
+    rf"^docs/tasks/(t{ctx.CANONICAL_4DIGIT_RE})_[a-z][a-z0-9_]*/{re.escape(ctx.PROGRESS_FILE)}$"
+)
+_FINDING_PATH_RE = re.compile(rf"^docs/findings/(d{ctx.CANONICAL_4DIGIT_RE})_[^/]+\.md$")
 
 
 def read_verification_summary(note_body: str) -> dict[str, str]:
@@ -512,22 +629,27 @@ def read_verification_summary(note_body: str) -> dict[str, str]:
     return summary
 
 
-def staged_ledger_entries(root: Path) -> tuple[list[str], list[str]]:
-    """暂存区相对 HEAD 新增的 pending / findings 条目编号。"""
+def staged_ledger_entries(
+    root: Path, *, owner_dir_name: str | None = None
+) -> tuple[list[str], list[str]]:
+    """暂存区相对 HEAD 新增的 follow-up draft task 与 findings 条目编号。"""
     result = _git(["diff", "--cached", "--name-status", "--no-renames", "-z", "HEAD", "--"], root=root)
     if result.returncode != 0:
         raise ctx.TaskDataError(f"无法读取暂存区相对 HEAD 的变更：{result.stderr.strip()}")
     fields = [field for field in result.stdout.split("\0") if field]
-    pending, findings = set(), set()
+    follow_up_tasks, findings = set(), set()
+    owner_prefix = f"docs/tasks/{owner_dir_name}/" if owner_dir_name else None
     for status, path in zip(fields[0::2], fields[1::2]):
         if status != "A":
             continue
-        for pattern, bucket in ((_PENDING_PATH_RE, pending), (_FINDING_PATH_RE, findings)):
+        if owner_prefix and path.startswith(owner_prefix):
+            continue
+        for pattern, bucket in ((_FOLLOW_UP_PATH_RE, follow_up_tasks), (_FINDING_PATH_RE, findings)):
             match = pattern.match(path)
             if match:
                 bucket.add(match.group(1))
     return (
-        sorted(pending, key=lambda item: int(item[1:])),
+        sorted(follow_up_tasks, key=lambda item: int(item[1:])),
         sorted(findings, key=lambda item: int(item[1:])),
     )
 
@@ -535,24 +657,51 @@ def staged_ledger_entries(root: Path) -> tuple[list[str], list[str]]:
 def build_handoff(
     *, tid: str, attempt: int, execution_id: str, branch: str, base_sha: str,
     spec_source_sha: str, review_scope: str, note_body: str, root: Path,
+    owner_dir_name: str | None = None,
+    extra_follow_ups: Iterable[str] = (),
 ) -> dict:
-    """由 execution context、ledger、暂存区与 progress.md 机器生成 handoff.json；不手写。"""
+    """由 execution context、暂存区与 progress.md 机器生成标准通道 handoff.json；不手写。"""
     summary = read_verification_summary(note_body)
-    pending, findings = staged_ledger_entries(root)
+    follow_up_tasks, findings = staged_ledger_entries(root, owner_dir_name=owner_dir_name)
+    merged_follow_ups = sorted(
+        {*follow_up_tasks, *extra_follow_ups},
+        key=lambda item: int(item[1:]) if ctx.TID_RE.fullmatch(item) else 0,
+    )
     handoff = {
         "tid": tid,
         "attempt": attempt,
         "execution_id": execution_id,
         "status": "done",
+        "delivery_mode": "standard",
         "branch": branch,
         "base_sha": base_sha,
         "spec_source_sha": spec_source_sha,
         **summary,
         "review_scope": review_scope,
-        "pending": pending,
+        "follow_up_tasks": merged_follow_ups,
         "findings": findings,
     }
     validate_handoff(handoff, source="生成 handoff")
+    return handoff
+
+
+def build_direct_handoff(
+    *, tid: str, base_sha: str, note_body: str, root: Path,
+    owner_dir_name: str | None = None,
+) -> dict:
+    """由主仓直修交付快照、暂存区与 progress.md 机器生成 direct 通道 handoff.json。"""
+    summary = read_verification_summary(note_body)
+    follow_up_tasks, findings = staged_ledger_entries(root, owner_dir_name=owner_dir_name)
+    handoff = {
+        "tid": tid,
+        "status": "done",
+        "delivery_mode": "direct",
+        "base_sha": base_sha,
+        **summary,
+        "follow_up_tasks": follow_up_tasks,
+        "findings": findings,
+    }
+    validate_handoff(handoff, source="生成 direct handoff")
     return handoff
 
 
@@ -627,6 +776,7 @@ def verify_integrate_ready(
         "attempt": attempt,
         "execution_id": execution_id,
         "status": status,
+        "delivery_mode": "standard",
         "branch": branch,
     }
     for key, expected in expected_values.items():
@@ -695,7 +845,12 @@ def verify_integrate_ready(
     try:
         before_entries = git_tree_entries(base, repo=repo)
         after_entries = git_tree_entries(impl_sha, repo=repo)
-        validate_task_core_asset_changes(before_entries, after_entries, {Path(task["dir"]).name})
+        validate_task_core_asset_changes(
+            before_entries,
+            after_entries,
+            {Path(task["dir"]).name},
+            blob_reader=lambda path, _oid: git_text_at_ref(impl_sha, path, repo=repo),
+        )
     except ctx.TaskDataError as error:
         return "contract", "provenance", f"实现提交篡改其他 task 核心资产：{error}"
     if handoff["base_sha"] != base or diff_anchor != base:
@@ -713,10 +868,11 @@ def verify_integrate_ready(
         return "contract", "review_scope_mismatch", (
             f"{handoff_path} review_scope={handoff['review_scope']!r} 与分支 {branch!r} tip "
             f"重算的 {scope!r} 不一致；提交内容偏离 review 内容，不能 amend——"
-            f"无后继分支且 report 未 done 时用 `task.py finish-unwind {tid}` 撤销实现 commit 回到 active 重做"
+            f"无后继分支且 report 未 done 时用 `task.py recovery unwind {tid}` 撤销实现 commit 回到 active 重做"
         )
     if status == "done":
-        from .review import ReviewDataError, evaluate_review
+        from .review import ReviewDataError, evaluate_review, legacy_follow_up_refs
+        from .store import scan_tasks, scan_tasks_at_ref
         try:
             with tempfile.TemporaryDirectory(prefix="repo-task-review-") as tmp:
                 target = Path(tmp)
@@ -729,6 +885,31 @@ def verify_integrate_ready(
                         continue
                     (target / name).write_text(text, encoding="utf-8")
                 result = evaluate_review(target, fm, scope)
+                if result["overall"] == "PASS":
+                    legacy_refs = legacy_follow_up_refs(target / ctx.PROGRESS_FILE)
+                    allowed_drafts = _allowed_new_draft_task_dirs(
+                        before_entries,
+                        after_entries,
+                        {Path(task["dir"]).name},
+                        blob_reader=lambda path, _oid: git_text_at_ref(impl_sha, path, repo=repo),
+                    )
+                    allowed_draft_tids = {name.split("_", 1)[0] for name in allowed_drafts}
+                    base_tasks = {t["tid"]: t for t in scan_tasks_at_ref(base, repo=repo)}
+                    primary_tasks = {
+                        t["tid"]: t
+                        for t in scan_tasks(repo=ctx.RepoContext.for_root(repo.primary_root))
+                    }
+                    validated_legacy = validate_legacy_disposition_refs(
+                        tid,
+                        legacy_refs,
+                        allowed_new_draft_tids=allowed_draft_tids,
+                        existing_tasks={**base_tasks, **primary_tasks},
+                        allow_existing_done=True,
+                    )
+                    expected_follow_ups = sorted(
+                        allowed_draft_tids | set(validated_legacy),
+                        key=lambda item: int(item[1:]),
+                    )
             if result["overall"] != "PASS":
                 return "contract", "review_gate", (
                     f"review gate：overall={result['overall']} "
@@ -738,92 +919,14 @@ def verify_integrate_ready(
                     f"ac_review_detail={result['ac_review_detail']}；"
                     "最终提交须有同内容的 PASS 证据"
                 )
+            if handoff["follow_up_tasks"] != expected_follow_ups:
+                return "contract", "handoff", (
+                    f"{handoff_path} follow_up_tasks={handoff['follow_up_tasks']!r} "
+                    f"与交付新增草稿及遗留引用 {expected_follow_ups!r} 不符"
+                )
         except (ctx.TaskDataError, ReviewDataError, OSError) as error:
             return "contract", "review_gate", f"review gate：{error}"
     detail = "分支 tip terminal + exact handoff + 恰好一个实现 commit + review_scope 一致"
     if not has_unmerged_commits(branch, repo=repo):
         detail += "（已合入）"
     return "ready", "ready", detail
-
-
-def compute_ps_rows(
-    events: list[dict],
-    effective: dict[str, dict],
-    main_statuses: dict[str, str],
-    *,
-    repo: ctx.RepoContext | None = None,
-    verifier=None,
-) -> list[dict]:
-    # verifier 协议与 verify_integrate_ready 同形：(tid, attempt, execution_id) -> (verdict, kind, detail)。
-    if verifier is None:
-        def verifier(tid: str, attempt: int, execution_id: str):
-            if repo is None:
-                raise ctx.TaskDataError("compute_ps_rows 需要显式传入 repo 或 verifier")
-            return verify_integrate_ready(tid, attempt, execution_id, repo=repo)
-    records = project_attempts(events)
-    ledger_tids = {record["tid"] for record in records.values()}
-    # 合并 effective 中 active 的 tid：frontmatter 被手工改状态但未走
-    # reserve 的脏状态也要可见，避免状态不一致被掩盖（无 reserve 标注）。
-    active_tids = {
-        tid for tid, task in effective.items()
-        if task.get("status") == "active"
-    }
-    corrupt_tids = {
-        tid for tid, task in effective.items()
-        if task.get("status") == "corrupt"
-    }
-    rows = []
-    for tid in sorted(ledger_tids | active_tids | corrupt_tids, key=_ledger_tid_sort_key):
-        record = current_attempt_record(tid, events)
-        effective_status = effective.get(tid, {}).get("status", "")
-        base = {
-            "tid": tid,
-            "attempt": record["attempt"] if record else None,
-            "execution_id": record["execution_id"] if record else "",
-            "executor": record["executor"] if record else "",
-            "model": record["model"] if record else "",
-            "last_activity": "-",
-            "note": "",
-        }
-        if effective_status == "corrupt":
-            base["state"] = "corrupt"
-            base["note"] = effective.get(tid, {}).get("note", "")
-            rows.append(base)
-            continue
-        if record is None:
-            # frontmatter active 但无 attempt：脏状态，标注无 reserve。
-            base["state"] = f"{effective_status}(无 reserve)"
-            rows.append(base)
-            continue
-        if main_statuses.get(tid) in ctx.TERMINAL_STATUSES:
-            base["state"] = main_statuses[tid]
-            rows.append(base)
-            continue
-        report = record.get("report")
-        if record["state"] == "integrated":
-            base["state"] = "done"
-        elif record["state"] == "running":
-            base["state"] = "running(inline)"
-        else:
-            verdict, _kind, detail = verifier(
-                record["tid"], record["attempt"], record["execution_id"]
-            )
-            if verdict == "ready":
-                base["state"] = "done待合并"
-                base["note"] = detail
-            elif report and report.get("status") == "blocked":
-                base["state"] = "blocked"
-                base["note"] = report.get("reason", "")
-            elif record["terminal_status"] in ("failed", "stopped") or (
-                report and report.get("status") == "failed"
-            ):
-                fail_class = (report or {}).get("class", "task")
-                base["state"] = f"failed:{fail_class}"
-                base["note"] = (report or {}).get("reason", "")
-            else:
-                base["state"] = f"terminal:{record['terminal_status']}"
-                base["note"] = detail if verdict == "contract" else ""
-        if record["attempt"] in overlapping_attempts(tid, events):
-            base["state"] = "contract:overlap"
-        rows.append(base)
-    return rows

@@ -120,7 +120,7 @@ def test_r01_real_source_reference_rewritten_but_url_not(tmp_path: Path) -> None
     _commit_all(root, "legacy pending with outside refs")
 
     migrate_entity_storage(_sync(root), write=True)
-    assert "docs/pending/p001_x.md" in (root / "docs/handoff.md").read_text(encoding="utf-8")
+    assert "docs/tasks/t0001_x/task.md" in (root / "docs/handoff.md").read_text(encoding="utf-8")
     assert "https://example.com/docs/pending/todo/guide.md" in (
         root / "README.md"
     ).read_text(encoding="utf-8")
@@ -143,10 +143,10 @@ def test_r02_old_dir_relative_link_follows_renumber(tmp_path: Path) -> None:
 
     migrate_entity_storage(_sync(root), write=True)
 
-    peer = (root / "docs/pending/p002_peer.md").read_text(encoding="utf-8")
+    peer = (root / "docs/tasks/t0003_peer/task.md").read_text(encoding="utf-8")
     assert "p001_moved.md" not in peer, peer
-    assert "p003_moved.md#detail" in peer, peer
-    assert (root / "docs/pending/p003_moved.md").is_file()
+    assert "../t0002_moved/task.md#detail" in peer, peer
+    assert (root / "docs/tasks/t0002_moved/task.md").is_file()
     assert entity_storage_migration_status(_sync(root)) == []
 
 
@@ -170,7 +170,8 @@ def test_r03_outside_report_md_reference_updated_and_declared(tmp_path: Path) ->
 
     migrate_entity_storage(_sync(root), write=True)
     text = (root / "docs/design/report.md").read_text(encoding="utf-8")
-    assert "docs/findings/d002_b.md" in text, text
+    assert "docs/findings/d0002_b.md" in text, text
+    assert "docs/findings/d0001_b.md" not in text, text
     assert "docs/findings/d001_b.md" not in text, text
 
 
@@ -193,8 +194,8 @@ def test_r04_older_ledger_keeps_original_number(tmp_path: Path) -> None:
     _commit_all(root, "new file", at="2026-01-03T00:00:00+08:00")
 
     plan = build_migration_plan(_sync(root))
-    assert _ledger_item(plan, from_ledger=True).final_id == "d001"
-    assert _ledger_item(plan, from_ledger=False).final_id == "d002"
+    assert _ledger_item(plan, from_ledger=True).final_id == "d0001"
+    assert _ledger_item(plan, from_ledger=False).final_id == "d0002"
 
 
 def test_r04_later_ledger_yields_to_earlier_file(tmp_path: Path) -> None:
@@ -207,8 +208,8 @@ def test_r04_later_ledger_yields_to_earlier_file(tmp_path: Path) -> None:
     _commit_all(root, "late ledger", at="2026-01-03T00:00:00+08:00")
 
     plan = build_migration_plan(_sync(root))
-    assert _ledger_item(plan, from_ledger=False).final_id == "d001"
-    assert _ledger_item(plan, from_ledger=True).final_id == "d002"
+    assert _ledger_item(plan, from_ledger=False).final_id == "d0001"
+    assert _ledger_item(plan, from_ledger=True).final_id == "d0002"
 
 
 # ---------------------------------------------------------------------------
@@ -235,12 +236,12 @@ def test_r05_pending_and_spike_bare_references_reported(tmp_path: Path) -> None:
 
     plan = build_migration_plan(_sync(root))
     reports = plan.reference_reports
-    assert any("p001_probe" in r and "d001" in r for r in reports), reports
-    assert any("s001_probe" in r and "d001" in r for r in reports), reports
+    assert any("t0001_probe" in r and "d001" in r for r in reports), reports
+    assert any("s0001_probe" in r and "d001" in r for r in reports), reports
 
     migrate_entity_storage(_sync(root), write=True)
-    assert "Evidence d001." in (root / "docs/pending/p001_probe.md").read_text(encoding="utf-8")
-    assert "Evidence d001." in (root / "docs/spikes/s001_probe/report.md").read_text(encoding="utf-8")
+    assert "Evidence d001." in (root / "docs/tasks/t0001_probe/task.md").read_text(encoding="utf-8")
+    assert "Evidence d001." in (root / "docs/spikes/s0001_probe/report.md").read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -273,7 +274,9 @@ def test_r06_handoff_json_reported_and_never_written(tmp_path: Path) -> None:
     ), plan.reference_reports
 
     migrate_entity_storage(_sync(root), write=True)
-    assert handoff.read_bytes() == before
+    migrated_handoff = root / "docs/tasks/t0001_probe/handoff.json"
+    assert migrated_handoff.read_bytes() == before
+    assert not (root / "docs/tasks/t001_probe").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -313,11 +316,11 @@ def test_r02b_relocated_pending_link_to_unmoved_target(tmp_path: Path) -> None:
 
     migrate_entity_storage(_sync(root), write=True)
 
-    text = (root / "docs/pending/p001_probe.md").read_text(encoding="utf-8")
+    text = (root / "docs/tasks/t0001_probe/task.md").read_text(encoding="utf-8")
     assert "../../findings/d001_fact.md" not in text, text
-    assert "../findings/d001_fact.md#evidence" in text, text
+    assert "../../findings/d0001_fact.md#evidence" in text, text
     # 迁移后：从最终位置解析，仍指向同一个存在目标
-    assert (root / "docs/pending" / "../findings/d001_fact.md").resolve().is_file()
+    assert (root / "docs/tasks/t0001_probe" / "../../findings/d0001_fact.md").resolve().is_file()
     assert entity_storage_migration_status(_sync(root)) == []
 
 
@@ -339,11 +342,11 @@ def test_r02b_relocated_spike_link_to_unmoved_target(tmp_path: Path) -> None:
 
     migrate_entity_storage(_sync(root), write=True)
 
-    text = (root / "docs/spikes/s001_probe/report.md").read_text(encoding="utf-8")
+    text = (root / "docs/spikes/s0001_probe/report.md").read_text(encoding="utf-8")
     assert "../../../findings/d001_fact.md" not in text, text
-    assert "../../findings/d001_fact.md#evidence" in text, text
+    assert "../../findings/d0001_fact.md#evidence" in text, text
     assert (
-        root / "docs/spikes/s001_probe" / "../../findings/d001_fact.md"
+        root / "docs/spikes/s0001_probe" / "../../findings/d0001_fact.md"
     ).resolve().is_file()
     assert entity_storage_migration_status(_sync(root)) == []
 
@@ -372,11 +375,11 @@ def test_r04b_findings_ledger_two_digit_ordinal(tmp_path: Path) -> None:
 
     plan = build_migration_plan(_sync(root))
     by_rel = {f.source_rel: f for f in plan.findings if f.from_ledger}
-    assert by_rel["docs/findings.md#2"].final_id == "d001", {
+    assert by_rel["docs/findings.md#2"].final_id == "d0001", {
         k: v.final_id for k, v in by_rel.items() if "#" in k and ("#2" in k or "#10" in k)
     }
     assert "earlier" in by_rel["docs/findings.md#2"].content
-    assert by_rel["docs/findings.md#10"].final_id == "d029"
+    assert by_rel["docs/findings.md#10"].final_id == "d0029"
     assert "later" in by_rel["docs/findings.md#10"].content
 
 
@@ -387,7 +390,9 @@ def test_r04b_pending_ledger_two_digit_ordinal(tmp_path: Path) -> None:
 
     plan = build_migration_plan(_sync(root))
     by_rel = {p.source_rel: p for p in plan.pendings if p.from_ledger}
-    assert by_rel["docs/pending.md#2"].final_id == "p001", {
-        k: v.final_id for k, v in by_rel.items() if "#" in k and ("#2" in k or "#10" in k)
+    assert by_rel["docs/pending.md#2"].final_tid == "t0001", {
+        k: v.final_tid for k, v in by_rel.items() if "#" in k and ("#2" in k or "#10" in k)
     }
-    assert by_rel["docs/pending.md#10"].final_id == "p029"
+    assert "earlier" in by_rel["docs/pending.md#2"].progress_md_content
+    assert by_rel["docs/pending.md#10"].final_tid == "t0002"
+    assert "later" in by_rel["docs/pending.md#10"].progress_md_content

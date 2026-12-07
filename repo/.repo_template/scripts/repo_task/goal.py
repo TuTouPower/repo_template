@@ -6,7 +6,7 @@ goal 模式的提示词必须是可机器判定的终态，而不是过程指令
   无参且已有快照时只读展示，不改顺序；首次无快照才按 todo ∪ active 依赖拓扑冻结。
   重建须显式 tid 或 ``--reset``；显式 tid 覆盖且与旧队列不一致时须确认（或 ``--yes``），
   ``--reset`` 直接覆盖免确认。
-- ``goal-check``：只读判定器。权威 = ledger 投影 + 主干状态 + worktree 登记，
+- ``goal --check``：只读判定器。权威 = ledger 投影 + 主干状态 + worktree 登记，
   不看 transcript。输出逐 tid 状态行与一个总结 marker：
 
   - ``GOAL_QUEUE_COMPLETE``（exit 0）：全部 closed/integrated
@@ -53,7 +53,7 @@ GOAL_LINE_TEMPLATE = (
     "停止条件仅限 task-run skill「停止条件」列举项；attempt report=blocked 只停所在链："
     "按 skill 跳过该链后续成员并继续其它链。"
     "队列处理完后按 skill 一次性列出待合分支并询问合并授权。"
-    "终态判定：在主仓根目录运行 python3 .repo_template/scripts/task.py goal-check——"
+    "终态判定：在主仓根目录运行 python3 .repo_template/scripts/task.py goal --check——"
     "输出 GOAL_QUEUE_COMPLETE 或 GOAL_QUEUE_STOPPED 即本 goal 结束；"
     "GOAL_QUEUE_INCOMPLETE 表示继续（含已有阻塞点但其它链仍可继续执行的情况，"
     "stopped_at 行标出阻塞点与被跳过成员）。"
@@ -75,6 +75,10 @@ def _compute_queue(args, repo) -> list[str]:
             if task is None:
                 raise ctx.TaskDataError(f"{tid} 不存在")
             status = task["status"]
+            if status in ctx.UNSCHEDULED_STATUSES:
+                raise ctx.TaskDataError(
+                    f"{tid} status={status}（草稿/暂搁不可入 goal 队列；请先 promote 为 todo 或走 /task-fix）"
+                )
             if status in ctx.TERMINAL_STATUSES:
                 raise ctx.TaskDataError(f"{tid} 已是终态（{status}）；done/dropped 永不入队")
             queue.append(tid)
@@ -172,8 +176,19 @@ def _clear_snapshot(repo) -> None:
     print("队列为空：没有 todo/active task；不生成 goal。")
 
 
-@control_locked
 def cmd_goal(args) -> None:
+    if getattr(args, "check", False):
+        if getattr(args, "tids", None) or any(
+            getattr(args, flag, False) for flag in ("reset", "clear", "yes")
+        ):
+            sys.exit("goal --check 为只读判定，与 tid / --reset / --clear / --yes 互斥")
+        cmd_goal_check(args)
+        return
+    _cmd_goal_mutate(args)
+
+
+@control_locked
+def _cmd_goal_mutate(args) -> None:
     repo = args.repo
     require_primary_worktree(repo=repo)
     clear = bool(getattr(args, "clear", False))

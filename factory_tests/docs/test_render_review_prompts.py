@@ -76,11 +76,11 @@ def stub_diff_anchor_validation(request, monkeypatch):
 def test_parse_front_matter_reads_keys(tmp_path):
     p = tmp_path / "task.md"
     p.write_text(
-        '---\ntid: t001\nslug: foo\ndiff_anchor: "abc1234"\n---\nbody\n',
+        '---\ntid: t0001\nslug: foo\ndiff_anchor: "abc1234"\n---\nbody\n',
         encoding="utf-8",
     )
     fm = parse_front_matter(p)
-    assert fm["tid"] == "t001"
+    assert fm["tid"] == "t0001"
     assert fm["slug"] == "foo"
     assert fm["diff_anchor"] == "abc1234"
 
@@ -158,7 +158,7 @@ def test_extract_section_info_string_fence_is_content_not_close():
 def test_review_scope_fingerprint_rejects_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(rrp, "monitoring_scope_fingerprint", lambda *_a, **_k: "")
     with pytest.raises(SystemExit, match="指纹无法计算"):
-        rrp.review_scope_fingerprint("abc", "t001_foo", repo=_repo(tmp_path))
+        rrp.review_scope_fingerprint("abc", "t0001_foo", repo=_repo(tmp_path))
 
 
 def test_render_fails_closed_when_scope_fingerprint_is_empty(tmp_path, monkeypatch):
@@ -176,17 +176,17 @@ def test_render_fails_closed_when_scope_fingerprint_is_empty(tmp_path, monkeypat
 def test_apply_placeholders_substitutes_all_keys():
     template = "{tid} {slug} {spec_path} {task_dir_rel} {task_dir} {repo_root} {diff_anchor} {review_level} {contract_section} {context_section}"
     values = {
-        "tid": "t001", "slug": "foo", "spec_path": "s.md",
+        "tid": "t0001", "slug": "foo", "spec_path": "s.md",
         "task_dir_rel": "d", "task_dir": "/abs/d", "repo_root": "/abs",
         "diff_anchor": "abc",
         "review_level": "full", "contract_section": "C", "context_section": "X",
     }
-    assert apply_placeholders(template, values) == "t001 foo s.md d /abs/d /abs abc full C X"
+    assert apply_placeholders(template, values) == "t0001 foo s.md d /abs/d /abs abc full C X"
 
 
 def test_apply_placeholders_leaves_unknown_braces():
-    out = apply_placeholders("{tid} {unknown}", {"tid": "t001"})
-    assert "t001" in out
+    out = apply_placeholders("{tid} {unknown}", {"tid": "t0001"})
+    assert "t0001" in out
     assert "{unknown}" in out
 
 
@@ -212,10 +212,10 @@ def _make_prompts_dir(tmp_path):
 
 
 def _make_task_dir(tmp_path, level="full", contract="AC1", context="策略"):
-    task_dir = tmp_path / "t001_foo"
+    task_dir = tmp_path / "t0001_foo"
     task_dir.mkdir()
     (task_dir / "progress.md").write_text(
-        f'---\ntid: t001\nslug: foo\nstatus: todo\ndiff_anchor: "abc1234"\nspec_source_sha: "abc1234"\nreview_level: "{level}"\n---\nbody\n',
+        f'---\ntid: t0001\nslug: foo\nstatus: todo\ndiff_anchor: "abc1234"\nspec_source_sha: "abc1234"\nreview_level: "{level}"\n---\nbody\n',
         encoding="utf-8",
     )
     (task_dir / "task.md").write_text(
@@ -232,7 +232,7 @@ def test_render_full_returns_two_prompts(tmp_path, monkeypatch):
     out = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
     assert set(out.keys()) == {"code_review_prompt.md", "test_review_prompt.md"}
     for content in out.values():
-        assert "t001" in content
+        assert "t0001" in content
         assert "AC1" in content
         assert "策略" in content
 
@@ -243,7 +243,7 @@ def test_render_single_returns_one_prompt(tmp_path, monkeypatch):
     task_dir = _make_task_dir(tmp_path, level="single")
     out = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
     assert list(out.keys()) == ["general_review_prompt.md"]
-    assert "t001" in out["general_review_prompt.md"]
+    assert "t0001" in out["general_review_prompt.md"]
 
 
 def test_render_rejects_invalid_review_level(tmp_path, monkeypatch):
@@ -262,7 +262,7 @@ def test_render_rejects_spec_outside_repository(tmp_path, monkeypatch):
     _set_templates(_make_prompts_dir(repo))
     task_dir = _make_task_dir(repo)
     (task_dir / "progress.md").write_text(
-        "---\ntid: t001\nslug: foo\ndiff_anchor: abc\nspec_source_sha: abc\n"
+        "---\ntid: t0001\nslug: foo\ndiff_anchor: abc\nspec_source_sha: abc\n"
         "spec_path: ../private.md\n---\nbody\n",
         encoding="utf-8",
     )
@@ -280,7 +280,7 @@ def test_render_rejects_external_spec_symlink(tmp_path, monkeypatch):
     task_dir = _make_task_dir(repo)
     (repo / "linked_spec.md").symlink_to(outside)
     (task_dir / "progress.md").write_text(
-        "---\ntid: t001\nslug: foo\ndiff_anchor: abc\nspec_source_sha: abc\n"
+        "---\ntid: t0001\nslug: foo\ndiff_anchor: abc\nspec_source_sha: abc\n"
         "spec_path: linked_spec.md\n---\nbody\n",
         encoding="utf-8",
     )
@@ -293,7 +293,7 @@ def test_render_rejects_backslash_spec_path(tmp_path, monkeypatch):
     _set_templates(_make_prompts_dir(tmp_path))
     task_dir = _make_task_dir(tmp_path)
     (task_dir / "progress.md").write_text(
-        "---\ntid: t001\nslug: foo\ndiff_anchor: abc\nspec_source_sha: abc\n"
+        "---\ntid: t0001\nslug: foo\ndiff_anchor: abc\nspec_source_sha: abc\n"
         "spec_path: docs\\spec.md\n---\nbody\n",
         encoding="utf-8",
     )
@@ -304,10 +304,10 @@ def test_render_rejects_backslash_spec_path(tmp_path, monkeypatch):
 @pytest.mark.stub_anchor
 def test_render_missing_contract_section_errors(tmp_path, monkeypatch):
     _set_templates(_make_prompts_dir(tmp_path))
-    task_dir = tmp_path / "t001_foo"
+    task_dir = tmp_path / "t0001_foo"
     task_dir.mkdir()
     (task_dir / "progress.md").write_text(
-        '---\ntid: t001\nslug: foo\ndiff_anchor: "abc"\nspec_source_sha: "abc"\n---\nx\n',
+        '---\ntid: t0001\nslug: foo\ndiff_anchor: "abc"\nspec_source_sha: "abc"\n---\nx\n',
         encoding="utf-8",
     )
     (task_dir / "task.md").write_text("# Spec\n无契约区\n", encoding="utf-8")
@@ -317,10 +317,10 @@ def test_render_missing_contract_section_errors(tmp_path, monkeypatch):
 
 def test_render_missing_diff_anchor_errors(tmp_path, monkeypatch):
     _set_templates(_make_prompts_dir(tmp_path))
-    task_dir = tmp_path / "t001_foo"
+    task_dir = tmp_path / "t0001_foo"
     task_dir.mkdir()
     (task_dir / "progress.md").write_text(
-        '---\ntid: t001\nslug: foo\ndiff_anchor: ""\nspec_source_sha: "abc"\n---\nx\n',
+        '---\ntid: t0001\nslug: foo\ndiff_anchor: ""\nspec_source_sha: "abc"\n---\nx\n',
         encoding="utf-8",
     )
     (task_dir / "task.md").write_text("# Spec\n## 契约区\nAC\n", encoding="utf-8")
@@ -330,10 +330,10 @@ def test_render_missing_diff_anchor_errors(tmp_path, monkeypatch):
 
 def test_render_missing_spec_source_sha_errors(tmp_path, monkeypatch):
     _set_templates(_make_prompts_dir(tmp_path))
-    task_dir = tmp_path / "t001_foo"
+    task_dir = tmp_path / "t0001_foo"
     task_dir.mkdir()
     (task_dir / "progress.md").write_text(
-        '---\ntid: t001\nslug: foo\ndiff_anchor: "abc"\nspec_source_sha: ""\n---\nx\n',
+        '---\ntid: t0001\nslug: foo\ndiff_anchor: "abc"\nspec_source_sha: ""\n---\nx\n',
         encoding="utf-8",
     )
     (task_dir / "task.md").write_text("# Spec\n## 契约区\nAC\n", encoding="utf-8")
@@ -366,7 +366,7 @@ def _git(repo, *args):
 
 
 def _init_repo_with_task(tmp_path, monkeypatch, contract="AC1"):
-    """真实 git 仓库：prompts 模板 + t001_foo task（spec 已提交），返回 task_dir。"""
+    """真实 git 仓库：prompts 模板 + t0001_foo task（spec 已提交），返回 task_dir。"""
     _set_templates(_make_prompts_dir(tmp_path))
     task_dir = _make_task_dir(tmp_path, contract=contract)
     _git(tmp_path, "init", "-b", "main")
@@ -377,7 +377,7 @@ def _init_repo_with_task(tmp_path, monkeypatch, contract="AC1"):
     anchor = _git(tmp_path, "rev-parse", "--short", "HEAD").stdout.strip()
     full_sha = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
     (task_dir / "progress.md").write_text(
-        f'---\ntid: t001\nslug: foo\nstatus: active\ndiff_anchor: "{anchor}"\nspec_source_sha: "{full_sha}"\nreview_level: "full"\n---\nbody\n',
+        f'---\ntid: t0001\nslug: foo\nstatus: active\ndiff_anchor: "{anchor}"\nspec_source_sha: "{full_sha}"\nreview_level: "full"\n---\nbody\n',
         encoding="utf-8",
     )
     return task_dir
@@ -427,10 +427,10 @@ def test_no_drift_notice_when_only_context_changed(tmp_path, monkeypatch):
 
 def test_no_drift_notice_when_only_ac_checkbox_checked(tmp_path, monkeypatch):
     task_dir = _init_repo_with_task(
-        tmp_path, monkeypatch, contract="- [ ] AC-001: 可独立验证行为"
+        tmp_path, monkeypatch, contract="- [ ] AC-0001: 可独立验证行为"
     )
     (task_dir / "task.md").write_text(
-        "# Spec\n## 契约区\n\n- [x] AC-001: 可独立验证行为\n\n## 上下文区\n\n策略\n",
+        "# Spec\n## 契约区\n\n- [x] AC-0001: 可独立验证行为\n\n## 上下文区\n\n策略\n",
         encoding="utf-8",
     )
     out = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
@@ -466,42 +466,42 @@ def test_drift_baseline_uses_non_main_default_branch_and_rejects_body_spoofing(
     _git(tmp_path, "add", "base.txt")
     _git(tmp_path, "commit", "-m", "m0")
 
-    # 从 m0 分叉出链尾分支 t001_chain（其中不含 t002_new）
-    _git(tmp_path, "checkout", "-b", "t001_chain")
+    # 从 m0 分叉出链尾分支 t0001_chain（其中不含 t0002_new）
+    _git(tmp_path, "checkout", "-b", "t0001_chain")
     (tmp_path / "chain.txt").write_text("c1\n", encoding="utf-8")
     _git(tmp_path, "add", "chain.txt")
     _git(tmp_path, "commit", "-m", "chain commit")
     chain_anchor = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
 
-    # 回到非 main 主干创建 t002_new（status: todo）
+    # 回到非 main 主干创建 t0002_new（status: todo）
     _git(tmp_path, "checkout", primary_branch)
-    task_dir = tmp_path / "docs/tasks/t002_new"
+    task_dir = tmp_path / "docs/tasks/t0002_new"
     task_dir.mkdir(parents=True)
     (task_dir / "progress.md").write_text(
-        "---\ntid: t002\nslug: new\ntitle: new\nstatus: todo\nbranch: \"\"\n"
+        "---\ntid: t0002\nslug: new\ntitle: new\nstatus: todo\nbranch: \"\"\n"
         "worktree: \"\"\nreview_level: single\ndiff_anchor: \"\"\n"
-        "depends_on: t001\nconflicts_with: \"\"\nnote: \"\"\n---\nbody\n",
+        "depends_on: t0001\nconflicts_with: \"\"\nnote: \"\"\n---\nbody\n",
         encoding="utf-8",
     )
     (task_dir / "task.md").write_text(
-        "# Spec\n## 契约区\n\n- [ ] AC-001: 初始契约\n\n## 上下文区\n\n策略\n",
+        "# Spec\n## 契约区\n\n- [ ] AC-0001: 初始契约\n\n## 上下文区\n\n策略\n",
         encoding="utf-8",
     )
     _git(tmp_path, "add", "-A")
-    _git(tmp_path, "commit", "-m", "add t002 on primary")
+    _git(tmp_path, "commit", "-m", "add t0002 on primary")
     primary_source_sha = _git(tmp_path, "rev-parse", primary_branch).stdout.strip()
 
-    # 模拟在链尾 worktree 中激活 t002_new（diff_anchor = chain_anchor，spec_source_sha = primary_source_sha）
+    # 模拟在链尾 worktree 中激活 t0002_new（diff_anchor = chain_anchor，spec_source_sha = primary_source_sha）
     (task_dir / "progress.md").write_text(
-        f"---\ntid: t002\nslug: new\ntitle: new\nstatus: active\nbranch: t002_new\n"
+        f"---\ntid: t0002\nslug: new\ntitle: new\nstatus: active\nbranch: t0002_new\n"
         f"worktree: ../wt\nreview_level: single\ndiff_anchor: {chain_anchor}\n"
         f"spec_source_sha: {primary_source_sha}\n"
-        "depends_on: t001\nconflicts_with: \"\"\nnote: \"\"\n---\nbody\n",
+        "depends_on: t0001\nconflicts_with: \"\"\nnote: \"\"\n---\nbody\n",
         encoding="utf-8",
     )
     # 契约未改（仅勾选 AC）时无 drift
     (task_dir / "task.md").write_text(
-        "# Spec\n## 契约区\n\n- [x] AC-001: 初始契约\n\n## 上下文区\n\n策略\n",
+        "# Spec\n## 契约区\n\n- [x] AC-0001: 初始契约\n\n## 上下文区\n\n策略\n",
         encoding="utf-8",
     )
     out = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
@@ -509,7 +509,7 @@ def test_drift_baseline_uses_non_main_default_branch_and_rejects_body_spoofing(
 
     # 实施期篡改契约文本时，相对非 main 主干基线检出 drift
     (task_dir / "task.md").write_text(
-        "# Spec\n## 契约区\n\n- [x] AC-001: 被篡改契约\n\n## 上下文区\n\n策略\n",
+        "# Spec\n## 契约区\n\n- [x] AC-0001: 被篡改契约\n\n## 上下文区\n\n策略\n",
         encoding="utf-8",
     )
     out_drifted = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
@@ -518,19 +518,19 @@ def test_drift_baseline_uses_non_main_default_branch_and_rejects_body_spoofing(
 
     # 正文伪造 `status: todo` 而 front matter 为 status: done 时，不得当作 todo 基线换源
     (task_dir / "progress.md").write_text(
-        "---\ntid: t002\nslug: new\ntitle: new\nstatus: done\nbranch: \"\"\n"
+        "---\ntid: t0002\nslug: new\ntitle: new\nstatus: done\ndelivery_mode: standard\nbranch: \"\"\n"
         "worktree: \"\"\nreview_level: single\ndiff_anchor: \"\"\n"
-        "depends_on: t001\nconflicts_with: \"\"\nnote: \"\"\n---\nstatus: todo\n",
+        "depends_on: t0001\nconflicts_with: \"\"\nnote: \"\"\n---\nstatus: todo\n",
         encoding="utf-8",
     )
     _git(tmp_path, "add", str(task_dir / "progress.md"))
     _git(tmp_path, "commit", "-m", "mark done with spoofed body")
     spoofed_sha = _git(tmp_path, "rev-parse", "HEAD").stdout.strip()
     (task_dir / "progress.md").write_text(
-        f"---\ntid: t002\nslug: new\ntitle: new\nstatus: active\nbranch: t002_new\n"
+        f"---\ntid: t0002\nslug: new\ntitle: new\nstatus: active\nbranch: t0002_new\n"
         f"worktree: ../wt\nreview_level: single\ndiff_anchor: {chain_anchor}\n"
         f"spec_source_sha: {spoofed_sha}\n"
-        "depends_on: t001\nconflicts_with: \"\"\nnote: \"\"\n---\nbody\n",
+        "depends_on: t0001\nconflicts_with: \"\"\nnote: \"\"\n---\nbody\n",
         encoding="utf-8",
     )
     with pytest.raises(SystemExit, match="契约区 drift 基线读取失败"):
@@ -568,7 +568,7 @@ def _assert_prompt_cwd_independent_and_anchored(content, root):
     assert f"git -C '{root}' status --short" in content
     assert "git status --short" not in content
     # 报告写入用绝对落点
-    assert f"`{root}/t001_foo/review_" in content
+    assert f"`{root}/t0001_foo/review_" in content
     # 不得依赖 cd（bash cd 不改变后续工具工作根）
     assert "随后 `cd" not in content
     # 旧假防线不得复活
@@ -589,8 +589,8 @@ def test_real_templates_cwd_independent_and_anchored_git(tmp_path, monkeypatch, 
 def test_real_templates_output_line_absolute_and_rel(tmp_path, monkeypatch):
     """输出指令行：绝对落点 + 仓库内相对路径 task_dir_rel 一并展示。"""
     out, root = _render_real_templates(tmp_path, monkeypatch)
-    assert f"输出到 `{root}/t001_foo/review_code.md`（仓库内相对路径 `t001_foo`）" in out["code_review_prompt.md"]
-    assert f"输出到 `{root}/t001_foo/review_test.md`（仓库内相对路径 `t001_foo`）" in out["test_review_prompt.md"]
+    assert f"输出到 `{root}/t0001_foo/review_code.md`（仓库内相对路径 `t0001_foo`）" in out["code_review_prompt.md"]
+    assert f"输出到 `{root}/t0001_foo/review_test.md`（仓库内相对路径 `t0001_foo`）" in out["test_review_prompt.md"]
 
 
 @pytest.mark.stub_anchor
@@ -600,8 +600,10 @@ def test_real_templates_require_tick_labels_in_every_report(tmp_path, monkeypatc
     out, _ = _render_real_templates(tmp_path, monkeypatch, level=level)
     assert len(out) == (2 if level == "full" else 1)
     for content in out.values():
-        assert "- AC-NNN：TICK-VALID，re_verified。" in content
-        assert "- AC-NNN：TICK-VOID，trust_prior。" in content
+        assert "- AC-0001：TICK-VALID，re_verified。" in content
+        assert "- AC-0002：TICK-VOID，trust_prior。" in content
+        assert "- AC-NNNN：TICK-VALID，re_verified。" in content
+        assert "- AC-NNNN：TICK-VOID，trust_prior。" in content
         assert "### AC 复验方式" in content
         assert "重新列出全部 AC 行" in content
         assert "coverage = re_verified / 总 AC 数" in content

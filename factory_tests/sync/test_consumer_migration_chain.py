@@ -30,6 +30,7 @@ from template_sync.healthcheck import run_healthcheck
 from template_sync.state_root_migration import state_root_migration_status
 
 AUDIT_TEXT = "2026-10-01 rewind t001\n2026-10-02 finish t001\n"
+UPGRADED_AUDIT_TEXT = "2026-10-01 rewind t0001\n2026-10-02 finish t0001\n"
 LEGACY_HOOK = FIXTURES / "pre_commit_988fd06"
 
 
@@ -218,20 +219,21 @@ def test_consumer_migration_chain_from_988fd06_layout(tmp_path: Path, monkeypatc
     state = common_state_dir(consumer)
     journal = json.loads((state / "sync_transaction/transaction.json").read_text())
     assert journal["status"] == "applied"
-    assert (state / "tasks_audit.log").read_text() == AUDIT_TEXT
+    assert (state / "tasks_audit.log").read_text() == UPGRADED_AUDIT_TEXT
     assert (state / "ledger.jsonl").read_text() == '{"event": "start"}\n'
     assert not (consumer / "docs/runtime").exists()
     for rel in (".scratch/repo_sync_rollback", ".scratch/task_graph_transaction"):
         assert not (consumer / rel).exists()
         assert (state / "sync_transaction" / rel / "transaction.json").exists()
-    assert (consumer / "docs/tasks/t001_alpha/progress.md").is_file()
-    assert 'status: "todo"' in (consumer / "docs/tasks/t002_beta/progress.md").read_text(encoding="utf-8")
-    pending_path = consumer / "docs/pending/p001_fix_cli.md"
-    assert pending_path.is_file()
-    pending_fm, _ = parse_front_matter(pending_path)
+    assert (consumer / "docs/tasks/t0001_alpha/progress.md").is_file()
+    assert 'status: "todo"' in (consumer / "docs/tasks/t0002_beta/progress.md").read_text(encoding="utf-8")
+    assert not (consumer / "docs/pending").exists()
+    migrated_pending = consumer / "docs/tasks/t0003_fix_cli/progress.md"
+    assert migrated_pending.is_file()
+    pending_fm, _ = parse_front_matter(migrated_pending)
     assert pending_fm["created_at"] == pending_created
     assert pending_fm["created_at_source"] == "git-backfill"
-    task_fm, _ = parse_front_matter(consumer / "docs/tasks/t001_alpha/progress.md")
+    task_fm, _ = parse_front_matter(consumer / "docs/tasks/t0001_alpha/progress.md")
     assert task_fm["created_at"] == task_created
     assert task_fm["created_at_source"] == "git-backfill"
     assert not (consumer / "docs/archive/tasks").exists()
@@ -239,7 +241,7 @@ def test_consumer_migration_chain_from_988fd06_layout(tmp_path: Path, monkeypatc
     agents = (consumer / "AGENTS.md").read_text()
     assert "这是消费项目介绍。" in agents and "<!-- repo-template:begin -->" in agents
     specs = {item["slug"]: item for item in load_specs(consumer)}
-    assert specs["feature"]["tasks"] == ["t001"]
+    assert specs["feature"]["tasks"] == ["t0001"]
     assert specs["old"]["status"] == "retired"
     assert sorted(path.name for path in (consumer / "docs/reviews").glob("review_*")) == [
         f"review_2026010{index}_120000" for index in range(3, 8)]
@@ -259,7 +261,7 @@ def test_consumer_migration_chain_from_988fd06_layout(tmp_path: Path, monkeypatc
     assert json.loads((state / "sync_transaction/transaction.json").read_text())["status"] == "accepted"
     assert run_healthcheck(ctx.SyncContext.for_consumer(consumer)) == []
     goal_snap = json.loads((state / "goal_queue.json").read_text(encoding="utf-8"))
-    assert goal_snap == {"version": 2, "created_at": "", "queue": ["t001"], "edges": []}
+    assert goal_snap == {"version": 2, "created_at": "", "queue": ["t0001"], "edges": []}
     goal_view = _run([sys.executable, str(consumer / ".repo_template/scripts/task.py"), "goal"])
     assert goal_view.returncode == 0, goal_view.stdout + goal_view.stderr
-    assert "t001" in goal_view.stdout
+    assert "t0001" in goal_view.stdout

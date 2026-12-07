@@ -14,7 +14,7 @@ from repo_task import context as ctx
 from repo_task import integration
 from repo_task.context import RepoContext, TaskDataError
 
-ACTIVE = "docs/tasks/t001_alpha"
+ACTIVE = "docs/tasks/t0001_alpha"
 SHARED = "shared_overlap.txt"
 DATA = "data.txt"
 
@@ -30,13 +30,13 @@ def _prepare_overlapping_clean_merge(git_repo):
         target = worktree / SHARED
         target.write_text("line1 branch\nline2\nline3\n", encoding="utf-8")
 
-    identity, branch, _ = _prepare_done(git_repo, "t001", "alpha", mutate=mutate)
-    _cleanup(git_repo, "t001", identity)
+    identity, branch, _ = _prepare_done(git_repo, "t0001", "alpha", mutate=mutate)
+    _cleanup(git_repo, "t0001", identity)
     shared.write_text("line1\nline2\nline3 main\n", encoding="utf-8")
     _git(git_repo, "add", SHARED)
     _git(git_repo, "commit", "-m", "test: main edits shared tail")
     assert _git(
-        git_repo, "merge", "--no-ff", "-m", "merge(t001): t001_alpha", branch
+        git_repo, "merge", "--no-ff", "-m", "merge(t0001): t0001_alpha", branch
     ).returncode == 0
     merge = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
     return identity, branch, merge
@@ -46,7 +46,7 @@ def test_overlapping_clean_merge_already_merged_accepted(git_repo):
     """P1-2：重叠文件干净合并后 already_merged 幂等清理须放行，不再误报 tip 不一致。"""
     identity, branch, merge = _prepare_overlapping_clean_merge(git_repo)
 
-    result = _task_cli(git_repo, "integrate", "t001", *_identity_args(identity))
+    result = _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity))
 
     assert result.returncode == 0, result.stderr
     assert "跳过 merge" in result.stdout
@@ -67,20 +67,20 @@ def test_overlapping_clean_merge_continue_reentry_accepted(git_repo):
     def mutate(worktree):
         (worktree / SHARED).write_text("line1 branch\nline2\nline3\n", encoding="utf-8")
 
-    identity, branch, _ = _prepare_done(git_repo, "t001", "alpha", mutate=mutate)
-    _cleanup(git_repo, "t001", identity)
+    identity, branch, _ = _prepare_done(git_repo, "t0001", "alpha", mutate=mutate)
+    _cleanup(git_repo, "t0001", identity)
     shared.write_text("line1\nline2\nline3 main\n", encoding="utf-8")
     _git(git_repo, "add", SHARED)
     _git(git_repo, "commit", "-m", "test: main edits shared tail")
 
-    assert _task_cli(git_repo, "integrate", "t001", *_identity_args(identity)).returncode == 0
+    assert _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity)).returncode == 0
     first = _task_cli(
-        git_repo, "integrate", "t001", *_identity_args(identity), "--continue", "--keep-branch"
+        git_repo, "integrate", "t0001", *_identity_args(identity), "--continue", "--keep-branch"
     )
     assert first.returncode == 0, first.stderr
     # 模拟崩溃后重入：merge 已落盘但调用方重放 --continue，须复验认领而非误拒。
     second = _task_cli(
-        git_repo, "integrate", "t001", *_identity_args(identity), "--continue", "--keep-branch"
+        git_repo, "integrate", "t0001", *_identity_args(identity), "--continue", "--keep-branch"
     )
     assert second.returncode == 0, second.stderr
     assert len([e for e in _read_ledger(git_repo) if e["event"] == "integrated"]) == 1
@@ -91,9 +91,9 @@ def test_overlapping_clean_merge_continue_reentry_accepted(git_repo):
 
 def test_commit_hook_tree_rewrite_rejected_after_commit(git_repo):
     """P2：pre-commit hook 改写已校验内容，落盘 tree 复验须拒绝认领。"""
-    identity, branch, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", identity)
-    assert _task_cli(git_repo, "integrate", "t001", *_identity_args(identity)).returncode == 0
+    identity, branch, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", identity)
+    assert _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity)).returncode == 0
 
     hook = git_repo / ".git" / "hooks" / "pre-commit"
     hook.parent.mkdir(parents=True, exist_ok=True)
@@ -104,7 +104,7 @@ def test_commit_hook_tree_rewrite_rejected_after_commit(git_repo):
     hook.chmod(0o755)
     try:
         finished = _task_cli(
-            git_repo, "integrate", "t001", *_identity_args(identity), "--continue"
+            git_repo, "integrate", "t0001", *_identity_args(identity), "--continue"
         )
     finally:
         hook.unlink(missing_ok=True)
@@ -117,7 +117,7 @@ def test_commit_hook_tree_rewrite_rejected_after_commit(git_repo):
 def test_main_rewrite_command_quotes_special_chars(git_repo):
     """P2 A06：修复命令须 shlex.quote 路径与 ref，含空格路径可直接执行。"""
     context = RepoContext.for_root(git_repo)
-    branch = "t001_alpha"
+    branch = "t0001_alpha"
     quoted_path = f"{ACTIVE}/a b.md"
     command = integration._main_rewrite_command(quoted_path, branch, repo=context)
     assert command == f"git rm -f -- {shlex.quote(quoted_path)}"
@@ -130,11 +130,11 @@ def test_member_paths_changed_between_fail_closed(git_repo):
     context = RepoContext.for_root(git_repo)
     with pytest.raises(TaskDataError, match="无法比较"):
         integration._member_paths_changed_between(
-            "0" * 40, "HEAD", ["t001_alpha"], repo=context
+            "0" * 40, "HEAD", ["t0001_alpha"], repo=context
         )
     with pytest.raises(TaskDataError, match="无法解析 merge-base"):
         integration._main_touched_member_paths(
-            "refs/heads/nonexistent-branch-xyz", ["t001_alpha"], repo=context
+            "refs/heads/nonexistent-branch-xyz", ["t0001_alpha"], repo=context
         )
 
 
@@ -153,8 +153,8 @@ def _prepare_a06_member_overlap_merge(git_repo):
             "line1 branch\nline2\nline3\nline4\nline5\n", encoding="utf-8"
         )
 
-    identity, branch, tip = _prepare_done(git_repo, "t001", "alpha", mutate=mutate)
-    _cleanup(git_repo, "t001", identity)
+    identity, branch, tip = _prepare_done(git_repo, "t0001", "alpha", mutate=mutate)
+    _cleanup(git_repo, "t0001", identity)
 
     data.write_text("line1\nline2\nline3\nline4\nline5 main\n", encoding="utf-8")
     _git(git_repo, "add", data_path)
@@ -186,7 +186,7 @@ def test_a06_member_overlap_merge_claim_matches_precommit(git_repo):
     )
     assert staged_tree
 
-    _git(git_repo, "commit", "-m", "merge(t001): t001_alpha")
+    _git(git_repo, "commit", "-m", "merge(t0001): t0001_alpha")
     merge = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
     merge_tree = _git(git_repo, "rev-parse", f"{merge}^{{tree}}").stdout.strip()
     assert _git(git_repo, "show", f"{merge}:{data_path}").stdout == _git(

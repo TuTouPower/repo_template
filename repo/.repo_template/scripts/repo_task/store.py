@@ -84,10 +84,9 @@ def _cache_key(target: Path, template_name: str) -> str:
 def task_schedule_references(
     target_tid: str, tasks: list[dict] | None = None, *, repo: ctx.RepoContext | None = None,
 ) -> list[str]:
-    """返回非终态 task 中引用 target_tid 的字段，供 drop/purge 拒绝悬空边。
+    """返回可调度非终态 task（todo/active）中引用 target_tid 的字段，供 drop/park 拒绝悬空边。
 
-    只扫活跃目录：done/dropped/integrated task 的历史边无脚本清理途径，
-    若计入会永久锁死被引用 task 的 drop。
+    draft/parked 不允许持有调度边，done/dropped 历史边无脚本清理途径，均不阻断。
     """
     references = []
     if tasks is None:
@@ -97,7 +96,7 @@ def task_schedule_references(
     for task in tasks:
         if task["tid"] == target_tid:
             continue
-        if task["status"] in ctx.TERMINAL_STATUSES:
+        if task["status"] not in ctx.STATUS_ORDER:
             continue
         for field in ("depends_on", "conflicts_with"):
             tids = parse_tid_list(task.get(field, ""), field=f"{task['tid']}.{field}")
@@ -109,12 +108,10 @@ def task_schedule_references(
 def task_record(fm: dict, *, directory: str, source: str) -> dict:
     """校验 task front matter 与目录身份，返回统一状态记录。"""
     tid = fm.get("tid", "")
-    if not ctx.TID_RE.match(tid):
-        raise ctx.TaskDataError(f"{source}: front matter tid 非法（{tid!r}）")
-    number = int(ctx.TID_RE.match(tid).group(1))
-    if tid != f"t{number:03d}":
+    match = ctx.TID_RE.fullmatch(tid)
+    if not match:
         raise ctx.TaskDataError(
-            f"{source}: task 编号须为规范形式 t{number:03d}（收到 {tid!r}）"
+            f"{source}: front matter tid 非法（须四位 t0001~t9999，收到 {tid!r}）"
         )
     created_at = fm.get("created_at")
     if created_at:
@@ -125,9 +122,61 @@ def task_record(fm: dict, *, directory: str, source: str) -> dict:
     expected = f"{tid}_{fm.get('slug', '')}"
     if Path(directory).name != expected:
         raise ctx.TaskDataError(f"{directory}: 目录名与 front matter 不符（应为 {expected}）")
+    kind = fm.get("kind", "")
+    if kind not in ctx.TASK_KINDS:
+        raise ctx.TaskDataError(
+            f"{source}: kind 非法（{kind!r}；期望 {ctx.TASK_KINDS}）"
+        )
     status = fm.get("status", "")
     if status not in ctx.VALID_STATUSES:
         raise ctx.TaskDataError(f"{source}: status 非法（{status!r}）")
+    delivery_mode = fm.get("delivery_mode", "")
+    if status == "done":
+        if delivery_mode not in ("standard", "direct"):
+            raise ctx.TaskDataError(
+                f"{source}: status=done 时 delivery_mode 非法（{delivery_mode!r}；须为 'standard' 或 'direct'）"
+            )
+    elif delivery_mode != "":
+        raise ctx.TaskDataError(
+            f"{source}: status={status} 时 delivery_mode 必须为空（收到 {delivery_mode!r}）"
+        )
+    resolution = fm.get("resolution", "")
+    if status == "dropped":
+        if resolution not in ctx.VALID_DROP_RESOLUTIONS:
+            raise ctx.TaskDataError(
+                f"{source}: status=dropped 时 resolution 非法（{resolution!r}；期望 {ctx.VALID_DROP_RESOLUTIONS}）"
+            )
+    elif resolution != "":
+        raise ctx.TaskDataError(
+            f"{source}: status={status} 时 resolution 必须为空（收到 {resolution!r}）"
+        )
+    note = fm.get("note", "")
+    if status in ("parked", "dropped") and not str(note).strip():
+        raise ctx.TaskDataError(f"{source}: status={status} 时 note（理由）不能为空")
+    review_level = fm.get("review_level", "")
+    if status in ("draft", "parked") or (status == "done" and delivery_mode == "direct"):
+        for empty_field in ("branch", "worktree", "diff_anchor", "spec_source_sha", "review_level"):
+            if fm.get(empty_field, "") != "":
+                raise ctx.TaskDataError(
+                    f"{source}: status={status}（{delivery_mode or 'unscheduled'}）时 {empty_field} 必须为空"
+                )
+        if status in ("draft", "parked"):
+            for sched_field in ("depends_on", "conflicts_with"):
+                if fm.get(sched_field, "") != "":
+                    raise ctx.TaskDataError(
+                        f"{source}: status={status} 时 {sched_field} 必须为空"
+                    )
+    elif status in ("todo", "active") or (status == "done" and delivery_mode == "standard"):
+        if review_level not in ctx.REVIEW_LEVELS:
+            raise ctx.TaskDataError(
+                f"{source}: status={status} 时 review_level 非法（{review_level!r}）"
+            )
+        if status == "todo":
+            for empty_field in ("branch", "worktree"):
+                if fm.get(empty_field, "") != "":
+                    raise ctx.TaskDataError(
+                        f"{source}: status=todo 时 {empty_field} 必须为空"
+                    )
     record = {k: fm.get(k, "") for k in ctx.FRONT_MATTER_KEYS}
     record["dir"] = directory
     return record
@@ -414,12 +463,13 @@ def load_owner_task_at_ref(
 def task_effective_state(
     tid: str, primary_fm: dict, *, repo: ctx.RepoContext,
 ) -> str | None:
-    """main 副本为 todo 时，探测其被 worktree/未合并分支覆盖的有效状态。
+    """main 副本为 draft/parked/todo 时，探测其被 worktree/未合并分支覆盖的有效状态。
 
-    返回覆盖证据描述；无覆盖返回 None。main 中非 todo 状态以 main 为准，
-    同样返回 None。只读，供 edit/drop 在主仓拒绝操作过期 todo 副本。
+    返回覆盖证据描述；无覆盖返回 None。main 中 active/done/dropped 状态以自身所在
+    副本为准，同样返回 None。只读，供 edit/promote/park/drop/finish 在主仓拒绝操作过期副本。
     """
-    if primary_fm.get("status") != "todo":
+    primary_status = primary_fm.get("status")
+    if primary_status not in ("draft", "parked", "todo"):
         return None
     wt_rel = repo.worktree_rel(tid)
     wt_path = (repo.primary_root / wt_rel).resolve()
@@ -430,7 +480,7 @@ def task_effective_state(
         if wt_note.is_file():
             wt_fm, _ = parse_front_matter(wt_note)
             wt_status = wt_fm.get("status", "")
-            if wt_status != "todo":
+            if wt_status != primary_status:
                 return (
                     f"登记 worktree {wt_rel} 中 status={wt_status}"
                     f"（分支 {registered!r}）"
@@ -444,7 +494,7 @@ def task_effective_state(
         except ctx.TaskDataError:
             return f"本地分支 {branch!r} 未合并默认分支"
         ref_status = ref_fm.get("status", "")
-        if ref_status != "todo":
+        if ref_status != primary_status:
             return f"未合并分支 {branch!r} 中 status={ref_status}"
     return None
 
@@ -497,7 +547,10 @@ def discover_effective_bundle(
             "tid": tid,
             "slug": task.get("slug", ""),
             "title": task.get("title", ""),
+            "kind": task.get("kind", ""),
             "status": task.get("status", ""),
+            "delivery_mode": task.get("delivery_mode", ""),
+            "resolution": task.get("resolution", ""),
             "note": task.get("note", ""),
             "source": source,
             "read_at": read_at,
@@ -732,7 +785,7 @@ def _discover_effective_entries(
         # dropped 分支同理来自 worktree 内 drop 后 rewind。
         if (
             main_task is not None
-            and main_task["status"] == "todo"
+            and main_task["status"] in ("draft", "parked", "todo")
             and branch_task["status"] in ("active", "dropped")
         ):
             continue

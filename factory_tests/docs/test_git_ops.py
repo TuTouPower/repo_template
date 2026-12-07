@@ -15,7 +15,7 @@ def test_default_branch_fails_with_tried_sources_when_only_task_branch_exists(
     """只有 task 分支且无任何主干配置时，报错须列出探测来源与修复命令。"""
     repo = tmp_path / "repo"
     repo.mkdir()
-    git_run(repo, "init", "-b", "t001_only")
+    git_run(repo, "init", "-b", "t0001_only")
     # 覆盖宿主全局 init.defaultBranch，确保本用例只保留 task 分支。
     git_run(repo, "config", "init.defaultBranch", "")
     (repo / "README.md").write_text("x\n", encoding="utf-8")

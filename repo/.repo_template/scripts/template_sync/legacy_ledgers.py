@@ -58,8 +58,15 @@ def legacy_ledger_entries(text: str, prefix: str) -> list[tuple[int, str, str]]:
             continue
         match = _LEGACY_HEADING_RE.match(line)
         if match and match.group("prefix") == prefix:
+            raw_num = match.group("num")
+            num_val = int(raw_num)
+            if len(raw_num) not in (3, 4) or num_val < 1 or num_val > 9999:
+                raise IdScanError(
+                    f"旧总账包含超出 v3 范围（0001~9999）或位数/零填充非法的条目编号："
+                    f"{prefix}{raw_num}（拒绝丢弃或静默截断）"
+                )
             flush()
-            current = (int(match.group("num")), match.group("title").strip())
+            current = (num_val, match.group("title").strip())
             body = []
             continue
         if current is not None:

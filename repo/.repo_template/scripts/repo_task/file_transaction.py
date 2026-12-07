@@ -14,8 +14,7 @@ from pathlib import Path
 from .documents import atomic_write_text
 
 SYNC_TRANSACTION_DIR = "sync_transaction"
-GRAPH_TRANSACTION_DIR = "graph_transaction"
-TRANSACTION_DIRS = (SYNC_TRANSACTION_DIR, GRAPH_TRANSACTION_DIR)
+TRANSACTION_DIRS = (SYNC_TRANSACTION_DIR,)
 OPEN_STATUSES = frozenset({"preparing", "applying", "applied", "restore_failed"})
 FINISHED_STATUSES = frozenset({"accepted", "rolled_back", "cancelled", "no_op"})
 
@@ -131,7 +130,13 @@ def fingerprint(root, paths, state_paths=(), *, state_base=None):
 
             state_base = common_state_dir(root)
         for name in state_paths:
-            feed("@state/" + name, state_base / name)
+            base = state_base / name
+            items = [base]
+            if base.is_dir() and not base.is_symlink():
+                items.extend(sorted(base.rglob("*")))
+            for path in items:
+                rel = path.relative_to(state_base)
+                feed("@state/" + rel.as_posix(), path)
     return digest.hexdigest()
 
 

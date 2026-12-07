@@ -13,20 +13,115 @@ import repo_task.context as ctx
 
 from .locks import control_locked
 
-from .documents import dump_front_matter, dump_tid_list, parse_front_matter, parse_tid_list, tid_sort_key, validate_task_documents, validate_tid_references, write_front_matter, write_front_matter_many
-from .git_ops import _get_head, _git, has_unmerged_commits, in_own_task_worktree, is_ancestor, porcelain_entries, require_own_task_worktree, require_primary_worktree, resolve_local_branch, tracked_anywhere, worktree_paths
+from .documents import (
+    append_contract_skeleton,
+    atomic_write_text,
+    draft_task_md,
+    dump_front_matter,
+    dump_tid_list,
+    has_contract_section,
+    parse_front_matter,
+    parse_tid_list,
+    tid_sort_key,
+    validate_draft_task_documents,
+    validate_task_documents,
+    validate_tid_references,
+    write_front_matter,
+    write_front_matter_many,
+)
+from .git_ops import (
+    _get_head,
+    _git,
+    default_branch,
+    has_unmerged_commits,
+    in_own_task_worktree,
+    in_primary_worktree,
+    in_progress_git_operations,
+    is_ancestor,
+    porcelain_entries,
+    require_own_task_worktree,
+    require_primary_or_task_worktree,
+    require_primary_worktree,
+    resolve_local_branch,
+    worktree_paths,
+)
 from .scheduling import _dependency_cycle
-from .store import append_audit, append_note, git_text_at_ref, load_task, load_task_at_ref, require_status, scan_tasks, scan_tasks_at_ref, task_effective_state, task_schedule_references
+from .store import (
+    _task_branch_names,
+    append_audit,
+    append_note,
+    discover_effective_bundle,
+    git_text_at_ref,
+    load_task,
+    load_task_at_ref,
+    require_status,
+    scan_tasks,
+    scan_tasks_at_ref,
+    task_effective_state,
+    task_schedule_references,
+)
 from .worktrees import discard_worktree, remove_worktree
+
+
+def _append_impl_note_entry(body: str, entry: str) -> str:
+    """在 progress.md 的 `## 实施笔记` 节内追加一条带时间戳记录，移除孤立占位行「无」。"""
+    lines = body.splitlines()
+    fence = ctx.FenceState()
+    section_start = None
+    section_end = len(lines)
+    for idx, line in enumerate(lines):
+        if fence.feed(line):
+            continue
+        match = ctx.HEADING_RE.fullmatch(line)
+        if not match or len(match.group(1)) != 2:
+            continue
+        title = match.group(2).strip()
+        if section_start is None:
+            if title == "实施笔记":
+                section_start = idx
+        else:
+            section_end = idx
+            break
+    stamped = f"- {ctx.now_iso()} | {entry}"
+    if section_start is None:
+        clean = body.rstrip()
+        return (clean + "\n\n" if clean else "") + f"## 实施笔记\n\n{stamped}\n"
+    head = lines[:section_start + 1]
+    section = lines[section_start + 1:section_end]
+    tail = lines[section_end:]
+    filtered = [line for line in section if line.strip() != "无"]
+    while filtered and not filtered[-1].strip():
+        filtered.pop()
+    if filtered and filtered[0].strip():
+        filtered.insert(0, "")
+    elif not filtered:
+        filtered.append("")
+    filtered.append(stamped)
+    new_lines = head + filtered + [""] + tail
+    return "\n".join(new_lines).rstrip() + "\n"
 
 @control_locked
 def cmd_add(args):
     repo = args.repo
-    require_primary_worktree(repo=repo)
+    is_draft = bool(getattr(args, "draft", False))
+    if is_draft:
+        require_primary_or_task_worktree(repo=repo)
+    else:
+        require_primary_worktree(repo=repo)
     if not ctx.SLUG_RE.match(args.slug):
         sys.exit(f"slug 须匹配 {ctx.SLUG_RE.pattern}（收到 {args.slug!r}）")
     if not args.title.strip():
         sys.exit("title 不能为空")
+    kind = getattr(args, "kind", None) or ctx.DEFAULT_TASK_KIND
+    if kind not in ctx.TASK_KINDS:
+        sys.exit(f"kind 非法：{kind!r}（可选 {ctx.TASK_KINDS}）")
+    explicit_level = getattr(args, "review_level", None)
+    if is_draft and explicit_level is not None:
+        sys.exit("draft task 不得设置 --review-level（请在 promote 升级为 todo 时指定）")
+    review_level = "" if is_draft else (explicit_level or ctx.DEFAULT_REVIEW_LEVEL)
+    if not is_draft and review_level not in ctx.REVIEW_LEVELS:
+        sys.exit(f"review_level 非法：{review_level!r}（可选 {ctx.REVIEW_LEVELS}）")
+
     if not repo.template_dir.is_dir():
         sys.exit(f"缺模板目录 {repo.rel(repo.template_dir)}")
     template_task = repo.template_dir / "task.md"
@@ -43,14 +138,14 @@ def cmd_add(args):
     if template_problems:
         sys.exit("模板结构校验失败：" + "；".join(template_problems))
 
-    # 取号 + 建目录持统一 ID 锁（剥离宿主 GIT_* 重定向），与四类取号互斥（RT-009）
+    # 取号 + 建目录持统一 ID 锁（剥离宿主 GIT_* 重定向），与三类取号互斥（RT-009）
     try:
-        from _id_scan import IdScanError, id_lock, require_current_schema, scan_max_id
+        from _id_scan import IdScanError, canonical_entry_id, id_lock, require_current_schema, scan_max_id
     except ImportError:
         scripts_dir = str(Path(__file__).resolve().parent.parent)
         if scripts_dir not in sys.path:
             sys.path.insert(0, scripts_dir)
-        from _id_scan import IdScanError, id_lock, require_current_schema, scan_max_id
+        from _id_scan import IdScanError, canonical_entry_id, id_lock, require_current_schema, scan_max_id
     with id_lock(repo.root):
         try:
             require_current_schema(repo.root)
@@ -63,25 +158,30 @@ def cmd_add(args):
         local_max = max((int(ctx.TID_RE.match(t["tid"]).group(1)) for t in tasks), default=0)
         try:
             global_max = scan_max_id(repo.root, "t")
+            tid = canonical_entry_id("t", max(local_max, global_max) + 1)
         except IdScanError as error:
             sys.exit(str(error))
-        n = max(local_max, global_max) + 1
-        tid = f"t{n:03d}"
         task_dir = repo.tasks_dir / f"{tid}_{args.slug}"
         if task_dir.exists():
             sys.exit(f"{repo.rel(task_dir)} 已存在；请提示用户处理")
         shutil.copytree(repo.template_dir, task_dir)
+        if is_draft:
+            atomic_write_text(task_dir / "task.md", draft_task_md(kind))
         note_md = task_dir / ctx.PROGRESS_FILE
         fm, body = parse_front_matter(note_md)
+        status = "draft" if is_draft else "todo"
         fm.update({
             "tid": tid,
             "slug": args.slug,
             "title": args.title.strip(),
+            "kind": kind,
             "created_at": ctx.now_iso(),
-            "status": "todo",
+            "status": status,
+            "delivery_mode": "",
+            "resolution": "",
             "branch": "",
             "worktree": "",
-            "review_level": args.review_level,
+            "review_level": review_level,
             "diff_anchor": "",
             "spec_source_sha": "",
             "depends_on": "",
@@ -96,23 +196,113 @@ def cmd_add(args):
                 "请先更新 .repo_template/docs/task_template/，旧字段只能经显式迁移处理"
             )
         write_front_matter(note_md, fm, body)
-    print(f"added {tid} '{fm['title']}' status=todo review_level={fm['review_level']}")
-    print(f"工作区：{repo.rel(task_dir)}（已从模板复制 task.md / {ctx.PROGRESS_FILE}）")
+    level_desc = f" review_level={fm['review_level']}" if not is_draft else ""
+    print(f"added {tid} '{fm['title']}' status={status} kind={kind}{level_desc}")
+    print(f"工作区：{repo.rel(task_dir)}（{'草稿' if is_draft else '正式契约'} task.md / {ctx.PROGRESS_FILE}）")
+
+
+@control_locked
+def cmd_promote(args):
+    repo = args.repo
+    require_primary_worktree(repo=repo)
+    if not ctx.TID_RE.fullmatch(args.tid):
+        sys.exit(f"tid 非法：{args.tid!r}")
+    task, path, fm, body = load_task(args.tid, repo=repo)
+    require_status(fm, "draft")
+    covered = task_effective_state(args.tid, fm, repo=repo)
+    if covered:
+        sys.exit(f"{args.tid} {covered}；main 副本状态冲突，拒绝 promote")
+    spec_path = path.parent / "task.md"
+    if not spec_path.is_file():
+        sys.exit(f"promote=FAIL：{repo.rel(spec_path)} 缺失")
+    spec_text = spec_path.read_text(encoding="utf-8")
+
+    if getattr(args, "scaffold", False):
+        if getattr(args, "review_level", None) is not None:
+            sys.exit("--scaffold 只追加契约骨架，保持 status=draft；请勿同时传 --review-level")
+        try:
+            updated = append_contract_skeleton(spec_text, repo=repo)
+        except ctx.TaskDataError as error:
+            sys.exit(f"promote=FAIL：{error}")
+        atomic_write_text(spec_path, updated)
+        print(
+            f"{args.tid} scaffolded contract skeleton in {repo.rel(spec_path)} (status=draft); "
+            f"填写完整后运行 task.py promote {args.tid}"
+        )
+        return
+
+    review_level = getattr(args, "review_level", None) or ctx.DEFAULT_REVIEW_LEVEL
+    if review_level not in ctx.REVIEW_LEVELS:
+        sys.exit(f"review_level 非法：{review_level!r}")
+    problems, warnings = validate_task_documents(
+        spec_text, body, creation=True, repo=repo
+    )
+    if problems:
+        hint = (
+            "" if has_contract_section(spec_text)
+            else f"（尚未生成契约骨架时先运行 task.py promote {args.tid} --scaffold）"
+        )
+        sys.exit(f"promote=FAIL：{args.tid} 未满足 todo 契约门禁{hint}：" + "；".join(problems))
+    fm["status"] = "todo"
+    fm["review_level"] = review_level
+    body = _append_impl_note_entry(body, f"promoted: draft -> todo (review_level={review_level})")
+    write_front_matter(path, fm, body)
+    for item in warnings:
+        print(f"  WARN : {item}", file=sys.stderr)
+    print(f"{args.tid} status=todo (promoted from draft; review_level={review_level})")
+
+
+@control_locked
+def cmd_park(args):
+    repo = args.repo
+    require_primary_worktree(repo=repo)
+    if not ctx.TID_RE.fullmatch(args.tid):
+        sys.exit(f"tid 非法：{args.tid!r}")
+    reason = (args.reason or "").strip()
+    if not reason:
+        sys.exit("park 必须提供非空 --reason")
+    _task, path, fm, body = load_task(args.tid, repo=repo)
+    require_status(fm, "draft")
+    fm["status"] = "parked"
+    fm["note"] = reason
+    body = _append_impl_note_entry(body, f"parked: {reason}")
+    write_front_matter(path, fm, body)
+    print(f"{args.tid} status=parked reason={reason!r}")
+
+
+@control_locked
+def cmd_revive(args):
+    repo = args.repo
+    require_primary_worktree(repo=repo)
+    if not ctx.TID_RE.fullmatch(args.tid):
+        sys.exit(f"tid 非法：{args.tid!r}")
+    _task, path, fm, body = load_task(args.tid, repo=repo)
+    require_status(fm, "parked")
+    new_note = (getattr(args, "note", None) or "").strip()
+    fm["status"] = "draft"
+    fm["note"] = new_note
+    detail = f"revived: parked -> draft" + (f"; note={new_note}" if new_note else "")
+    body = _append_impl_note_entry(body, detail)
+    write_front_matter(path, fm, body)
+    print(f"{args.tid} status=draft (revived from parked)")
 
 @control_locked
 def cmd_edit(args):
     repo = args.repo
-    require_primary_worktree(repo=repo)
-    field_names = (
-        "title", "note", "note_append", "review_level", "depends_on",
-        "depends_append", "depends_remove", "conflicts_with",
-        "conflicts_append", "conflicts_remove",
+    if not ctx.TID_RE.fullmatch(args.tid):
+        sys.exit(f"tid 非法：{args.tid!r}")
+    edit_fields = (
+        "title", "note", "note_append", "review_level",
+        "review_limit", "verify_limit",
+        "depends_on", "depends_append", "depends_remove",
+        "conflicts_with", "conflicts_append", "conflicts_remove",
     )
-    values = {name: getattr(args, name, None) for name in field_names}
-    if all(value is None for value in values.values()):
+    values = {name: getattr(args, name, None) for name in edit_fields}
+    values["reason"] = getattr(args, "reason", None)
+    if all(values[name] is None for name in edit_fields):
         sys.exit(
             "没有要改的字段；传 --title / --note / --note-append / --review-level / "
-            "--depends-* / --conflicts-*"
+            "--review-limit / --verify-limit / --depends-* / --conflicts-*"
         )
     if values["note"] is not None and values["note_append"] is not None:
         sys.exit("--note 与 --note-append 互斥")
@@ -127,16 +317,97 @@ def cmd_edit(args):
     if sum(value is not None for value in conflict_actions) > 1:
         sys.exit("--conflicts-with / --conflicts-append / --conflicts-remove 互斥")
 
-    tasks = scan_tasks(repo=repo)
-    tasks_by_tid = {task["tid"]: task for task in tasks}
     task, path, fm, body = load_task(args.tid, repo=repo)
-    if fm["status"] in ctx.TERMINAL_STATUSES:
-        sys.exit(f"{args.tid} 已是终态（{fm['status']}），不可编辑")
-    if fm["status"] != "todo":
-        sys.exit(
-            f"{args.tid} status={fm['status']}；edit 只改 main 中未进入链的 todo，"
-            "active 请在自身 worktree 内编辑"
-        )
+    status = fm["status"]
+    if status in ctx.TERMINAL_STATUSES:
+        sys.exit(f"{args.tid} 已是终态（{status}），不可编辑")
+
+    if status == "active":
+        require_own_task_worktree(fm, repo=repo)
+        forbidden = [
+            name for name in (
+                "title", "note", "note_append",
+                "depends_on", "depends_append", "depends_remove",
+                "conflicts_with", "conflicts_append", "conflicts_remove",
+            )
+            if values[name] is not None
+        ]
+        if forbidden:
+            sys.exit(
+                f"{args.tid} status=active 只允许在自身 worktree 调整 --review-level full 或 "
+                f"--review-limit / --verify-limit（禁止 {', '.join(forbidden)}）"
+            )
+        reason = (values["reason"] or "").strip()
+        if not reason:
+            sys.exit("active 状态调整 review_level 或轮次上限必须提供非空 --reason")
+        changed = []
+        if values["review_level"] is not None:
+            if values["review_level"] != "full" or fm.get("review_level") != "single":
+                sys.exit("active 状态仅允许 review_level 从 single 单调升级为 full；不支持降级或重复升级")
+            fm["review_level"] = "full"
+            append_note(fm, f"review single -> full: {reason}")
+            body = _append_impl_note_entry(body, f"review single -> full: {reason}")
+            changed.append("review_level=full")
+        if values["review_limit"] is not None or values["verify_limit"] is not None:
+            from .review import review_limits
+            limits = review_limits(fm)
+            limit_changes = []
+            for field, arg_name in (("review_limit", "review_limit"), ("verify_limit", "verify_limit")):
+                val = values[arg_name]
+                if val is None:
+                    continue
+                if val <= limits[field]:
+                    sys.exit(f"{field} 必须大于当前上限 {limits[field]}；不重置历史轮次")
+                limit_changes.append(f"{field}: {limits[field]}->{val}")
+                limits[field] = val
+                fm[field] = str(val)
+            append_note(fm, f"budget: {', '.join(limit_changes)}; {reason}")
+            body = _append_impl_note_entry(body, f"budget: {', '.join(limit_changes)}; {reason}")
+            changed.extend(limit_changes)
+        write_front_matter(path, fm, body)
+        print(f"{args.tid} updated: {', '.join(changed)}")
+        return
+
+    require_primary_worktree(repo=repo)
+    if status in ctx.UNSCHEDULED_STATUSES:
+        forbidden = [
+            name for name in (
+                "review_level", "review_limit", "verify_limit",
+                "depends_on", "depends_append", "depends_remove",
+                "conflicts_with", "conflicts_append", "conflicts_remove",
+            )
+            if values[name] is not None
+        ]
+        if forbidden:
+            sys.exit(
+                f"{args.tid} status={status}（未晋升 todo），仅允许修改 --title / --note / --note-append"
+            )
+        changed = []
+        if values["title"] is not None:
+            title = values["title"].strip()
+            if not title:
+                sys.exit("title 不能为空")
+            fm["title"] = title
+            changed.append(f"title={title!r}")
+        if values["note"] is not None:
+            if status == "parked" and not values["note"].strip():
+                sys.exit("status=parked 时 note（暂搁理由）不能为空")
+            fm["note"] = values["note"]
+            changed.append(f"note={values['note']!r}")
+        if values["note_append"] is not None:
+            if not values["note_append"].strip():
+                sys.exit("--note-append 不能为空")
+            append_note(fm, values["note_append"])
+            changed.append(f"note+={values['note_append']!r}")
+        write_front_matter(path, fm, body)
+        print(f"{args.tid} updated: {', '.join(changed)}")
+        return
+
+    if status != "todo":
+        sys.exit(f"{args.tid} status={status} 不可通过 edit 修改")
+    if values["review_limit"] is not None or values["verify_limit"] is not None:
+        sys.exit("todo 状态不允许修改 review_limit/verify_limit；请于 active 执行期传 --reason 调增")
+
     covered = task_effective_state(args.tid, fm, repo=repo)
     if covered:
         sys.exit(
@@ -144,6 +415,8 @@ def cmd_edit(args):
             "main 副本已滞后，edit 拒绝操作过期状态"
         )
 
+    tasks = scan_tasks(repo=repo)
+    tasks_by_tid = {item["tid"]: item for item in tasks}
     changed = []
     peer_conflict_update = None
     if values["title"] is not None:
@@ -193,18 +466,20 @@ def cmd_edit(args):
             owner_tid=args.tid,
             tasks_by_tid=tasks_by_tid,
         )
-        dropped_dependencies = [
-            tid for tid in dependencies if tasks_by_tid[tid]["status"] == "dropped"
+        bad_deps = [
+            tid for tid in dependencies
+            if tasks_by_tid[tid]["status"] == "dropped"
+            or tasks_by_tid[tid]["status"] in ctx.UNSCHEDULED_STATUSES
         ]
-        if dropped_dependencies:
-            sys.exit(f"depends_on 不可引用 dropped task：{', '.join(dropped_dependencies)}")
+        if bad_deps:
+            sys.exit(f"depends_on 不可引用 dropped / draft / parked task：{', '.join(bad_deps)}")
         candidate_dependencies = {
             candidate["tid"]: parse_tid_list(
                 candidate.get("depends_on", ""),
                 field=f"{candidate['tid']}.depends_on",
             )
             for candidate in tasks
-            if candidate["status"] not in ctx.TERMINAL_STATUSES
+            if candidate["status"] not in (*ctx.TERMINAL_STATUSES, *ctx.UNSCHEDULED_STATUSES)
         }
         candidate_dependencies[args.tid] = list(dependencies)
         cycle = _dependency_cycle(candidate_dependencies)
@@ -259,15 +534,16 @@ def cmd_edit(args):
             owner_tid=args.tid,
             tasks_by_tid=tasks_by_tid,
         )
-        dropped_conflicts = [
-            tid for tid in conflicts if tasks_by_tid[tid]["status"] == "dropped"
+        bad_conflicts = [
+            tid for tid in conflicts
+            if tasks_by_tid[tid]["status"] == "dropped"
+            or tasks_by_tid[tid]["status"] in ctx.UNSCHEDULED_STATUSES
         ]
-        if dropped_conflicts:
-            sys.exit(f"conflicts_with 不可引用 dropped task：{', '.join(dropped_conflicts)}")
+        if bad_conflicts:
+            sys.exit(f"conflicts_with 不可引用 dropped / draft / parked task：{', '.join(bad_conflicts)}")
 
         fm["conflicts_with"] = dump_tid_list(conflicts)
         changed.append(f"conflicts_with={fm['conflicts_with']!r}")
-
 
     if peer_conflict_update is not None:
         write_front_matter_many([peer_conflict_update, (path, fm, body)])
@@ -355,13 +631,22 @@ def cmd_preflight(args):
 
     # 1. 状态
     creation = getattr(args, "creation", False)
+    if fm["status"] in ctx.UNSCHEDULED_STATUSES:
+        print(f"# preflight {args.tid}")
+        print(
+            f"  FAIL : status={fm['status']}（未晋升 todo 的草稿/暂搁任务）；"
+            f"若须完整契约正式实施请先走 /task-create（promote {args.tid}）补契约，"
+            f"若为低风险直修候选请走 /task-fix {args.tid}（finish --direct）"
+        )
+        print("\npreflight=FAIL（1 项）；修复后重跑")
+        sys.exit(1)
     if creation and (fm["status"] != "todo" or args.require_verified):
         sys.exit("--creation 仅用于 todo，且不能与 --require-verified 同用")
     allow_todo = args.allow_todo or creation
     if fm["status"] in ctx.TERMINAL_STATUSES:
         problems.append(f"status={fm['status']}，已是终态不可执行")
     elif fm["status"] == "todo" and not allow_todo:
-        msg = "status=todo，须先 start"
+        msg = "status=todo，须先 run-begin"
         if source_ref:
             covered = task_effective_state(args.tid, fm, repo=repo)
             if covered:
@@ -403,9 +688,9 @@ def cmd_preflight(args):
 
     # 3. review 必要字段
     if fm["status"] == "active" and not fm.get("diff_anchor"):
-        problems.append("diff_anchor 为空；review 无法渲染，请 rewind 后重走 start")
+        problems.append("diff_anchor 为空；review 无法渲染，请 rewind 后重走 run-begin")
     if fm["status"] == "active" and not fm.get("spec_source_sha"):
-        problems.append("spec_source_sha 为空；初始规格来源丢失，请 rewind 后重走 start")
+        problems.append("spec_source_sha 为空；初始规格来源丢失，请 rewind 后重走 run-begin")
     if fm.get("review_level") not in ctx.REVIEW_LEVELS:
         problems.append(f"review_level={fm.get('review_level')!r} 非法，须为 {ctx.REVIEW_LEVELS}")
 
@@ -492,49 +777,6 @@ def cmd_preflight(args):
         sys.exit(1)
     print(f"\npreflight=PASS{f'（{len(warnings)} 条警告）' if warnings else ''}")
 
-def cmd_limits(args):
-    repo = args.repo
-    """Increase persisted execution budgets without changing task status."""
-    task, path, fm, body = load_task(args.tid, repo=repo)
-    require_status(fm, "active")
-    require_own_task_worktree(fm, repo=repo)
-    from .review import review_limits
-    limits = review_limits(fm)
-    changes = []
-    for field, arg_name in (("review_limit", "review"), ("verify_limit", "verify")):
-        value = getattr(args, arg_name, None)
-        if value is None:
-            continue
-        if value <= limits[field]:
-            sys.exit(f"{field} 必须大于当前上限 {limits[field]}；不重置历史轮次")
-        changes.append(f"{field}: {limits[field]}->{value}")
-        limits[field] = value
-    if not changes:
-        sys.exit("至少传 --review 或 --verify，且只能增加绝对上限")
-    reason = (args.reason or "").strip()
-    if not reason:
-        sys.exit("调整轮次上限必须 --reason 记录用户授权")
-    fm.update({key: str(value) for key, value in limits.items()})
-    append_note(fm, f"budget: {', '.join(changes)}; {reason}")
-    write_front_matter(path, fm, body)
-    print(f"{args.tid} limits updated: {', '.join(changes)}")
-
-
-def cmd_review_upgrade(args):
-    repo = args.repo
-    _, path, fm, body = load_task(args.tid, repo=repo)
-    require_status(fm, "active")
-    require_own_task_worktree(fm, repo=repo)
-    if not args.reason.strip():
-        sys.exit("review 升级必须记录 --reason")
-    if fm["review_level"] != "single":
-        sys.exit("仅允许 active single -> full；不支持降级或重复升级")
-    fm["review_level"] = "full"
-    append_note(fm, f"review single -> full: {args.reason.strip()}")
-    write_front_matter(path, fm, body)
-    print(f"{args.tid} review_level=full；旧 general review 不再满足门禁，须重审 code/test")
-
-
 def _require_acs_checked(task_md_path: Path, *, repo) -> None:
     if not task_md_path.is_file():
         return
@@ -563,6 +805,7 @@ def _check_done_ready(tid: str, task_dir: Path, *, repo) -> None:
 
 def _closed_task_front_matter(
     fm: dict, status: str, note: str | None, *, worktree_cleared: bool, repo,
+    delivery_mode: str = "", resolution: str = "",
 ) -> dict:
     """done / dropped 收尾共用的 front matter 变更，finish 与 _close_task 共用。
 
@@ -571,6 +814,12 @@ def _closed_task_front_matter(
     """
     closed = dict(fm)
     closed["status"] = status
+    if status == "done":
+        closed["delivery_mode"] = delivery_mode or "standard"
+        closed["resolution"] = ""
+    elif status == "dropped":
+        closed["delivery_mode"] = ""
+        closed["resolution"] = resolution
     if note:
         append_note(closed, note)
     if worktree_cleared:
@@ -580,7 +829,10 @@ def _closed_task_front_matter(
     return closed
 
 
-def _close_task(args, status: str, note: str | None, *, repo) -> None:
+def _close_task(
+    args, status: str, note: str | None, *, repo,
+    resolution: str = "", impl_note: str | None = None,
+) -> None:
     """done / dropped 收尾：原位写 front matter，所有 task 终生存储于 docs/tasks/。"""
     task, path, fm, body = load_task(args.tid, repo=repo)
     if status == "done":
@@ -597,7 +849,7 @@ def _close_task(args, status: str, note: str | None, *, repo) -> None:
             covered = task_effective_state(args.tid, fm, repo=repo)
             if covered:
                 sys.exit(
-                    f"{args.tid} 在主干中为 todo，但{covered}；"
+                    f"{args.tid} 在主干中为 {fm['status']}，但{covered}；"
                     "主干副本已滞后。请到对应 worktree 执行 drop，或先合并该 task 分支"
                 )
 
@@ -614,7 +866,10 @@ def _close_task(args, status: str, note: str | None, *, repo) -> None:
 
     fm = _closed_task_front_matter(
         fm, status, note, worktree_cleared=in_own_worktree or removed, repo=repo,
+        resolution=resolution,
     )
+    if impl_note:
+        body = _append_impl_note_entry(body, impl_note)
     write_front_matter(path, fm, body)
     print(f"{args.tid} status={status}; 目录留在 {task['dir']}; {wt_msg}")
     if not removed and not in_own_worktree:
@@ -698,16 +953,75 @@ def _verify_post_commit_scope(
     except ctx.TaskDataError as error:
         sys.exit(
             f"finish=FAIL：提交后 review 指纹重算失败（{error}）；HEAD 已前移不回滚，"
-            f"运行 `python3 .repo_template/scripts/task.py recovery {tid}`："
-            "判为 review_mismatch 后用 finish-unwind 撤销实现 commit"
+            f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}`："
+            "判为 review_mismatch 后用 recovery unwind 撤销实现 commit"
         )
     if actual_scope != review_scope:
         sys.exit(
             f"finish=FAIL：提交内容与 review 内容不一致（review_scope={review_scope!r}，"
             f"HEAD 重算={actual_scope!r}）；HEAD 已前移不回滚，"
-            f"运行 `python3 .repo_template/scripts/task.py recovery {tid}`："
-            "判为 review_mismatch 后用 finish-unwind 撤销实现 commit"
+            f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}`："
+            "判为 review_mismatch 后用 recovery unwind 撤销实现 commit"
         )
+
+
+def _read_and_validate_message_file(message_file: str, task_dir: Path) -> Path:
+    """校验 --message-file 不位于 task 目录、不是软链且非空（L210 安全边界）。"""
+    raw_message = Path(os.path.abspath(os.path.expanduser(message_file)))
+    task_dir_abs = Path(os.path.abspath(task_dir))
+    if raw_message == task_dir_abs or task_dir_abs in raw_message.parents:
+        sys.exit(
+            f"finish=FAIL：--message-file {message_file} 位于当前 task 目录内，"
+            "会被一并提交；移到仓外或 .scratch/。零写入退出"
+        )
+    if raw_message.is_symlink():
+        sys.exit(
+            f"finish=FAIL：--message-file {message_file} 是软链，拒绝；"
+            "改用仓外真实文件。零写入退出"
+        )
+    message_path = raw_message.resolve()
+    task_dir_resolved = task_dir_abs.resolve()
+    if message_path == task_dir_resolved or task_dir_resolved in message_path.parents:
+        sys.exit(
+            f"finish=FAIL：--message-file {message_file} 解析后仍位于当前 task 目录内，"
+            "会被一并提交；移到仓外或 .scratch/。零写入退出"
+        )
+    try:
+        message = message_path.read_text(encoding="utf-8")
+    except OSError as error:
+        sys.exit(f"finish=FAIL：无法读取 --message-file {message_file}（{error}）")
+    if not message.strip():
+        sys.exit(f"finish=FAIL：--message-file {message_file} 为空；写入实现 commit message")
+    return message_path
+
+
+def _ensure_clean_delivery_staging(task_rel: str, *, repo) -> None:
+    """除当前 task 目录外，所有交付文件必须已 git add 暂存且无未跟踪环境软链。"""
+    loose = _unstaged_outside((task_rel,), repo=repo)
+    if not loose:
+        return
+    from .worktrees import find_unignored_env_symlinks
+    env_symlinks = find_unignored_env_symlinks(repo.root, loose)
+    if env_symlinks:
+        details = "\n".join(
+            f"- {path}：命中规则 {rule}（因尾斜杠 '/' 仅忽略真实目录，未忽略同名软链）"
+            for path, rule in env_symlinks.items()
+        )
+        sys.exit(
+            f"finish=FAIL：检测到未被忽略的环境软链：\n{details}\n"
+            "处理方式：\n"
+            "1. 若为本地环境资产：在 .gitignore 或 info/exclude 中补充不带尾斜杠的精准规则（如 "
+            + ", ".join(f"/{p}" for p in env_symlinks)
+            + "），或在主仓 .worktreeinclude 中声明；\n"
+            "2. 若为代码交付物：请执行 git add 暂存该软链。\n"
+            "零写入退出"
+        )
+    shown = ", ".join(loose[:8]) + (f" 等共 {len(loose)} 项" if len(loose) > 8 else "")
+    sys.exit(
+        f"finish=FAIL：存在未暂存或未跟踪的非忽略文件：{shown}。"
+        "交付文件先 `git add` 暂存（`git add -N` 不算暂存）；临时文件删除或移入 .scratch/；"
+        "message file 放在仓外或 .scratch/。零写入退出"
+    )
 
 
 def _finish_prechecks(args) -> dict:
@@ -715,43 +1029,29 @@ def _finish_prechecks(args) -> dict:
     repo = args.repo
     from .attempts import current_attempt_record, resolve_identity
     from .ledger import ledger_read
-    from .monitoring import build_handoff, review_scope_fingerprint
-    from .review import ReviewDataError, evaluate_review
+    from .monitoring import (
+        allowed_new_draft_task_dirs,
+        build_handoff,
+        git_index_entries,
+        review_scope_fingerprint,
+        validate_legacy_disposition_refs,
+    )
+    from .review import ReviewDataError, evaluate_review, legacy_follow_up_refs
+    from .store import scan_tasks, scan_tasks_at_ref
 
     tid = args.tid
-    # DS L210：包含检查基于未解析输入（词法绝对路径），避免 task 目录内软链
-    # resolve 到仓外后绕过检查；同时拒绝任何软链 message file。
-    raw_message = Path(os.path.abspath(os.path.expanduser(args.message_file)))
     task, path, fm, body = load_task(tid, repo=repo)
     require_status(fm, "active")
     require_own_task_worktree(fm, repo=repo)
     task_dir = path.parent
-    task_dir_abs = Path(os.path.abspath(task_dir))
-    if raw_message == task_dir_abs or task_dir_abs in raw_message.parents:
+    message_path = _read_and_validate_message_file(args.message_file, task_dir)
+
+    in_progress = in_progress_git_operations(root=repo.root, repo=repo)
+    if in_progress:
         sys.exit(
-            f"finish=FAIL：--message-file {args.message_file} 位于当前 task 目录内，"
-            "会被一并提交；移到仓外或 .scratch/。零写入退出"
+            f"finish=FAIL：当前存在未完成的 Git 操作（{', '.join(in_progress)}）；"
+            "先完成或中止该操作后再 finish。零写入退出"
         )
-    if raw_message.is_symlink():
-        sys.exit(
-            f"finish=FAIL：--message-file {args.message_file} 是软链，拒绝；"
-            "改用仓外真实文件。零写入退出"
-        )
-    message_path = raw_message.resolve()
-    # 解析后复核：经软链祖先绕过词法检查、实际落入 task 目录的一律拒绝。
-    # 祖先是否含软链不单独拒绝（/tmp 等合法路径本身常是软链），只看解析结果。
-    task_dir_resolved = task_dir_abs.resolve()
-    if message_path == task_dir_resolved or task_dir_resolved in message_path.parents:
-        sys.exit(
-            f"finish=FAIL：--message-file {args.message_file} 解析后仍位于当前 task 目录内，"
-            "会被一并提交；移到仓外或 .scratch/。零写入退出"
-        )
-    try:
-        message = message_path.read_text(encoding="utf-8")
-    except OSError as error:
-        sys.exit(f"finish=FAIL：无法读取 --message-file {args.message_file}（{error}）")
-    if not message.strip():
-        sys.exit(f"finish=FAIL：--message-file {args.message_file} 为空；写入实现 commit message")
 
     # 1. 严格 preflight（等价 preflight --require-verified --owner-id）
     try:
@@ -767,12 +1067,17 @@ def _finish_prechecks(args) -> dict:
     # 2. AC 全部打勾 + finalization 闭环
     _check_done_ready(tid, task_dir, repo=repo)
 
-    # 3. 核心资产所有权校验：diff_anchor 与本次完整交付候选；owner 只能是当前 tid 对应目录
+    # 3. 核心资产所有权校验：diff_anchor 与本次完整交付候选；owner 只能是当前 tid 目录（放行纯新增合法 draft 旁支）
     from .monitoring import git_tree_entries, git_worktree_entries, validate_task_core_asset_changes
     before_entries = git_tree_entries(fm["diff_anchor"], repo=repo)
     after_entries = git_worktree_entries(repo.root, repo=repo)
     try:
-        validate_task_core_asset_changes(before_entries, after_entries, {task_dir.name})
+        validate_task_core_asset_changes(
+            before_entries,
+            after_entries,
+            {task_dir.name},
+            blob_reader=lambda rel, _oid: (repo.root / rel).read_text(encoding="utf-8"),
+        )
     except ctx.TaskDataError as error:
         sys.exit(f"finish=FAIL：{error}；零写入退出")
 
@@ -780,30 +1085,7 @@ def _finish_prechecks(args) -> dict:
     _check_markdown_format(task_dir, repo=repo)
 
     # 5. 除 finish 自身改动的 task 目录外，交付文件须已暂存且无未跟踪文件
-    loose = _unstaged_outside((task["dir"],), repo=repo)
-    if loose:
-        from .worktrees import find_unignored_env_symlinks
-        env_symlinks = find_unignored_env_symlinks(repo.root, loose)
-        if env_symlinks:
-            details = "\n".join(
-                f"- {path}：命中规则 {rule}（因尾斜杠 '/' 仅忽略真实目录，未忽略同名软链）"
-                for path, rule in env_symlinks.items()
-            )
-            sys.exit(
-                f"finish=FAIL：检测到未被忽略的环境软链：\n{details}\n"
-                "处理方式：\n"
-                "1. 若为本地环境资产：在 .gitignore 或 info/exclude 中补充不带尾斜杠的精准规则（如 "
-                + ", ".join(f"/{p}" for p in env_symlinks)
-                + "），或在主仓 .worktreeinclude 中声明；\n"
-                "2. 若为代码交付物：请执行 git add 暂存该软链。\n"
-                "零写入退出"
-            )
-        shown = ", ".join(loose[:8]) + (f" 等共 {len(loose)} 项" if len(loose) > 8 else "")
-        sys.exit(
-            f"finish=FAIL：存在未暂存或未跟踪的非忽略文件：{shown}。"
-            "交付文件先 `git add` 暂存（`git add -N` 不算暂存）；临时文件删除或移入 .scratch/；"
-            "message file 放在仓外或 .scratch/。零写入退出"
-        )
+    _ensure_clean_delivery_staging(task["dir"], repo=repo)
     head = _get_head(repo=repo)
     if head != fm.get("diff_anchor"):
         sys.exit(
@@ -842,14 +1124,35 @@ def _finish_prechecks(args) -> dict:
             f"owner_id={record.get('owner_id')!r}，与 --owner-id 不符；零写入退出"
         )
 
-    # 8. 机器生成 handoff.json 内容（progress.md 验证摘要为空或仍是占位时拒绝）
+    # 8. 校验最后一轮遗留 fix_ref 并机器生成 handoff.json（progress.md 验证摘要为空或仍是占位时拒绝）
     try:
+        legacy_refs = legacy_follow_up_refs(path)
+        staged_entries = git_index_entries(repo.root)
+        allowed_drafts = allowed_new_draft_task_dirs(
+            before_entries,
+            staged_entries,
+            {task_dir.name},
+            blob_reader=lambda rel, _oid: (repo.root / rel).read_text(encoding="utf-8"),
+        )
+        base_tasks = {t["tid"]: t for t in scan_tasks_at_ref(head, repo=repo)}
+        primary_tasks = {
+            t["tid"]: t for t in scan_tasks(repo=ctx.RepoContext.for_root(repo.primary_root))
+        }
+        validated_legacy = validate_legacy_disposition_refs(
+            tid,
+            legacy_refs,
+            allowed_new_draft_tids={name.split("_", 1)[0] for name in allowed_drafts},
+            existing_tasks={**base_tasks, **primary_tasks},
+            allow_existing_done=False,
+        )
         handoff = build_handoff(
             tid=tid, attempt=attempt, execution_id=execution_id, branch=fm["branch"],
             base_sha=head, spec_source_sha=fm["spec_source_sha"],
             review_scope=scope, note_body=body, root=repo.root,
+            owner_dir_name=task_dir.name,
+            extra_follow_ups=validated_legacy,
         )
-    except ctx.TaskDataError as error:
+    except (ReviewDataError, ctx.TaskDataError) as error:
         sys.exit(f"finish=FAIL：{error}；零写入退出")
     return {
         "args": args, "message_path": message_path, "note_path": path, "task_dir": task_dir,
@@ -861,13 +1164,57 @@ def _finish_prechecks(args) -> dict:
 def _accept_finish_txn(worktree: Path, transaction: dict) -> None:
     """所有 committed 收尾共享验证顺序；任一验证失败都保留 journal 和快照。"""
     from .commit_txn import finalize, verify_committed_tree
-    worktree_repo = ctx.RepoContext.for_root(worktree)
-    _verify_post_commit_scope(
-        transaction["review_scope"], transaction["diff_anchor"], transaction["task_rel"], transaction["tid"],
-        repo=worktree_repo,
-    )
+    if transaction.get("delivery_mode", "standard") == "standard":
+        worktree_repo = ctx.RepoContext.for_root(worktree)
+        _verify_post_commit_scope(
+            transaction["review_scope"], transaction["diff_anchor"], transaction["task_rel"], transaction["tid"],
+            repo=worktree_repo,
+        )
     verify_committed_tree(worktree, transaction)
     finalize(worktree)
+
+
+def _settle_finish_txn_failure(worktree: Path, txn: dict, tid: str, reason: str) -> None:
+    """依据 Git 实际状态决定恢复或保留现场；禁止在结果未知时自动回滚。"""
+    from .commit_txn import judge, mark_phase, rollback
+
+    verdict, detail = judge(worktree, txn)
+    if verdict == "committed":
+        # committed 退出前统一完成验证并清理已完成事务，
+        # 避免 journal 残留形成 recovery/run-close 互锁（P1-2）。
+        mark_phase(worktree, txn, "committed")
+        try:
+            _accept_finish_txn(worktree, txn)
+        except ctx.TaskDataError as error:
+            sys.exit(
+                f"finish=FAIL：{reason}\n提交已产生（{detail}）；"
+                f"提交事务清理失败（{error}），不回滚，"
+                f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 核对并继续收尾；"
+                f"收尾完成后用 recovery txn-clear {tid} 清理"
+            )
+        sys.exit(
+            f"finish=FAIL：{reason}\n提交已产生（{detail}）；不回滚，"
+            f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 核对并继续收尾"
+        )
+    if verdict == "unknown":
+        sys.exit(
+            f"finish=FAIL：{reason}\n提交结果未知（{detail}）；已保留 journal 与现场，"
+            f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 判定，禁止盲目重试"
+        )
+    try:
+        problems = rollback(worktree, txn)
+    except ctx.TaskDataError as error:
+        sys.exit(
+            f"finish=FAIL：{reason}\n回滚被拒绝（{error}）；已保留 journal 与现场，"
+            f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 判定，禁止盲目重试"
+        )
+    if problems:
+        sys.exit(
+            f"finish=FAIL：{reason}\n回滚未完成：{'；'.join(problems)}。"
+            f"现场不一致，运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 判定，"
+            "勿重复 finish"
+        )
+    sys.exit(f"finish=FAIL：{reason}\nfinish 自身写入已全部回滚（progress.md、handoff.json、暂存）")
 
 
 def _settle_stale_finish_txn(tid: str, *, repo) -> None:
@@ -881,13 +1228,13 @@ def _settle_stale_finish_txn(tid: str, *, repo) -> None:
     try:
         existing = load(worktree)
     except ctx.TaskDataError as error:
-        sys.exit(f"finish=FAIL：{error}；运行 `python3 .repo_template/scripts/task.py recovery {tid}`")
+        sys.exit(f"finish=FAIL：{error}；运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}`")
     if existing is None:
         return
     if existing.get("tid") != tid:
         sys.exit(
             f"finish=FAIL：当前 worktree 存在 {existing.get('tid')} 的提交事务残留；"
-            f"运行 `python3 .repo_template/scripts/task.py recovery {existing.get('tid')}`"
+            f"运行 `python3 .repo_template/scripts/task.py recovery inspect {existing.get('tid')}`"
         )
     verdict, detail = judge(worktree, existing)
     if verdict == "committed":
@@ -895,33 +1242,188 @@ def _settle_stale_finish_txn(tid: str, *, repo) -> None:
         _accept_finish_txn(worktree, existing)
         sys.exit(
             f"finish=FAIL：上次提交已产生并验证、事务已清理（{detail}）；不重复提交，"
-            f"运行 `python3 .repo_template/scripts/task.py recovery {tid}` 继续收尾"
+            f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 继续收尾"
         )
     if verdict == "rollback_safe":
         problems = rollback(worktree, existing)
         if problems:
             sys.exit(
                 f"finish=FAIL：恢复上次提交事务失败：{'；'.join(problems)}；"
-                f"运行 `python3 .repo_template/scripts/task.py recovery {tid}`"
+                f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}`"
             )
         print("提示：已幂等回滚上次中断的提交事务，继续本次 finish", file=sys.stderr)
         return
     sys.exit(
         f"finish=FAIL：上次提交事务结果未知（{detail}）；保留现场，"
-        f"运行 `python3 .repo_template/scripts/task.py recovery {tid}` 判定，禁止盲目重试"
+        f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 判定，禁止盲目重试"
     )
 
 
-def cmd_finish(args):
-    """active -> done 原子收尾：全程 file_lock 互斥，持久提交事务提交；失败按 HEAD 实际状态恢复。"""
+@control_locked
+def _finish_direct_locked(args) -> None:
+    """主仓 main 直修收尾：draft -> done[delivery_mode=direct] + 持久事务单次 commit；失败按事务语义恢复。"""
     from .commit_txn import (
-        begin, judge, mark_phase, stage, write_file, rollback, run_git_commit,
+        begin, judge, mark_phase, stage, write_file, run_git_commit,
+        txn_lock_path,
+    )
+    from .finalization import check_finalization
+    from .locks import file_lock
+    from .monitoring import (
+        build_direct_handoff,
+        git_tree_entries,
+        git_worktree_entries,
+        validate_task_core_asset_changes,
+    )
+    from .validation import ValidationError, load_policy
+
+    repo = args.repo
+    tid = args.tid
+    if not ctx.TID_RE.fullmatch(tid):
+        sys.exit(f"finish=FAIL：tid 非法：{tid!r}（须四位 t0001~t9999）；零写入退出")
+    if getattr(args, "owner_id", None):
+        sys.exit("finish=FAIL：--direct 主仓直修不使用 --owner-id；零写入退出")
+    require_primary_worktree(repo=repo)
+    expected_default = default_branch(repo=repo)
+    current_branch = _git(["rev-parse", "--abbrev-ref", "HEAD"], repo=repo)
+    if current_branch.returncode != 0 or current_branch.stdout.strip() != expected_default:
+        sys.exit(
+            f"finish=FAIL：--direct 只能在主仓默认分支 {expected_default!r} 执行"
+            f"（当前 {current_branch.stdout.strip()!r}）；零写入退出"
+        )
+
+    primary = repo.primary_root.resolve()
+    with file_lock(txn_lock_path(primary)):
+        _settle_stale_finish_txn(tid, repo=repo)
+        in_progress = in_progress_git_operations(root=primary, repo=repo)
+        if in_progress:
+            sys.exit(
+                f"finish=FAIL：当前存在未完成的 Git 操作（{', '.join(in_progress)}）；"
+                "先完成或中止该操作后再 finish --direct。零写入退出"
+            )
+
+        task, path, fm, body = load_task(tid, repo=repo)
+        require_status(fm, "draft")
+        covered = task_effective_state(tid, fm, repo=repo)
+        if covered:
+            sys.exit(f"finish=FAIL：{tid} {covered}；main 副本状态冲突，零写入退出")
+        if _task_branch_names(tid, repo=repo):
+            sys.exit(f"finish=FAIL：{tid} 存在同名本地分支；--direct 仅用于无分支草稿直修，零写入退出")
+        wt_rel = repo.worktree_rel(tid)
+        wt_abs = (repo.primary_root / wt_rel).resolve()
+        if str(wt_abs) in worktree_paths(repo=repo) or wt_abs.exists():
+            sys.exit(f"finish=FAIL：{tid} 存在 worktree {wt_rel}；零写入退出")
+
+        task_dir = path.parent
+        if (task_dir / "handoff.json").exists() or (task_dir / "handoff.json").is_symlink():
+            sys.exit(f"finish=FAIL：{repo.rel(task_dir / 'handoff.json')} 已存在；零写入退出")
+        message_path = _read_and_validate_message_file(args.message_file, task_dir)
+        spec_path = task_dir / "task.md"
+        if not spec_path.is_file():
+            sys.exit(f"finish=FAIL：缺 {repo.rel(spec_path)}；零写入退出")
+        spec_text = spec_path.read_text(encoding="utf-8")
+        if has_contract_section(spec_text):
+            sys.exit(
+                f"finish=FAIL：{tid} 的 task.md 已包含 ## 契约区，不能走 --direct 直修；"
+                f"请走 promote {tid} + /task-run 标准通道。零写入退出"
+            )
+        draft_problems, _ = validate_draft_task_documents(spec_text, body)
+        if draft_problems:
+            sys.exit("finish=FAIL：" + "；".join(draft_problems) + "；零写入退出")
+        try:
+            load_policy(repo.root)
+            check_finalization(repo.root, tid, task_dir)
+        except (ValidationError, ValueError) as error:
+            sys.exit(f"finish=FAIL：{error}；零写入退出")
+
+        before_entries = git_tree_entries("HEAD", repo=repo)
+        after_entries = git_worktree_entries(repo.root, repo=repo)
+        try:
+            validate_task_core_asset_changes(
+                before_entries,
+                after_entries,
+                {task_dir.name},
+                blob_reader=lambda rel, _oid: (repo.root / rel).read_text(encoding="utf-8"),
+            )
+        except ctx.TaskDataError as error:
+            sys.exit(f"finish=FAIL：{error}；零写入退出")
+
+        _check_markdown_format(task_dir, repo=repo)
+        _ensure_clean_delivery_staging(task["dir"], repo=repo)
+
+        head = _get_head(repo=repo)
+        try:
+            handoff = build_direct_handoff(
+                tid=tid, base_sha=head, note_body=body, root=repo.root,
+                owner_dir_name=task_dir.name,
+            )
+        except ctx.TaskDataError as error:
+            sys.exit(f"finish=FAIL：{error}；零写入退出")
+
+        txn = begin(
+            primary, tid=tid, attempt=0, execution_id="",
+            branch=expected_default, diff_anchor=head, review_scope="",
+            task_rel=task["dir"], message_file=str(message_path),
+            delivery_mode="direct",
+        )
+        try:
+            new_fm = _closed_task_front_matter(
+                fm, "done", None, worktree_cleared=True, repo=repo,
+                delivery_mode="direct",
+            )
+            new_body = _append_impl_note_entry(
+                body, f"finished: draft -> done (delivery_mode=direct; base={head[:12]})"
+            )
+            write_file(primary, txn, ctx.PROGRESS_FILE, dump_front_matter(new_fm) + "\n" + new_body)
+            write_file(
+                primary, txn, "handoff.json",
+                json.dumps(handoff, ensure_ascii=False, indent=2) + "\n",
+            )
+            stage(primary, txn)
+            committed = run_git_commit(primary, str(message_path))
+        except (SystemExit, OSError, ctx.TaskDataError, subprocess.SubprocessError) as error:
+            detail = error.code if isinstance(error, SystemExit) else error
+            _settle_finish_txn_failure(primary, txn, tid, str(detail))
+        if committed.returncode != 0:
+            detail = (committed.stderr.strip() or committed.stdout.strip())[-1500:]
+            _settle_finish_txn_failure(
+                primary, txn, tid,
+                f"git commit 失败（pre-commit / commit-msg hook 拒绝或其它原因）：\n{detail}",
+            )
+        verdict, detail = judge(primary, txn)
+        if verdict != "committed":
+            sys.exit(
+                f"finish=FAIL：提交无法认领（{detail}）；保留 journal 与快照，"
+                f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 核查"
+            )
+        mark_phase(primary, txn, "committed")
+        try:
+            _accept_finish_txn(primary, txn)
+        except ctx.TaskDataError as error:
+            sys.exit(
+                f"finish=FAIL：直修提交已验证，事务清理失败（{error}）；"
+                f"运行 `python3 .repo_template/scripts/task.py recovery txn-clear {tid}`"
+            )
+        print(f"finish=OK {tid} mode=direct commit={_get_head(repo=repo)}")
+
+
+def cmd_finish(args):
+    """done 原子收尾：标准 worktree 提交事务，或 --direct 主仓草稿直修单提交。"""
+    if getattr(args, "direct", False):
+        _finish_direct_locked(args)
+        return
+    if not (getattr(args, "owner_id", None) or "").strip():
+        sys.exit("finish=FAIL：标准通道 finish 必须传 --owner-id（主仓直修请传 --direct）")
+
+    from .commit_txn import (
+        begin, judge, mark_phase, stage, write_file, run_git_commit,
         txn_lock_path,
     )
     from .locks import file_lock
 
     repo = args.repo
     tid = args.tid
+    if not ctx.TID_RE.fullmatch(tid):
+        sys.exit(f"finish=FAIL：tid 非法：{tid!r}（须四位 t0001~t9999）；零写入退出")
     worktree = repo.root.resolve()
     # settle → precheck → begin → commit → finalize 全程互斥，消除 TOCTOU（DS L209）。
     with file_lock(txn_lock_path(worktree)):
@@ -936,52 +1438,14 @@ def cmd_finish(args):
             branch=plan["handoff"]["branch"], diff_anchor=plan["diff_anchor"],
             review_scope=plan["review_scope"], task_rel=plan["task_rel"],
             message_file=str(message_path),
+            delivery_mode="standard",
         )
-
-        def settle_failure(reason: str) -> None:
-            """依据 Git 实际状态决定恢复或保留现场；禁止在结果未知时自动回滚。"""
-            verdict, detail = judge(worktree, txn)
-            if verdict == "committed":
-                # committed 退出前统一完成 scope 重算，并清理已完成事务，
-                # 避免 journal 残留形成 recovery/run-close 互锁（P1-2）。
-                mark_phase(worktree, txn, "committed")
-                try:
-                    _accept_finish_txn(worktree, txn)
-                except ctx.TaskDataError as error:
-                    sys.exit(
-                        f"finish=FAIL：{reason}\n提交已产生（{detail}）；"
-                        f"提交事务清理失败（{error}），不回滚，"
-                        f"运行 `python3 .repo_template/scripts/task.py recovery {tid}` 核对并继续收尾；"
-                        f"收尾完成后用 finish-txn-clear 清理"
-                    )
-                sys.exit(
-                    f"finish=FAIL：{reason}\n提交已产生（{detail}）；不回滚，"
-                    f"运行 `python3 .repo_template/scripts/task.py recovery {tid}` 核对并继续收尾"
-                )
-            if verdict == "unknown":
-                sys.exit(
-                    f"finish=FAIL：{reason}\n提交结果未知（{detail}）；已保留 journal 与现场，"
-                    f"运行 `python3 .repo_template/scripts/task.py recovery {tid}` 判定，禁止盲目重试"
-                )
-            try:
-                problems = rollback(worktree, txn)
-            except ctx.TaskDataError as error:
-                sys.exit(
-                    f"finish=FAIL：{reason}\n回滚被拒绝（{error}）；已保留 journal 与现场，"
-                    f"运行 `python3 .repo_template/scripts/task.py recovery {tid}` 判定，禁止盲目重试"
-                )
-            if problems:
-                sys.exit(
-                    f"finish=FAIL：{reason}\n回滚未完成：{'；'.join(problems)}。"
-                    f"现场不一致，运行 `python3 .repo_template/scripts/task.py recovery {tid}` 判定，"
-                    "勿重复 finish"
-                )
-            sys.exit(f"finish=FAIL：{reason}\nfinish 自身写入已全部回滚（front matter、handoff.json、暂存）")
 
         try:
             fm, body = parse_front_matter(plan["note_path"])
             fm = _closed_task_front_matter(
                 fm, "done", None, worktree_cleared=True, repo=repo,
+                delivery_mode="standard",
             )
             write_file(worktree, txn, ctx.PROGRESS_FILE, dump_front_matter(fm) + "\n" + body)
             write_file(
@@ -989,55 +1453,84 @@ def cmd_finish(args):
                 json.dumps(plan["handoff"], ensure_ascii=False, indent=2) + "\n",
             )
             stage(worktree, txn)
+            committed = run_git_commit(worktree, str(message_path))
         except (SystemExit, OSError, ctx.TaskDataError, subprocess.SubprocessError) as error:
             detail = error.code if isinstance(error, SystemExit) else error
-            settle_failure(str(detail))
-        committed = run_git_commit(worktree, str(message_path))
+            _settle_finish_txn_failure(worktree, txn, tid, str(detail))
         if committed.returncode != 0:
             detail = (committed.stderr.strip() or committed.stdout.strip())[-1500:]
-            settle_failure(f"git commit 失败（pre-commit / commit-msg hook 拒绝或其它原因）：\n{detail}")
+            _settle_finish_txn_failure(
+                worktree, txn, tid,
+                f"git commit 失败（pre-commit / commit-msg hook 拒绝或其它原因）：\n{detail}",
+            )
         verdict, detail = judge(worktree, txn)
         if verdict != "committed":
-            sys.exit(f"finish=FAIL：提交无法认领（{detail}）；保留 journal 与快照，按 recovery 核查")
+            sys.exit(f"finish=FAIL：提交无法认领（{detail}）；保留 journal 与快照，按 recovery inspect {tid} 核查")
         mark_phase(worktree, txn, "committed")
         try:
             _accept_finish_txn(worktree, txn)
         except ctx.TaskDataError as error:
-            sys.exit(f"finish=FAIL：实现提交已验证，事务清理失败（{error}）；运行 finish-txn-clear")
+            sys.exit(
+                f"finish=FAIL：实现提交已验证，事务清理失败（{error}）；"
+                f"运行 `python3 .repo_template/scripts/task.py recovery txn-clear {tid}`"
+            )
         print(f"finish=OK {tid} commit={_get_head(repo=repo)}")
 
 @control_locked
 def cmd_drop(args):
     repo = args.repo
+    if not ctx.TID_RE.fullmatch(args.tid):
+        sys.exit(f"tid 非法：{args.tid!r}")
+    resolution = getattr(args, "resolution", None)
+    if resolution not in ctx.VALID_DROP_RESOLUTIONS:
+        sys.exit(f"drop --resolution 非法：{resolution!r}（须为 {ctx.VALID_DROP_RESOLUTIONS}）")
+    reason = (args.reason or "").strip()
+    if not reason:
+        sys.exit("drop 必须提供非空 --reason")
     references = task_schedule_references(args.tid, repo=repo)
     if references:
         sys.exit(
             f"{args.tid} 仍被调度图引用：{', '.join(references)}；"
-            "先清理引用或重跑 task-schedule"
+            "先用 task.py edit 清理依赖/冲突引用后再 drop"
         )
-    _close_task(args, "dropped", f"dropped: {args.reason}", repo=repo)
+    _close_task(
+        args,
+        "dropped",
+        f"dropped({resolution}): {reason}",
+        repo=repo,
+        resolution=resolution,
+        impl_note=f"dropped ({resolution}): {reason}",
+    )
 
 @control_locked
 def cmd_rewind(args):
     repo = args.repo
+    if not ctx.TID_RE.fullmatch(args.tid):
+        sys.exit(f"tid 非法：{args.tid!r}")
+    reason = (args.reason or "").strip()
+    if not reason:
+        sys.exit("rewind 必须提供非空 --reason")
     task, path, fm, body = load_task(args.tid, repo=repo)
     primary_fm = dict(fm)
     primary_body = body
     worktree_rel = repo.effective_worktree(fm)
     worktree = (repo.root / worktree_rel).resolve()
 
-    # 新 start 不回写 main；从主仓 rewind 时读取登记 worktree 中的 active/dropped 状态。
+    # 新 run-begin 不回写 main；从主仓 rewind 时读取登记 worktree 中的 active/dropped 状态。
+    from_worktree = False
     if fm["status"] == "todo" and str(worktree) in worktree_paths(repo=repo):
         worktree_note = worktree / task["dir"] / ctx.PROGRESS_FILE
         if worktree_note.is_file():
-            worktree_fm, _ = parse_front_matter(worktree_note)
+            worktree_fm, worktree_body = parse_front_matter(worktree_note)
             if worktree_fm.get("status") in ("active", "dropped"):
                 fm = worktree_fm
+                body = worktree_body
+                from_worktree = True
 
     effective = fm["status"]
     recorded = primary_fm["status"]
-    if effective == "todo":
-        sys.exit(f"{args.tid} 已是 todo，无可撤回")
+    if effective in ("draft", "parked", "todo"):
+        sys.exit(f"{args.tid} 已是 {effective}，无可撤回")
     targets = ctx.REWIND_TARGETS.get(effective)
     if targets is None:
         sys.exit(
@@ -1045,14 +1538,49 @@ def cmd_rewind(args):
             "done 不可 rewind；review 失效的修复见 recovery"
             "（amend 补审进同一实现 commit），禁止 rewind/reserve 新 attempt。"
         )
-    target = args.to or targets[0]
-    if target not in targets:
-        sys.exit(f"{args.tid} status={effective} 只能 rewind 到 {targets}；收到 --to {target!r}")
+    requested_to = getattr(args, "to", None)
+    if requested_to is not None and requested_to not in targets:
+        sys.exit(f"{args.tid} status={effective} 只能 rewind 到 {targets}；收到 --to {requested_to!r}")
+
+    require_primary_worktree(repo=repo)
+    has_wt_or_branch = (
+        effective == "active"
+        or from_worktree
+        or bool(fm.get("branch"))
+        or bool(fm.get("worktree"))
+        or (bool(worktree_rel) and str(worktree) in worktree_paths(repo=repo))
+    )
+
+    spec_path = path.parent / "task.md"
+    spec_text_primary = spec_path.read_text(encoding="utf-8") if spec_path.is_file() else ""
+    if effective == "active":
+        target = "todo"
+    else:
+        # dropped：根据目标契约完整性差异化判定 draft / todo
+        contract_ok = False
+        contract_problems: list[str] = []
+        if has_contract_section(spec_text_primary):
+            contract_problems, _ = validate_task_documents(
+                spec_text_primary, primary_body if from_worktree else body,
+                creation=True, repo=repo,
+            )
+            contract_ok = not contract_problems
+        if requested_to is None:
+            target = "todo" if contract_ok else "draft"
+        else:
+            target = requested_to
+            if target == "todo" and not contract_ok:
+                detail = (
+                    "；".join(contract_problems) if contract_problems
+                    else "task.md 缺 ## 契约区，仅含草稿结构"
+                )
+                sys.exit(
+                    f"rewind=FAIL：{args.tid} 不具备完整合法契约，只能 rewind 到 draft（原因：{detail}）"
+                )
 
     wt_msg = ""
     retained_note = ""
-    if target == "todo":
-        require_primary_worktree(repo=repo)
+    if has_wt_or_branch:
         branch = fm.get("branch", "")
         registered_branch = worktree_paths(repo=repo).get(str(worktree))
         if str(worktree) in worktree_paths(repo=repo):
@@ -1090,7 +1618,7 @@ def cmd_rewind(args):
                 sys.exit("rewind aborted by user")
         removed, wt_msg = discard_worktree(worktree_rel, repo=repo, tid=args.tid)
         if not removed:
-            sys.exit(f"{wt_msg}\nrewind 中止：worktree 未清理时不能回到 todo")
+            sys.exit(f"{wt_msg}\nrewind 中止：worktree 未清理时不能回到 {target}")
         if branch and not own_commits:
             result = _git(["branch", "-D", branch], repo=repo)
             if result.returncode != 0:
@@ -1099,21 +1627,27 @@ def cmd_rewind(args):
                     f"请手动执行 git branch -D {branch}", file=sys.stderr
                 )
         elif branch:
-            # 数据安全：不静默删除含未合并提交的分支，留给人工决定复用或删除。
             retained_note = f"分支 {branch!r} 含未合并提交，已保留待人工处理"
             print(
-                f"WARNING: {retained_note}；重新 start 前需人工决定复用或删除"
+                f"WARNING: {retained_note}；重新 run-begin 前需人工决定复用或删除"
                 f"（git branch -D {branch}）",
                 file=sys.stderr,
             )
         fm = primary_fm
         body = primary_body
-        fm["branch"] = ""
-        fm["worktree"] = ""
-        fm["diff_anchor"] = ""
-        fm["spec_source_sha"] = ""
-    else:
-        require_own_task_worktree(fm, repo=repo)
+
+    fm["branch"] = ""
+    fm["worktree"] = ""
+    fm["diff_anchor"] = ""
+    fm["spec_source_sha"] = ""
+    fm["delivery_mode"] = ""
+    fm["resolution"] = ""
+    if target == "draft":
+        fm["review_level"] = ""
+        fm["depends_on"] = ""
+        fm["conflicts_with"] = ""
+    elif not fm.get("review_level"):
+        fm["review_level"] = ctx.DEFAULT_REVIEW_LEVEL
 
     fm["status"] = target
     if effective == recorded:
@@ -1123,11 +1657,10 @@ def cmd_rewind(args):
             f"effective={effective} -> {target}（main 记录为 {recorded}）"
         )
     note_suffix = f"；{retained_note}" if retained_note else ""
-    append_note(fm, f"rewound: {transition}; {args.reason}{note_suffix}")
-    # 审计前移：audit 失败则状态未写（progress.md 仍 active），rewind 可重试。
-    # 若先写 front matter 再审计，失败后「状态已迁 + 审计缺失 + 不可重试」（F15）。
+    append_note(fm, f"rewound: {transition}; {reason}{note_suffix}")
+    body = _append_impl_note_entry(body, f"rewound: {transition}; {reason}{note_suffix}")
     try:
-        append_audit("rewind", tid=args.tid, fr=effective, to=target, reason=args.reason, repo=repo)
+        append_audit("rewind", tid=args.tid, fr=effective, to=target, reason=reason, repo=repo)
     except ctx.TaskDataError as error:
         append_note(fm, f"rewind audit failed: {error}")
         if recorded == target:
@@ -1191,7 +1724,7 @@ def cmd_finish_unwind(args):
     # 正常主路径下 run-close 门禁失败不写 terminal；terminal 已关闭又无 report 只会来自
     # 手工 attempt terminal，撤销后 task 回 active 将无路可走，此处直接拒绝。
     if record["state"] != "running":
-        sys.exit(f"{tid} attempt state={record['state']!r}；finish-unwind 只处理 running 现场，停止并人工核查")
+        sys.exit(f"{tid} attempt state={record['state']!r}；recovery unwind 只处理 running 现场，停止并人工核查")
     effective = discover_effective_tasks(repo=repo).get(tid)
     if effective is None:
         sys.exit(f"{tid} 不存在")
@@ -1208,7 +1741,7 @@ def cmd_finish_unwind(args):
             sys.exit(f"{tid} 登记分支 {registered!r} 与 task ownership {branch!r} 不符；停止并报告")
         transaction = load_finish_txn(worktree)
         if transaction is not None and judge_finish_txn(worktree, transaction)[0] != "committed":
-            sys.exit("finish-unwind 拒绝：遗留事务无法认领，保留 journal 与快照")
+            sys.exit("recovery unwind 拒绝：遗留事务无法认领，保留 journal 与快照")
         task_dir = worktree / effective["dir"]
         try:
             wt_fm, wt_body = parse_front_matter(task_dir / ctx.PROGRESS_FILE)
@@ -1261,10 +1794,14 @@ def cmd_finish_unwind(args):
             sys.exit(f"{tid} git reset --soft 失败（{reset.stderr.strip()}）；分支未动，人工核查后重试")
         wt_fm = dict(wt_fm)
         wt_fm["status"] = "active"
-        # _close_task 在 done 写入时清空了 worktree 归属；撤销后必须恢复，
-        # 否则后续 finish 的 require_own_task_worktree 认不出自身 worktree。
+        # _close_task 在 done 写入时清空了 worktree 归属并写入 delivery_mode；
+        # 撤销后必须恢复 worktree 归属并清空 delivery_mode，否则 active 状态校验或 finish 拒绝。
         wt_fm["worktree"] = repo.worktree_rel(tid)
-        append_note(wt_fm, f"finish-unwind: 撤销与 review 不一致的实现 commit {tip_sha[:12]}，回到 active 重做（{args.reason}）")
+        wt_fm["delivery_mode"] = ""
+        append_note(wt_fm, f"recovery-unwind: 撤销与 review 不一致的实现 commit {tip_sha[:12]}，回到 active 重做（{args.reason}）")
+        wt_body = _append_impl_note_entry(
+            wt_body, f"recovery-unwind: 撤销实现 commit {tip_sha[:12]} 回到 active（{args.reason}）"
+        )
         try:
             write_front_matter(task_dir / ctx.PROGRESS_FILE, wt_fm, wt_body)
         except (OSError, ctx.TaskDataError) as error:
@@ -1287,93 +1824,57 @@ def cmd_finish_unwind(args):
             "后续：重新 review（报告须对应当前内容），再跑 finish；禁止 amend 旧 commit。"
         )
 
-@control_locked
-def cmd_purge(args):
-    repo = args.repo
-    require_primary_worktree(repo=repo)
-    references = task_schedule_references(args.tid, repo=repo)
-    if references:
-        sys.exit(
-            f"{args.tid} 仍被调度图引用：{', '.join(references)}；"
-            "先清理引用后再 purge"
-        )
-    task, path, fm, body = load_task(args.tid, repo=repo)
-    require_status(fm, "todo")
-    task_dir = repo.root / task["dir"]
-    if tracked_anywhere(task["dir"], repo=repo):
-        sys.exit(
-            f"{args.tid} 的 task 目录已被任一分支跟踪；"
-            "purge 只用于从未提交的误建，请改用 drop（原位标 dropped）"
-        )
-    if fm.get("branch") and has_unmerged_commits(fm["branch"], repo=repo):
-        sys.exit(f"{args.tid} 分支 {fm['branch']!r} 有未合并 commit；purge 拒绝（请用 drop）")
-    removed, wt_msg = remove_worktree(
-        fm.get("worktree", ""), expected_branch=fm.get("branch"), repo=repo,
-        tid=args.tid,
-    )
-    if not removed:
-        sys.exit(f"{wt_msg}\npurge 中止：worktree 未清理时删除 task 目录会留下无主工作区")
-    # 先原子移动到可恢复 tombstone，完成 index/审计后再最终删除；
-    # 避免 rmtree 成功但收尾失败 → 已删却无审计、index 残留旧项。
-    tomb = repo.root / ".scratch" / f"purge_{fm['tid']}_{fm['slug']}"
-    tomb.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.replace(task_dir, tomb)
-    except OSError as error:
-        sys.exit(f"purge 中止：无法移动到 tombstone（{error}）")
-    try:
-        append_audit(
-            "purge", tid=fm["tid"], fr="todo", to="deleted", reason=args.reason,
-            slug=fm.get("slug", ""), title=fm.get("title", ""), repo=repo,
-        )
-    except (OSError, ctx.TaskDataError) as error:
-        restored = False
-        try:
-            os.replace(tomb, task_dir)  # 恢复，避免已删但无审计
-            restored = True
-        except OSError:
-            pass
-        if restored:
-            sys.exit(f"purge 收尾失败（{error}）；任务目录已完整恢复")
-        else:
-            sys.exit(f"purge 收尾失败（{error}）；目录保留于 {repo.rel(tomb)}，请人工处理")
-    try:
-        shutil.rmtree(tomb)
-    except OSError as error:
-        print(
-            f"{args.tid} purged（tid 已释放；审计见 {repo.rel(repo.audit_path)}）；"
-            f"警告：临时文件清理失败（{error}），残留于 {repo.rel(tomb)}，请人工删除"
-        )
-        return
-    print(f"{args.tid} purged（tid 已释放；审计见 {repo.rel(repo.audit_path)}）")
 
 def cmd_list(args):
     repo = args.repo
-    if args.status and args.status not in ctx.VALID_STATUSES:
-        sys.exit(f"status {args.status!r} 非法；可选 {ctx.VALID_STATUSES}")
-    ref_arg = args.ref
+    raw_status = getattr(args, "status", None)
+    if isinstance(raw_status, str):
+        status_filters = [raw_status]
+    else:
+        status_filters = list(raw_status or [])
+    for st in status_filters:
+        if st not in ctx.VALID_STATUSES:
+            sys.exit(f"status {st!r} 非法；可选 {ctx.VALID_STATUSES}")
+    ref_arg = getattr(args, "ref", None)
     if ref_arg:
         ref_name, ref_sha = resolve_local_branch(ref_arg, repo=repo)
         tasks = scan_tasks_at_ref(ref_sha, repo=repo)
         source = f"ref={ref_name}@{ref_sha[:12]}"
-    else:
-        tasks = scan_tasks(repo=repo)  # 唯一权威 = task 文件；不落盘任何缓存
+    elif in_primary_worktree(repo=repo):
+        tasks_map, sources = discover_effective_bundle(allow_corrupt=True, repo=repo)
+        tasks = [tasks_map[tid] for tid in sorted(tasks_map, key=tid_sort_key)]
+        for t in tasks:
+            src_info = sources.get(t["tid"])
+            t["source"] = (
+                src_info.get("source", "main")
+                if isinstance(src_info, dict)
+                else (src_info or "main")
+            )
         source = ""
-    rows = [t for t in tasks if not args.status or t["status"] == args.status]
+    else:
+        tasks = sorted(scan_tasks(repo=repo), key=lambda t: tid_sort_key(t["tid"]))
+        for t in tasks:
+            t["source"] = "worktree"
+        source = "worktree"
+    rows = [t for t in tasks if not status_filters or t["status"] in status_filters]
     if getattr(args, "json", False):
-        print(json.dumps({"source": source or "main", "tasks": rows}, ensure_ascii=False, indent=2))
+        print(json.dumps({"source": source or "effective", "tasks": rows}, ensure_ascii=False, indent=2))
         return
     if not rows:
         print(f"(no tasks) {source}" if source else "(no tasks)")
         return
     if source:
         print(f"source: {source}")
-    print("| tid    | title                              | status   | lvl    | branch                        | note |")
-    print("|--------|------------------------------------|----------|--------|-------------------------------|------|")
+    print("| tid    | kind  | status   | mode/res  | lvl    | title                          | source | note |")
+    print("|--------|-------|----------|-----------|--------|--------------------------------|--------|------|")
     for t in rows:
+        kind_col = "-" if t.get("status") == "corrupt" and not t.get("kind") else (t.get("kind") or "entry")
+        mode_res = t.get("delivery_mode") or t.get("resolution") or ""
+        src_col = "-" if ref_arg else (t.get("source") or "main")
         print(
-            f"| {t['tid']:<6} | {t['title'][:34]:<34} | {t['status']:<8} | "
-            f"{(t.get('review_level') or ''):<6} | {(t.get('branch') or '')[:29]:<29} | {(t.get('note') or '')[:40]} |"
+            f"| {t['tid']:<6} | {kind_col:<5} | {t['status']:<8} | "
+            f"{mode_res:<9} | {(t.get('review_level') or ''):<6} | "
+            f"{t['title'][:30]:<30} | {src_col:<6} | {(t.get('note') or '')[:36]} |"
         )
 
 def cmd_show(args):

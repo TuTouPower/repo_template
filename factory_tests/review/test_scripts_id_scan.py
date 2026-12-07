@@ -31,7 +31,6 @@ from git_repo_support import entity_schema_text
 
 from template_sync.legacy_ledgers import legacy_ledger_entries
 
-PENDING_DIRS = ("docs/pending",)
 SPIKE_DIRS = ("docs/spikes",)
 
 
@@ -53,8 +52,8 @@ def _init_repo(tmp_path: Path) -> Path:
     _git(repo, "init", "-b", "main")
     _git(repo, "config", "user.email", "t@t")
     _git(repo, "config", "user.name", "t")
-    (repo / "docs/pending").mkdir(parents=True)
-    (repo / "docs/pending/.gitkeep").write_text("", encoding="utf-8")
+    (repo / "docs/findings").mkdir(parents=True)
+    (repo / "docs/findings/.gitkeep").write_text("", encoding="utf-8")
     (repo / ".repo_template").mkdir(exist_ok=True)
     (repo / ".repo_template/entity_schema.json").write_text(entity_schema_text())
     _git(repo, "add", "-A")
@@ -78,36 +77,36 @@ def _commit_entry(repo: Path, rel: str, text: str = "# entry\n") -> None:
 
 
 def test_allocate_does_not_follow_predictable_tmp_symlink(tmp_path: Path):
-    """旧实现写固定 .tmp_p001_evil.md 会跟随软链覆写仓外文件；新实现用唯一命名。"""
+    """旧实现写固定 .tmp_d0001_evil.md 会跟随软链覆写仓外文件；新实现用唯一命名。"""
     repo = _init_repo(tmp_path)
     outside = tmp_path / "outside.md"
     outside.write_text("CRITICAL OUTSIDE DATA\n", encoding="utf-8")
-    tmp_link = repo / "docs/pending/.tmp_p001_evil.md"
+    tmp_link = repo / "docs/findings/.tmp_d0001_evil.md"
     tmp_link.symlink_to(outside)
 
     path = allocate(
-        repo, prefix="p", target_dir=repo / "docs/pending",
+        repo, prefix="d", target_dir=repo / "docs/findings",
         slug="evil", body="# {id} evil\n",
     )
 
-    assert path == repo / "docs/pending/p001_evil.md"
+    assert path == repo / "docs/findings/d0001_evil.md"
     assert path.is_file()
     assert outside.read_text(encoding="utf-8") == "CRITICAL OUTSIDE DATA\n"
     assert tmp_link.is_symlink()
-    assert list((repo / "docs/pending").glob(".tmp_*")) == [tmp_link]
+    assert list((repo / "docs/findings").glob(".tmp_*")) == [tmp_link]
 
 
 def test_allocate_rejects_symlinked_target_dir(tmp_path: Path):
     repo = _init_repo(tmp_path)
     outside_dir = tmp_path / "outside_dir"
     outside_dir.mkdir()
-    (repo / "docs/pending/.gitkeep").unlink()
-    (repo / "docs/pending").rmdir()
-    (repo / "docs/pending").symlink_to(outside_dir, target_is_directory=True)
+    (repo / "docs/findings/.gitkeep").unlink()
+    (repo / "docs/findings").rmdir()
+    (repo / "docs/findings").symlink_to(outside_dir, target_is_directory=True)
 
     with pytest.raises(IdScanError, match="软链"):
         allocate(
-            repo, prefix="p", target_dir=repo / "docs/pending",
+            repo, prefix="d", target_dir=repo / "docs/findings",
             slug="evil", body="# {id} evil\n",
         )
     assert list(outside_dir.iterdir()) == []
@@ -123,7 +122,7 @@ def test_publish_staged_file_rejects_symlinked_target(tmp_path: Path):
     staging.write_text("# content\n", encoding="utf-8")
     outside = tmp_path / "outside_victim.md"
     outside.write_text("CRITICAL OUTSIDE DATA\n", encoding="utf-8")
-    target = parent / "p001_evil.md"
+    target = parent / "d0001_evil.md"
     target.symlink_to(outside)
 
     with pytest.raises(IdScanError, match="软链|已存在"):
@@ -151,7 +150,7 @@ def test_allocate_dir_does_not_follow_predictable_tmp_symlink(tmp_path: Path):
     (repo / "docs/spikes").mkdir()
     outside = tmp_path / "outside.md"
     outside.write_text("CRITICAL OUTSIDE DATA\n", encoding="utf-8")
-    tmp_link = repo / "docs/spikes/.tmp_s001_evil"
+    tmp_link = repo / "docs/spikes/.tmp_s0001_evil"
     tmp_link.symlink_to(outside)
 
     path = allocate_dir(
@@ -159,7 +158,7 @@ def test_allocate_dir_does_not_follow_predictable_tmp_symlink(tmp_path: Path):
         slug="evil", files={"report.md": "# {id}\n"},
     )
 
-    assert path == repo / "docs/spikes/s001_evil"
+    assert path == repo / "docs/spikes/s0001_evil"
     assert (path / "report.md").is_file()
     assert outside.read_text(encoding="utf-8") == "CRITICAL OUTSIDE DATA\n"
     assert tmp_link.is_symlink()
@@ -168,18 +167,18 @@ def test_allocate_dir_does_not_follow_predictable_tmp_symlink(tmp_path: Path):
 def test_publish_io_error_is_wrapped_as_id_scan_error(tmp_path: Path):
     """formatter 抛底层 OSError 时统一包装为 IdScanError，且清理临时文件。"""
     repo = _init_repo(tmp_path)
-    target = repo / "docs/pending"
+    target = repo / "docs/findings"
 
     def formatter(_path):
         raise IsADirectoryError("simulated directory where file expected")
 
     with pytest.raises(IdScanError, match="I/O 失败"):
         allocate(
-            repo, prefix="p", target_dir=target,
+            repo, prefix="d", target_dir=target,
             slug="atomic", body="# {id}\n", formatter=formatter,
         )
     assert not list(target.glob(".tmp_*"))
-    assert not (target / "p001_atomic.md").exists()
+    assert not (target / "d0001_atomic.md").exists()
 
 
 def test_publish_business_exception_propagates_unchanged(tmp_path: Path):
@@ -191,22 +190,22 @@ def test_publish_business_exception_propagates_unchanged(tmp_path: Path):
 
     with pytest.raises(ValueError, match="formatter failed"):
         allocate(
-            repo, prefix="p", target_dir=repo / "docs/pending",
+            repo, prefix="d", target_dir=repo / "docs/findings",
             slug="flaky", body="# {id}\n", formatter=explode,
         )
-    assert not list((repo / "docs/pending").glob(".tmp_*"))
+    assert not list((repo / "docs/findings").glob(".tmp_*"))
 
 
 # ---------------------------------------------------------------------------
-# L250：旧布局目录阻断
+# L250：旧布局目录与旧总账阻断
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "legacy_rel",
     [
-        "docs/pending/todo/p001_old.md",
-        "docs/pending/parked/p001_old.md",
+        "docs/findings/nested/d0001_old.md",
+        "docs/findings/archive/d0002_old.md",
     ],
 )
 def test_legacy_layout_dir_blocks_allocation_and_hints_real_command(
@@ -217,7 +216,7 @@ def test_legacy_layout_dir_blocks_allocation_and_hints_real_command(
 
     with pytest.raises(IdScanError) as exc:
         allocate(
-            repo, prefix="p", target_dir=repo / "docs/pending",
+            repo, prefix="d", target_dir=repo / "docs/findings",
             slug="next", body="# {id}\n",
         )
     assert "apply" in str(exc.value)
@@ -227,23 +226,23 @@ def test_legacy_layout_dir_blocks_allocation_and_hints_real_command(
 def test_legacy_layout_dir_in_other_branch_blocks_allocation(tmp_path: Path):
     repo = _init_repo(tmp_path)
     _git(repo, "checkout", "-b", "legacy")
-    _commit_entry(repo, "docs/pending/todo/p001_old.md")
+    _commit_entry(repo, "docs/findings/nested/d0001_old.md")
     _git(repo, "checkout", "main")
 
     with pytest.raises(IdScanError, match="嵌套条目|legacy"):
         allocate(
-            repo, prefix="p", target_dir=repo / "docs/pending",
+            repo, prefix="d", target_dir=repo / "docs/findings",
             slug="next", body="# {id}\n",
         )
 
 
-def test_legacy_ledger_hints_real_pending_command(tmp_path: Path):
+def test_legacy_ledger_hints_real_sync_command(tmp_path: Path):
     repo = _init_repo(tmp_path)
-    _commit_entry(repo, "docs/pending.md", text="# 待办\n\n### p047 old\n")
+    _commit_entry(repo, "docs/findings.md", text="# 发现\n\n### d047 old\n")
 
     with pytest.raises(IdScanError) as exc:
         allocate(
-            repo, prefix="p", target_dir=repo / "docs/pending",
+            repo, prefix="d", target_dir=repo / "docs/findings",
             slug="next", body="# {id}\n",
         )
     assert "repo_sync.py apply" in str(exc.value)
@@ -256,17 +255,17 @@ def test_legacy_ledger_hints_real_pending_command(tmp_path: Path):
 
 def test_branch_dir_scan_ignores_nested_spike_dirs(tmp_path: Path):
     repo = _init_repo(tmp_path)
-    _commit_entry(repo, "docs/spikes/misc/s005_fixture/report.md", text="# s005\n")
+    _commit_entry(repo, "docs/spikes/misc/s0005_fixture/report.md", text="# s0005\n")
     assert scan_max_id(repo, "s") == 0
 
-    _commit_entry(repo, "docs/spikes/s007_real/report.md", text="# s007\n")
+    _commit_entry(repo, "docs/spikes/s0007_real/report.md", text="# s0007\n")
     assert scan_max_id(repo, "s") == 7
 
 
 def test_worktree_and_branch_dir_scan_agree_on_nesting(tmp_path: Path):
     repo = _init_repo(tmp_path)
-    (repo / "docs/spikes/misc/s005_fixture").mkdir(parents=True)
-    (repo / "docs/spikes/misc/s005_fixture/report.md").write_text("# s005\n", encoding="utf-8")
+    (repo / "docs/spikes/misc/s0005_fixture").mkdir(parents=True)
+    (repo / "docs/spikes/misc/s0005_fixture/report.md").write_text("# s0005\n", encoding="utf-8")
     assert scan_max_id(repo, "s") == 0
 
 
@@ -301,17 +300,28 @@ def test_legacy_ledger_entries_abort_when_heading_unparsed(monkeypatch):
 
 
 def test_canonical_padding_helpers():
-    assert canonical_entry_id("p", 1) == "p001"
-    assert canonical_entry_id("p", 1024) == "p1024"
-    assert parse_entry_file_name("p", "p001_demo.md") == (1, "demo")
-    assert parse_entry_file_name("p", "p1024_big.md") == (1024, "big")
-    assert parse_entry_file_name("p", "p0001_bad.md") is None
-    assert parse_entry_file_name("p", "p01_short.md") is None
-    assert parse_entry_dir_name("s", "s001_uv_lock") == (1, "uv_lock")
-    assert parse_entry_dir_name("s", "s0001_bad") is None
+    assert canonical_entry_id("d", 1) == "d0001"
+    assert canonical_entry_id("d", 1024) == "d1024"
+    assert parse_entry_file_name("d", "d0001_demo.md") == (1, "demo")
+    assert parse_entry_file_name("d", "d1024_big.md") == (1024, "big")
+    assert parse_entry_file_name("d", "d001_short.md") is None
+    assert parse_entry_file_name("d", "d0000_placeholder.md") is None
+    assert parse_entry_file_name("d", "d00001_five.md") is None
+    assert parse_entry_dir_name("s", "s0001_uv_lock") == (1, "uv_lock")
+    assert parse_entry_dir_name("s", "s001_short") is None
+    assert parse_entry_dir_name("s", "s0000_placeholder") is None
 
 
-def test_non_canonical_padding_is_ignored_by_scan(tmp_path: Path):
+@pytest.mark.parametrize(
+    "bad_rel",
+    [
+        "docs/findings/d001_three.md",
+        "docs/findings/d0000_zero.md",
+        "docs/findings/d00001_five.md",
+    ],
+)
+def test_non_canonical_padding_is_ignored_by_scan(tmp_path: Path, bad_rel: str):
     repo = _init_repo(tmp_path)
-    _commit_entry(repo, "docs/pending/p0001_pad.md")
-    assert scan_max_id(repo, "p") == 0
+    _commit_entry(repo, bad_rel)
+    with pytest.raises(IdScanError, match="非规范实体编号格式"):
+        scan_max_id(repo, "d")

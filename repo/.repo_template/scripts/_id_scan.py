@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """_id_scan.py - 跨 worktree 跨分支的条目编号扫描与互斥分配。
 
-task.py / pending.py / findings.py / spikes.py 共用。四类条目分别递增：
-- `docs/tasks/tNNN_{slug}/`
-- `docs/pending/pNNN_{slug}.md`
-- `docs/findings/dNNN_{slug}.md`
-- `docs/spikes/sNNN_{slug}/`
+task.py / findings.py / spikes.py 共用。三类条目分别递增（四位定长 0001~9999，0000 占位）：
+- `docs/tasks/tNNNN_{slug}/`
+- `docs/findings/dNNNN_{slug}.md`
+- `docs/spikes/sNNNN_{slug}/`
 
 扫描来源（仅读取本机已有数据，不执行任何网络请求）：
 - 本地 `refs/heads/*`、本机已有 `refs/remotes/*`、tag 及登记 worktree HEAD 可达的本地历史路径；
@@ -15,14 +14,14 @@ task.py / pending.py / findings.py / spikes.py 共用。四类条目分别递增
 
 占用计算与当前校验分离：
 - `scan_occupied_max_ids`：单轮批量收集本机可达历史、分支 tip、worktree 磁盘与 index
-  的规范路径并计算四类最大占用号；相同编号出现多次仍正常取最大值。
+  的规范路径并计算三类最大占用号；历史未迁移来源兼容三位编号防止重号。
 - `scan_max_id(repo_root, prefix)`：普通创建入口，按 prefix 查表，先对当前协议来源
   校验目录形状与同快照零重复，再取最大占用号。
-- `validate_snapshot_ids`：合并/提交/验收边界校验当前快照（`t`/`p`/`d`/`s`）零重复。
+- `validate_snapshot_ids`：合并/提交/验收边界校验当前快照（`t`/`d`/`s`）零重复。
 
 编号与文件名映射由本模块统一定义（`canonical_entry_id` / `parse_entry_file_name` /
-`parse_entry_dir_name`），强制规范 padding，杜绝 `p0001_x.md` 这类「可解析但按编号
-找不到」的分叉。
+`parse_entry_dir_name`），强制四位定长 padding，杜绝 `d001_x.md` / `d0000_x.md` /
+`d00001_x.md` 这类非规范命名。
 
 互斥分配：
 `allocate` / `allocate_dir`（以及 `task.py add`）在 git 公共目录的排他锁 `TASK_ID_LOCK_NAME`
@@ -62,7 +61,6 @@ class EntitySpec:
 
 ENTITIES: dict[str, EntitySpec] = {
     "t": EntitySpec("t", "docs/tasks", ("docs/tasks", "docs/archive/tasks"), "dir"),
-    "p": EntitySpec("p", "docs/pending", ("docs/pending", "docs/archive/pending", "docs/pending/todo", "docs/pending/parked"), "file"),
     "d": EntitySpec("d", "docs/findings", ("docs/findings",), "file"),
     "s": EntitySpec("s", "docs/spikes", ("docs/spikes", "docs/archive/spikes"), "dir"),
 }
@@ -72,9 +70,11 @@ ENTRY_KINDS: tuple[tuple[str, str, str], ...] = tuple(
     (p, s.current_dir, s.kind) for p, s in ENTITIES.items()
 )
 
-# 规范 padding 的编号串：三位允许 0xx~9xx，四位及以上首位不得为 0。
-# 拒绝 p0001 这种「int 可解析但 canonical_entry_id(1) 找不到」的非法文件名。
-_CANONICAL_NUMBER = r"(?:0[0-9]{2}|[1-9][0-9]{2,})"
+MAX_ENTITY_NUMBER = 9999
+# 规范四位定长编号：严格 0001~9999（0000 为模板占位符，禁止作为真实条目；拒绝三位与五位及以上）。
+_CANONICAL_NUMBER = r"(?:000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})"
+# 历史可达路径扫描用：在四位基础上兼容旧仓三位历史提交（001~999），防升版后重号；000/0000 仍排除。
+_OCCUPIED_HISTORY_NUMBER = rf"(?:00[1-9]|0[1-9][0-9]|[1-9][0-9]{{2}}|{_CANONICAL_NUMBER})"
 
 _O_EXCL_FLAGS = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
 _O_NOFOLLOW_READ = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
@@ -207,18 +207,20 @@ def worktree_roots(repo_root: Path) -> list[Path]:
 
 
 def canonical_entry_id(prefix: str, number: int) -> str:
-    """编号 → 规范条目 ID；所有文件名生成与查找共用这一映射。"""
-    return f"{prefix}{number:03d}"
+    """编号 → 规范四位条目 ID（0001~9999）；所有文件名生成与查找共用这一映射。"""
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1 or number > MAX_ENTITY_NUMBER:
+        raise IdScanError(f"{prefix} 条目编号超出四位范围（0001~{MAX_ENTITY_NUMBER}）：{number!r}")
+    return f"{prefix}{number:04d}"
 
 
 def parse_entry_file_name(prefix: str, name: str) -> tuple[int, str] | None:
-    """解析规范的 `{prefix}NNN_{slug}.md`，返回 (number, slug)；非规范返回 None。"""
+    """解析规范的 `{prefix}NNNN_{slug}.md`，返回 (number, slug)；非规范返回 None。"""
     match = re.fullmatch(rf"{prefix}({_CANONICAL_NUMBER})_([a-z0-9_]+)\.md", name)
     return (int(match.group(1)), match.group(2)) if match else None
 
 
 def parse_entry_dir_name(prefix: str, name: str) -> tuple[int, str] | None:
-    """解析规范的 `{prefix}NNN_{slug}` 目录名，返回 (number, slug)；非规范返回 None。"""
+    """解析规范的 `{prefix}NNNN_{slug}` 目录名，返回 (number, slug)；非规范返回 None。"""
     match = re.fullmatch(rf"{prefix}({_CANONICAL_NUMBER})_([a-z0-9_]+)", name)
     return (int(match.group(1)), match.group(2)) if match else None
 
@@ -233,13 +235,19 @@ def entry_dir_pattern(prefix: str) -> str:
     return rf"^{prefix}({_CANONICAL_NUMBER})_([a-z0-9_]+)$"
 
 
-def _entry_number(prefix: str, name: str, *, kind: str) -> int | None:
-    parsed = (
-        parse_entry_file_name(prefix, name)
-        if kind == "file"
-        else parse_entry_dir_name(prefix, name)
-    )
-    return parsed[0] if parsed else None
+def _entry_number(
+    prefix: str, name: str, *, kind: str, allow_legacy: bool = False
+) -> int | None:
+    if not allow_legacy:
+        parsed = (
+            parse_entry_file_name(prefix, name)
+            if kind == "file"
+            else parse_entry_dir_name(prefix, name)
+        )
+        return parsed[0] if parsed else None
+    suffix = r"\.md" if kind == "file" else ""
+    match = re.fullmatch(rf"{prefix}({_OCCUPIED_HISTORY_NUMBER})_([a-z0-9_]+){suffix}", name)
+    return int(match.group(1)) if match else None
 
 
 def _parse_ls_tree_entries(text: str) -> list[tuple[str, str]]:
@@ -261,6 +269,8 @@ def _numbers_from_tree_entries(
     prefix: str,
     dirs: tuple[str, ...],
     kind: str,
+    *,
+    allow_legacy: bool = False,
 ) -> dict[int, list[str]]:
     found: dict[int, list[str]] = {}
     dir_parts_list = [PurePosixPath(d).parts for d in dirs]
@@ -271,7 +281,7 @@ def _numbers_from_tree_entries(
                 continue
             for dparts in dir_parts_list:
                 if len(parts) > len(dparts) and parts[: len(dparts)] == dparts:
-                    number = _entry_number(prefix, parts[-1], kind="file")
+                    number = _entry_number(prefix, parts[-1], kind="file", allow_legacy=allow_legacy)
                     if number is not None:
                         bucket = found.setdefault(number, [])
                         if rel not in bucket:
@@ -282,7 +292,7 @@ def _numbers_from_tree_entries(
                 continue
             for d, dparts in zip(dirs, dir_parts_list):
                 if len(parts) == len(dparts) + 1 and parts[: len(dparts)] == dparts:
-                    number = _entry_number(prefix, parts[-1], kind="dir")
+                    number = _entry_number(prefix, parts[-1], kind="dir", allow_legacy=allow_legacy)
                     if number is not None:
                         identity = f"{d}/{parts[-1]}"
                         bucket = found.setdefault(number, [])
@@ -293,7 +303,9 @@ def _numbers_from_tree_entries(
 
 
 def _numbers_from_worktree(
-    root: Path, prefix: str, dirs: tuple[str, ...], kind: str
+    root: Path, prefix: str, dirs: tuple[str, ...], kind: str,
+    *,
+    allow_legacy: bool = False,
 ) -> dict[int, list[str]]:
     found: dict[int, list[str]] = {}
     for rel_dir in dirs:
@@ -306,7 +318,7 @@ def _numbers_from_worktree(
                 continue
             if kind == "dir" and not path.is_dir():
                 continue
-            number = _entry_number(prefix, path.name, kind=kind)
+            number = _entry_number(prefix, path.name, kind=kind, allow_legacy=allow_legacy)
             if number is not None:
                 identity = path.relative_to(root).as_posix()
                 bucket = found.setdefault(number, [])
@@ -316,7 +328,9 @@ def _numbers_from_worktree(
 
 
 def _numbers_from_file_paths(
-    file_paths: list[str], prefix: str, dirs: tuple[str, ...], kind: str
+    file_paths: list[str], prefix: str, dirs: tuple[str, ...], kind: str,
+    *,
+    allow_legacy: bool = False,
 ) -> dict[int, list[str]]:
     """从 NUL 分隔的相对文件路径列表（如 ls-files -z 或 log --name-only -z）提取编号。"""
     found: dict[int, list[str]] = {}
@@ -328,7 +342,7 @@ def _numbers_from_file_paths(
         if kind == "file":
             for dparts in dir_parts_list:
                 if len(parts) > len(dparts) and parts[: len(dparts)] == dparts:
-                    number = _entry_number(prefix, parts[-1], kind="file")
+                    number = _entry_number(prefix, parts[-1], kind="file", allow_legacy=allow_legacy)
                     if number is not None:
                         bucket = found.setdefault(number, [])
                         if rel not in bucket:
@@ -338,7 +352,7 @@ def _numbers_from_file_paths(
             for d, dparts in zip(dirs, dir_parts_list):
                 if len(parts) > len(dparts) + 1 and parts[: len(dparts)] == dparts:
                     name = parts[len(dparts)]
-                    number = _entry_number(prefix, name, kind="dir")
+                    number = _entry_number(prefix, name, kind="dir", allow_legacy=allow_legacy)
                     if number is not None:
                         identity = f"{d}/{name}"
                         bucket = found.setdefault(number, [])
@@ -352,7 +366,7 @@ def _check_duplicates(source: str, found: dict[int, list[str]], prefix: str) -> 
     duplicated = {n: paths for n, paths in found.items() if len(paths) > 1}
     if duplicated:
         detail = "；".join(
-            f"{prefix}{n:03d} 出现在 {', '.join(sorted(paths))}"
+            f"{canonical_entry_id(prefix, n)} 出现在 {', '.join(sorted(paths))}"
             for n, paths in sorted(duplicated.items())
         )
         raise IdScanError(f"{source} 中条目编号重复：{detail}")
@@ -364,9 +378,9 @@ def scan_occupied_max_ids(
     _branches: list[str] | None = None,
     _wt_records: list[tuple[Path, str | None]] | None = None,
 ) -> dict[str, int]:
-    """单轮批量扫描本地历史、分支 tip、worktree 磁盘与 index，返回四类最大占用号。
+    """单轮批量扫描本地历史、分支 tip、worktree 磁盘与 index，返回三类最大占用号。
 
-    只读本机已有数据，不执行任何网络请求；相同编号出现多次仍正常取最大值。
+    只读本机已有数据，不执行任何网络请求；历史未迁移来源兼容三位编号防止重号。
     """
     branches = _branches if _branches is not None else local_branches(repo_root)
     remotes = remote_refs(repo_root)
@@ -382,7 +396,7 @@ def scan_occupied_max_ids(
     all_scan_dirs = tuple(dict.fromkeys(d for _p, sdirs, _k in specs for d in sdirs))
     max_ids: dict[str, int] = {p: 0 for p in ENTITIES}
 
-    # 1. 单次 git log 批量扫描全部可达本地历史路径
+    # 1. 单次 git log 批量扫描全部可达本地历史路径（兼容历史三位）
     log_text = _run_git(
         repo_root,
         [
@@ -403,31 +417,33 @@ def scan_occupied_max_ids(
     history_paths = [p for p in log_text.split("\0") if p]
     if history_paths:
         for sp, sdirs, skind in specs:
-            found = _numbers_from_file_paths(history_paths, sp, sdirs, skind)
+            found = _numbers_from_file_paths(history_paths, sp, sdirs, skind, allow_legacy=True)
             if found:
                 max_ids[sp] = max([max_ids[sp], *found])
 
     # 2. 本地分支与本机已保存远端分支当前 tip
     for ref in [*branches, *remotes]:
+        allow_legacy = not branch_uses_current_schema(repo_root, ref)
         tree_entries = _parse_ls_tree_entries(
             _run_git(repo_root, ["ls-tree", "-r", "-t", "-z", ref, "--", *all_scan_dirs])
         )
         for sp, sdirs, skind in specs:
-            found = _numbers_from_tree_entries(tree_entries, sp, sdirs, skind)
+            found = _numbers_from_tree_entries(tree_entries, sp, sdirs, skind, allow_legacy=allow_legacy)
             if found:
                 max_ids[sp] = max([max_ids[sp], *found])
 
     # 3. 主仓及所有登记 worktree 的磁盘条目与各自 Git index
     for root, _head in wt_records:
+        allow_legacy = not current_schema(root)
         index_paths = [
             p for p in _run_git(root, ["ls-files", "-z", "--", *all_scan_dirs]).split("\0") if p
         ]
         for sp, sdirs, skind in specs:
-            disk_found = _numbers_from_worktree(root, sp, sdirs, skind)
+            disk_found = _numbers_from_worktree(root, sp, sdirs, skind, allow_legacy=allow_legacy)
             if disk_found:
                 max_ids[sp] = max([max_ids[sp], *disk_found])
             if index_paths:
-                idx_found = _numbers_from_file_paths(index_paths, sp, sdirs, skind)
+                idx_found = _numbers_from_file_paths(index_paths, sp, sdirs, skind, allow_legacy=allow_legacy)
                 if idx_found:
                     max_ids[sp] = max([max_ids[sp], *idx_found])
 
@@ -463,7 +479,7 @@ def scan_max_id(repo_root: Path, prefix: str) -> int:
 
 def validate_worktree_shape(root: Path) -> None:
     """按当前模型约束目录形状，不识别任何历史路径名称。"""
-    for name in ("pending", "findings"):
+    for name in ("findings",):
         directory = root / "docs" / name
         if directory.is_dir():
             nested = [path for path in directory.iterdir() if path.is_dir() and not path.name.startswith(".tmp_")]
@@ -511,6 +527,17 @@ def validate_merge_sources(repo_root: Path) -> bool:
     return True
 
 
+def _check_canonical_entry_shape(
+    scope: str, directory: str, prefix: str, name: str, kind: str
+) -> None:
+    """对形似实体条目的文件名/目录名强制四位 0001~9999，阻断三位/五位或 0000 占位。"""
+    pattern = rf"^{prefix}[0-9]+_.*\.md$" if kind == "file" else rf"^{prefix}[0-9]+_.*"
+    if re.fullmatch(pattern, name):
+        raise IdScanError(
+            f"{scope}: 非规范实体编号格式（须四位 0001~9999，禁止三位/五位或 0000 占位）：{directory}/{name}"
+        )
+
+
 def validate_snapshot_ids(
     repo_root: Path, ref: str | None = None, *, preserve_index: bool = False
 ) -> None:
@@ -534,11 +561,13 @@ def validate_snapshot_ids(
                 if kind == "dir" and len(tail) < 2:
                     continue
                 number = _entry_number(prefix, tail[0], kind=kind)
-                if number is not None:
-                    identity = directory + "/" + tail[0]
-                    bucket = found.setdefault(number, [])
-                    if identity not in bucket:
-                        bucket.append(identity)
+                if number is None:
+                    _check_canonical_entry_shape("index", directory, prefix, tail[0], kind)
+                    continue
+                identity = directory + "/" + tail[0]
+                bucket = found.setdefault(number, [])
+                if identity not in bucket:
+                    bucket.append(identity)
             _check_duplicates("index", found, prefix)
         return
 
@@ -561,11 +590,13 @@ def validate_snapshot_ids(
                 if obj_type != "tree" or len(tail) != 1:
                     continue
                 number = _entry_number(prefix, tail[0], kind="dir")
-            if number is not None:
-                identity = directory + "/" + tail[0]
-                bucket = found.setdefault(number, [])
-                if identity not in bucket:
-                    bucket.append(identity)
+            if number is None:
+                _check_canonical_entry_shape(ref, directory, prefix, tail[0], kind)
+                continue
+            identity = directory + "/" + tail[0]
+            bucket = found.setdefault(number, [])
+            if identity not in bucket:
+                bucket.append(identity)
         _check_duplicates(ref, found, prefix)
 
 

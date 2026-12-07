@@ -42,7 +42,7 @@ def _init_consumer(tmp_path: Path) -> Path:
     _git(root, "config", "commit.gpgsign", "false")
     (root / ".repo_template").mkdir()
     (root / ".repo_template/entity_schema.json").write_text(entity_schema_text(), encoding="utf-8")
-    for d in ("docs/findings", "docs/pending", "docs/spikes"):
+    for d in ("docs/findings", "docs/spikes", "docs/tasks"):
         (root / d).mkdir(parents=True)
     (root / ".gitignore").write_text(".scratch/\n", encoding="utf-8")
     _git(root, "add", "-A")
@@ -88,16 +88,16 @@ def test_issue96_renumber_then_allocate_next(tmp_path: Path, monkeypatch) -> Non
 
     sync = ctx.SyncContext.for_consumer(root)
     reports = migrate_entity_storage(sync, write=True)
-    assert any("d037" in r and "d042" in r for r in reports) or any("->" in r for r in reports)
+    assert any("d037" in r and "d0042" in r for r in reports) or any("->" in r for r in reports)
 
     numbers = _finding_numbers(root)
     assert numbers == [37, 38, 39, 40, 41, 42, 43], numbers
-    assert not (root / "docs/findings/d037_entry_b.md").exists() or (
-        root / "docs/findings/d042_entry_b.md"
+    assert not (root / "docs/findings/d037_entry_b.md").exists() and (
+        root / "docs/findings/d0042_entry_b.md"
     ).exists()
     # 精确路径引用已在实体迁移内改写
     handoff = (root / "docs/handoff.md").read_text(encoding="utf-8")
-    assert "d037_entry_a.md" not in handoff or "d042" in handoff
+    assert "d037_entry_a.md" not in handoff or "d0042" in handoff
     assert entity_storage_migration_status(sync) == []
 
     _commit_all(root, "sync: dedup and renumber")
@@ -105,13 +105,14 @@ def test_issue96_renumber_then_allocate_next(tmp_path: Path, monkeypatch) -> Non
 
     monkeypatch.setattr(findings_mod, "format_file", lambda _p: None)
     findings_mod.main(["new", "--slug", "next_fact"], repo=RepoContext.for_root(root))
-    assert (root / "docs/findings/d044_next_fact.md").is_file()
+    assert (root / "docs/findings/d0044_next_fact.md").is_file()
 
 
 def test_pending_and_spike_dedup_updates_identity(tmp_path: Path) -> None:
     """p/s 同号消重：pid/sid/H1 同步改号，spike code/ 附件字节保留。"""
     root = _init_consumer(tmp_path)
     # pending 重复
+    (root / "docs/pending").mkdir(parents=True, exist_ok=True)
     for name in ("p007_a.md", "p007_b.md"):
         (root / "docs/pending" / name).write_text(
             '---\npid: "p007"\nslug: "a"\nstatus: "todo"\n---\n# p007 事项\n',
@@ -138,23 +139,27 @@ def test_pending_and_spike_dedup_updates_identity(tmp_path: Path) -> None:
     sync = ctx.SyncContext.for_consumer(root)
     migrate_entity_storage(sync, write=True)
 
-    pending = sorted((root / "docs/pending").glob("p*.md"))
-    pids = []
-    for p in pending:
-        from _id_scan import parse_entry_file_name
-        num, _slug = parse_entry_file_name("p", p.name)
-        pids.append(num)
-        text = p.read_text(encoding="utf-8")
-        assert f'pid: "p{num:03d}"' in text, p.name
-    assert len(pids) == len(set(pids)) and 7 in pids and 8 in pids, pids
+    assert not (root / "docs/pending").exists()
+    migrated_tasks = sorted(
+        p for p in (root / "docs/tasks").iterdir() if p.is_dir() and p.name.startswith("t")
+    )
+    tids = []
+    for d in migrated_tasks:
+        from _id_scan import parse_entry_dir_name
+        num, _slug = parse_entry_dir_name("t", d.name)
+        tids.append(num)
+        prog = (d / "progress.md").read_text(encoding="utf-8")
+        assert f'tid: "t{num:04d}"' in prog, d.name
+        assert 'status: "draft"' in prog, d.name
+    assert tids == [1, 2], tids
 
     spikes = sorted(p for p in (root / "docs/spikes").iterdir() if p.is_dir() and p.name.startswith("s"))
     sids = []
     for d in spikes:
-        num = int(d.name[1:4])
+        num = int(d.name[1:5])
         sids.append(num)
         rep = (d / "report.md").read_text(encoding="utf-8")
-        assert f'sid: "s{num:03d}"' in rep, d.name
+        assert f'sid: "s{num:04d}"' in rep, d.name
         assert (d / "code" / "probe.py").is_file()
     assert len(sids) == len(set(sids)) and 3 in sids and 4 in sids, sids
     assert entity_storage_migration_status(sync) == []
@@ -180,8 +185,8 @@ def test_other_current_branch_duplicates_block_migration(tmp_path: Path) -> None
 def test_runtime_duplicate_blocks_allocation(tmp_path: Path) -> None:
     """运行中发现重复直接报错、拒绝分配，要求手动修改。"""
     root = _init_consumer(tmp_path)
-    _finding(root, "d012_a.md", "d012")
-    _finding(root, "d012_b.md", "d012")
+    _finding(root, "d0012_a.md", "d0012")
+    _finding(root, "d0012_b.md", "d0012")
     _commit_all(root, "duplicate findings")
     from _id_scan import scan_max_id
 
@@ -208,7 +213,7 @@ def test_history_and_saved_remote_duplicates_only_contribute_max(tmp_path: Path)
 def test_no_changes_is_noop(tmp_path: Path) -> None:
     """洁净当前布局：统一计划零写入，status 收敛为空。"""
     root = _init_consumer(tmp_path)
-    _finding(root, "d001_fact.md", "d001")
+    _finding(root, "d0001_fact.md", "d0001")
     _commit_all(root, "clean")
     sync = ctx.SyncContext.for_consumer(root)
     assert entity_storage_migration_status(sync) == []
@@ -236,7 +241,7 @@ def test_apply_dedup_outside_reference_single_commit_and_accept(
     assert cmd_apply(args) == 0
     handoff = (root / "docs/handoff.md").read_text(encoding="utf-8")
     assert "docs/findings/d037_b.md" not in handoff
-    assert "docs/findings/d038_b.md" in handoff
+    assert "docs/findings/d0038_b.md" in handoff
     _git(root, "add", "-A")  # 消重结果进入 index 后才检查提交快照
     validate_snapshot_ids(root)
 

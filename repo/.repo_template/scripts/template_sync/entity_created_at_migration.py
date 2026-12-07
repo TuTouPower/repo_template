@@ -18,22 +18,20 @@ from pathlib import Path
 from repo_task import context as repo_ctx
 from repo_task.documents import atomic_write_text, parse_front_matter_text
 from repo_task.entity_schema import current_schema
-from _id_scan import parse_entry_dir_name, parse_entry_file_name
+from _id_scan import canonical_entry_id, parse_entry_dir_name, parse_entry_file_name
 
 from . import context as ctx
 from .common import _git
 from .entity_storage_migration import entity_storage_migration_status
 
-KIND_ORDER = ("task", "pending", "finding", "spike")
+KIND_ORDER = ("task", "finding", "spike")
 _ID_PATTERNS = {
-    "task": re.compile(r"^docs/(?:archive/)?tasks/(t[0-9]+)_"),
-    "pending": re.compile(
-        r"^docs/(?:archive/)?pending/(?:(?:todo|parked)/)?(p[0-9]+)_"
-    ),
-    "finding": re.compile(r"^docs/(?:archive/)?findings/(d[0-9]+)_"),
-    "spike": re.compile(r"^docs/(?:archive/)?spikes/(s[0-9]+)_"),
+    "task": ("t", re.compile(r"^docs/(?:archive/)?tasks/(t[0-9]+)_")),
+    "pending": ("p", re.compile(r"^docs/(?:archive/)?pending/(?:(?:todo|parked)/)?(p[0-9]+)_")),
+    "finding": ("d", re.compile(r"^docs/(?:archive/)?findings/(d[0-9]+)_")),
+    "spike": ("s", re.compile(r"^docs/(?:archive/)?spikes/(s[0-9]+)_")),
 }
-_LEDGERS = {"pending": "docs/pending.md", "finding": "docs/findings.md"}
+_LEDGERS = {"finding": "docs/findings.md", "pending": "docs/pending.md"}
 
 
 @dataclass(frozen=True)
@@ -101,13 +99,17 @@ def _git_added_index(
         if not rel or not current:
             continue
         if repo_ctx.CREATED_AT_RE.match(current):
-            for kind, pattern in _ID_PATTERNS.items():
+            for _kind, (prefix, pattern) in _ID_PATTERNS.items():
                 match = pattern.match(rel)
                 if match:
-                    stamps[match.group(1)] = _earlier(stamps.get(match.group(1)), current)
-            for kind, ledger in _LEDGERS.items():
+                    raw_id = match.group(1)
+                    num = int(raw_id[1:])
+                    if 1 <= num <= 9999:
+                        norm_id = f"{prefix}{num:04d}"
+                        stamps[norm_id] = _earlier(stamps.get(norm_id), current)
+            for lkind, ledger in _LEDGERS.items():
                 if rel == ledger:
-                    ledgers[kind] = _earlier(ledgers.get(kind), current)
+                    ledgers[lkind] = _earlier(ledgers.get(lkind), current)
     return stamps, ledgers
 
 
@@ -126,28 +128,31 @@ def _renumbered_ids(sync: ctx.SyncContext) -> dict[str, str]:
         if finding.final_id != finding.orig_id:
             mapping[finding.final_id] = finding.orig_id
     for pending in getattr(plan, "pendings", []):
-        parsed = parse_entry_file_name("p", Path(pending.source_rel).name)
-        if parsed is not None:
-            orig = f"p{parsed[0]:03d}"
-            if pending.pid != orig:
-                mapping[pending.pid] = orig
+        if getattr(pending, "final_tid", ""):
+            orig_p = getattr(pending, "orig_pid_4d", "") or pending.pid
+            mapping[pending.final_tid] = orig_p
     for spike in getattr(plan, "spikes", []):
-        parsed = parse_entry_dir_name("s", Path(spike.source_rel).name)
+        parsed = re.match(r"^s([0-9]+)_", Path(spike.source_rel).name)
         if parsed is not None:
-            orig = f"s{parsed[0]:03d}"
+            orig = canonical_entry_id("s", int(parsed.group(1)))
             if spike.final_id != orig:
                 mapping[spike.final_id] = orig
     return mapping
 
 
-def _ledger_entities(sync: ctx.SyncContext) -> set[str]:
-    """预检计划里来自旧总账、需要按总账时间回填的最终编号。"""
+def _ledger_entities(sync: ctx.SyncContext) -> dict[str, str]:
+    """预检计划里来自旧总账、需要按总账时间回填的最终编号 -> 原总账类别。"""
     plan = getattr(sync, "entity_plan", None)
     if plan is None:
-        return set()
-    ids = {finding.final_id for finding in plan.findings if finding.from_ledger}
-    ids |= {pending.pid for pending in plan.pendings if pending.from_ledger}
-    return ids
+        return {}
+    kinds: dict[str, str] = {}
+    for finding in getattr(plan, "findings", []):
+        if finding.from_ledger:
+            kinds[finding.final_id] = "finding"
+    for pending in getattr(plan, "pendings", []):
+        if pending.from_ledger and getattr(pending, "final_tid", ""):
+            kinds[pending.final_tid] = "pending"
+    return kinds
 
 
 def _mtime_iso(path: Path) -> str:
@@ -199,13 +204,14 @@ def _timestamp(
     stamps: dict[str, str],
     ledgers: dict[str, str],
     renumbered: dict[str, str],
-    ledger_ids: set[str],
+    ledger_ids: dict[str, str],
 ) -> tuple[str, str]:
     for candidate in (entity_id, renumbered.get(entity_id or "")):
         if candidate and candidate in stamps:
             return stamps[candidate], "git-backfill"
-    if entity_id and entity_id in ledger_ids and kind in ledgers:
-        return ledgers[kind], "ledger-backfill"
+    ledger_kind = ledger_ids.get(entity_id or "")
+    if ledger_kind and ledger_kind in ledgers:
+        return ledgers[ledger_kind], "ledger-backfill"
     return _mtime_iso(path), "fs-mtime"
 
 
@@ -218,7 +224,7 @@ def _backfill_item(
     stamps: dict[str, str],
     ledgers: dict[str, str],
     renumbered: dict[str, str],
-    ledger_ids: set[str],
+    ledger_ids: dict[str, str],
 ) -> Backfill | None:
     rel = path.relative_to(sync.consumer).as_posix()
     text = path.read_text(encoding="utf-8")
@@ -232,7 +238,7 @@ def _backfill_item(
         if parsed is None:
             raise ctx.SyncError(f"非法 finding 文件名：{rel}")
         fields = {
-            "did": f"d{parsed[0]:03d}",
+            "did": canonical_entry_id("d", parsed[0]),
             "slug": parsed[1],
             "created_at": stamp,
             "created_at_source": source,
@@ -255,7 +261,7 @@ def _backfill_item(
         parsed = parse_entry_file_name("d", path.name)
         if parsed is None:
             raise ctx.SyncError(f"非法 finding 文件名：{rel}")
-        expected = {"did": f"d{parsed[0]:03d}", "slug": parsed[1]}
+        expected = {"did": canonical_entry_id("d", parsed[0]), "slug": parsed[1]}
         for key, value in expected.items():
             declared = fm.get(key)
             if declared is not None and declared != value:
@@ -269,7 +275,7 @@ def _backfill_item(
     )
     fields = {"created_at": stamp, "created_at_source": source}
     if kind == "finding":
-        fields = {"did": f"d{parsed[0]:03d}", "slug": parsed[1], **fields}
+        fields = {"did": canonical_entry_id("d", parsed[0]), "slug": parsed[1], **fields}
     content = _set_fields(text, fields)
     try:
         check_fm, _ = parse_front_matter_text(content, source=rel)
@@ -285,12 +291,11 @@ def _entity_id(kind: str, path: Path) -> str | None:
     elif kind == "spike":
         parsed = parse_entry_dir_name("s", path.parent.name)
     else:
-        prefix = "p" if kind == "pending" else "d"
-        parsed = parse_entry_file_name(prefix, path.name)
+        parsed = parse_entry_file_name("d", path.name)
     if parsed is None:
         return None
-    prefix = {"task": "t", "pending": "p", "finding": "d", "spike": "s"}[kind]
-    return f"{prefix}{parsed[0]:03d}"
+    prefix = {"task": "t", "finding": "d", "spike": "s"}[kind]
+    return canonical_entry_id(prefix, parsed[0])
 
 
 def _identity_files(sync: ctx.SyncContext) -> list[tuple[str, Path]]:
@@ -304,19 +309,14 @@ def _identity_files(sync: ctx.SyncContext) -> list[tuple[str, Path]]:
             meta = path / "progress.md"
             if meta.is_file() and not meta.is_symlink():
                 items.append(("task", meta))
-    for kind, directory, prefix in (
-        ("pending", "docs/pending", "p"),
-        ("finding", "docs/findings", "d"),
-    ):
-        base = consumer / directory
-        if not base.is_dir() or base.is_symlink():
-            continue
+    base = consumer / "docs/findings"
+    if base.is_dir() and not base.is_symlink():
         for path in sorted(base.iterdir()):
             if path.is_symlink() or not path.is_file():
                 continue
-            if parse_entry_file_name(prefix, path.name) is None:
+            if parse_entry_file_name("d", path.name) is None:
                 continue
-            items.append((kind, path))
+            items.append(("finding", path))
     spikes = consumer / "docs/spikes"
     if spikes.is_dir() and not spikes.is_symlink():
         for path in sorted(spikes.iterdir()):

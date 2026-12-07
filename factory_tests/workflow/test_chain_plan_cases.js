@@ -26,12 +26,12 @@ check('chainName 26', ChainPlan.chainName(26), '链 27');
 check('chainLetter', ChainPlan.chainLetter('链 B'), 'B');
 
 var chains = [
-  { id: 'c1', name: '链 A', taskIds: ['t001', 't002'] },
-  { id: 'c2', name: '链 B', taskIds: ['t003'] },
+  { id: 'c1', name: '链 A', taskIds: ['t0001', 't0002'] },
+  { id: 'c2', name: '链 B', taskIds: ['t0003'] },
 ];
 var map = ChainPlan.chainOfMap(chains);
-check('chainOfMap t001', map.get('t001'), 'c1');
-check('chainOfMap t003', map.get('t003'), 'c2');
+check('chainOfMap t0001', map.get('t0001'), 'c1');
+check('chainOfMap t0003', map.get('t0003'), 'c2');
 
 // A17：链停止原因只由后端计算，客户端不得保留算法
 check('chainStopInfo 已移除', typeof ChainPlan.chainStopInfo, 'undefined');

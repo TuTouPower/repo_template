@@ -5,7 +5,7 @@
 （`--session` 为宿主 session ID，`--owner-id` 为执行权身份）。
 
 用法：
-  python3 .repo_template/scripts/track_worktree.py bind --session <host-session> --owner-id <owner> --tid t113
+  python3 .repo_template/scripts/track_worktree.py bind --session <host-session> --owner-id <owner> --tid t0113
   python3 .repo_template/scripts/track_worktree.py render --session <host-session>
 
 `resolve` 只在该会话绑定的 attempt 仍处于打开状态时输出 worktree 绝对路径，

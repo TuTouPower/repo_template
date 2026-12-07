@@ -1,66 +1,55 @@
 # 多会话接管与状态恢复
 
-执行中断后先运行 `task.py recovery {tid}` 判断现场。日常用法见 `usage.md`，模板同步见 `sync.md`。
+执行中断后先运行 `task.py recovery inspect {tid}` 判断现场。日常用法见 `usage.md`，模板同步见 `sync.md`。
 
 ## 多会话与接管
 
-多会话仅支持同一机器、同一主 clone 的独立 task。每个执行会话生成独立 owner_id（例如 `python3 -c 'import uuid; print(uuid.uuid4().hex)'`），`run-begin` 在 reserve 后自动 claim；恢复不得复用另一个会话的 owner_id。claim 在 ledger 锁内比较并写入；无自动超时。接管须确认原会话已停止，展示 identity/worktree/owner，再用 `--replace-owner <旧owner> --confirm-stopped`。禁止在原会话存活时接管；preflight 携 owner_id，冲突即停止。
+多会话仅支持同一机器、同一主 clone 的独立标准通道 task。每个执行会话生成独立 `owner_id`（例如 `python3 -c 'import uuid; print(uuid.uuid4().hex)'`），`run-begin` 在 reserve 后自动 claim；恢复不得复用另一个会话的 `owner_id`。claim 在 ledger 锁内比较并写入；无自动超时。接管须确认原会话已停止，展示 identity/worktree/owner，再用 `--replace-owner <旧owner> --confirm-stopped`。禁止在原会话存活时接管；`preflight` 携 `owner_id`，冲突即停止。
 
-## recovery 与原语子命令
+## recovery 命名空间与恢复指令
 
-`task.py recovery {tid}` 只读输出 phase、原 identity、worktree/task_dir 和下一步；Task 目录始终固定在 `docs/tasks/{tid}_{slug}/`，恢复与诊断只认规范路径，不扫描、不依赖 `docs/archive/tasks/`。主路径 `run-begin` / `run-close` / `finish` 遇到已有现场或中途失败时不做隐式恢复，只报告失败步骤并指向 recovery。
+`task.py recovery inspect {tid}` 只读输出 phase、原 identity、worktree/task_dir 和下一步；Task 目录始终固定在 `docs/tasks/tNNNN_{slug}/`，恢复与诊断只认规范路径，不扫描、不依赖 `docs/archive/tasks/`。主路径 `run-begin` / `run-close` / `finish` 遇到已有现场或中途失败时不做隐式恢复，只报告失败步骤并指向 `recovery`。
 
-`attempt reserve/claim/terminal/report`、`cleanup-worktree` 是恢复用低层接口，只在 recovery 判定后使用：
+全部底层恢复原语已统一收敛到 `task.py recovery`：
 
-- `--attempt/--execution-id` 可省略，主仓从 ledger 当前 attempt 解析；两者须同时提供或同时省略，显式提供只用于 recovery 指定 exact identity，且必须与解析结果一致。
-- `run-begin` 中途失败：`started_without_attempt` 只 `attempt reserve`；`executing` 且 owner_id 为空表示尚未 claim，按原 identity `attempt claim`，两者都不重复 start。`attempt claim` 同样支持 `--session-id`、宿主环境变量或宿主 PID 映射自动重绑状态行。
-- `blocked` 之后恢复：phase 为 `retry_ready`，`attempt reserve` 新 identity 后再 `attempt claim` 继续，不用 `run-begin`。
-- `run-close` 中途失败：已写事件不回滚，重跑同一 `run-close` 即可（重入安全，不重复写 terminal/report）。
+- `inspect {tid}`：只读判定当前 phase 与建议命令；
+- `resume {tid} --owner-id <owner> [--replace-owner <old> --confirm-stopped] [--session-id <id>]`：
+    - `started_without_attempt`：`run-begin` 建好分支/worktree 但未写 `attempt_reserved`，补 reserve + claim 后继续（不重复创建分支）；
+    - `executing`（无 owner 或经核验后接管）：在原 identity 上写 `execution_claimed` 并绑定状态行；
+    - `retry_ready`（`blocked` / `failed` 之后用户已补齐条件）：自动 allocate 新 attempt + `claim` 后继续原 worktree，不重复 `run-begin`（新 attempt 不重置 `review_limit` / `verify_limit`）。
+- `unwind {tid} --reason ...`：撤销已提交但尚未 `run-close --result done` 的问题实现 commit（退回 `diff_anchor`、`progress.md` 还原 `active`）；
+- `txn-clear {tid}`：当实现 commit 已落盘但私有 `finish` 事务 journal 遗留未清理时，核验父子提交一致后清除已完成 journal；
+- `ledger-import {tid} --confirm-stopped`：本机 ledger 丢失但分支和入库回执完整时重建已完成事件；
+- `ledger-tail [--tid {tid}] [-n 20]`：只读倒序查看 ledger 原始事件。
+
+`--attempt/--execution-id` 在多数场景由主仓从 ledger 当前 attempt 自动解析；如显式提供须同时给出并与解析结果一致。`run-close` 中途失败时，已写事件不回滚，重跑同一 `run-close` 命令即可（重入安全）。
 
 ## finish 回滚语义
 
-`finish` 先做全部前置检查，任一项失败零写入退出。写入阶段依次为持久化提交事务 journal 与快照（worktree 私有 Git 目录）、原位写 done、生成 `handoff.json`、暂存、`git commit -F`。只有 journal、原 index 与 task 目录快照全部落盘后才会写业务文件。
+`finish`（含标准 worktree 提交与主仓 `--direct` 直修）均先做全部前置检查，任一项失败零写入退出。
 
-提交结果统一按 Git 实际状态判定，不以进程退出码代替事实：
+- **标准通道（worktree）**：写入阶段依次为持久化提交事务 journal 与快照（worktree 私有 Git 目录）、原位写 `done`（`delivery_mode: standard`）、生成 `handoff.json`、暂存、`git commit -F`。提交结果按 Git 实际状态判定：HEAD 已前进则不回滚；HEAD 未前进且现场与期望一致则精确回滚自身写入；存在 Git 锁或外部改动则保留 journal 并报「提交结果未知」。遗留 journal 由 `recovery inspect {tid}` 报告 `finish_txn_committed` / `finish_txn_rollback_safe` / `finish_txn_unknown`；收尾后可用 `recovery txn-clear {tid}` 清理已完成事务。
+- **直修通道（`--direct`）**：在主仓默认分支共用同一套持久提交事务，于公共 Git 目录持久化 `journal.json`（`delivery_mode: direct`）、原 `progress.md` 与 `index` 快照后，原子写入 `done`（`delivery_mode: direct`）与 `handoff.json` 并 `git commit -F`。写入前若存在未结束的 merge / cherry-pick / revert / rebase / bisect 直接零写入拒绝；若超时、进程中断或 hook 拒绝，按唯一父提交 `original_head`、直修 `handoff.json` 与 `expected_tree` 判定提交结果，并通过 `recovery inspect {tid}`（报告 `finish_txn_committed` / `finish_txn_rollback_safe` / `finish_txn_unknown`）与 `finish {tid} --direct`（安全现场幂等回滚续跑）或 `recovery txn-clear {tid}` 闭环，保持调用方原有暂存改动完整无损。
 
-- **HEAD 已前进**：判定实现 commit 已产生，不回滚、不重复提交；核对 `review` 与 `handoff` 后按 recovery 继续收尾。
-- **HEAD 未前进且现场与事务期望一致**：精确回滚 finish 自身写入（front matter、`handoff.json`、index），调用方原有暂存与未暂存内容保持；修复原因后可直接重跑 `finish`。
-- **结果未知**（存在 `index.lock` / `HEAD.lock` 等 Git 锁、HEAD 不可读、暂存区或 task 目录已被外部修改）：保留 journal 与现场，输出「提交结果未知」，禁止自动回滚与盲目重试。
-
-遗留 journal 由 `task.py recovery {tid}` 以同一判定逻辑报告 `finish_txn_committed` / `finish_txn_rollback_safe` / `finish_txn_unknown`。重跑 `finish` 会先幂等处理遗留事务：`committed` 拒绝重复提交，`rollback_safe` 先回滚再继续，`unknown` 阻断并要求人工核查。收尾完成后运行 `task.py finish-txn-clear {tid}` 清理已完成事务：仅当 journal 对应实现 commit（tip 为事务起点后继）时才清理。进程被杀等中断同样由该 journal 与 recovery 兜底。
-
-无 journal 的历史现场仍按既有阶段检测：`finish_interrupted`（已 done、无 `handoff.json`、无实现 commit）停止并报告用户，不重复 finish；`finished_uncommitted`（已有 `handoff.json`、尚无实现 commit）核验后暂存并提交实现 commit；`committed_unreported` 及之后补缺失的 terminal/report 并 cleanup，可由 `run-close` 完成（重入安全；owner_id 须与 claim 一致，跨会话先按上节接管规程 claim）。已提交但 review 门禁失败时，recovery 判 `review_repair`，按「review 门禁失败后的修复」补审后重跑同一 `run-close`，不要按 `committed_unreported` 只补 terminal/report。
+无 journal 的中断现场仍由 `recovery inspect` 按阶段诊断：`finish_interrupted` 停止人工核查，`finished_uncommitted`、`committed_unreported` 按提示收尾（`run-close`）；`review_repair` 按下节处理。
 
 ## 轮次上限
 
-`review_limit` / `verify_limit` 在 task front matter 持久保存，旧 task 默认 5；只有用户批准后由 `limits --review/--verify ... --reason ...` 增加，新 attempt 不清零历史轮次。这是 agent 必须遵守的流程约束：`--reason` 由调用方填写，代码只核对记录与上限变化一致，不核验批准来源。
+`review_limit` / `verify_limit` 在 `progress.md` front matter 持久保存，默认 `5`；只有用户批准后在 worktree 内通过 `task.py edit <tid> --review-limit <N> [--verify-limit <M>] --reason ...` 单调增加绝对上限并记录原因，新 attempt 不清零历史轮次。`--reason` 由调用方填写，代码核对记录与上限严格增加且不接受降低或无理由改动。
 
 ## review 门禁失败后的修复
 
-如已提交且 review 门禁失败（stale / missing / format_error / FAIL），保留现场并报告用户；未经用户同意不得修改实现 commit。用户同意后，在原 worktree 对当前 tip 的交付内容重新 review，只改 review 过程文件（`progress.md` 正文、`review_*.md`、渲染的 review prompt），用 `git commit --amend --no-edit` 并入同一实现 commit；amend 不得改 `handoff.json`、交付文件或其它路径。若提交内容已偏离 review 内容（`review_scope` 不一致），amend 修不好：recovery 判 `review_mismatch`，无后继分支且 report 未写入 done 时用 `task.py finish-unwind {tid} --reason …` 撤销实现 commit（分支退回 `diff_anchor`、`progress.md` 还原 active），然后重新 review 再 finish。撤销后旧 `handoff.json` 仍暂存于 worktree，`finish` 会重新生成，无需手动处理。两种修复都要求：没有其它分支包含当前 tip、tip 尚未合入主干、且该 attempt 的 report 尚未写入 done；有后继分支、tip 已合入主干或 report 已 done 时停止并报告，不 amend、不撤销。禁止 rewind、reserve。review 指纹的定义见 `usage.md`「skill 调用」。
+如标准分支已提交且 review 门禁失败（`stale` / `missing` / `format_error` / `FAIL`），保留现场并报告用户；未经用户同意不得修改实现 commit。用户同意后：
 
-## 图合并中断
+- 交付内容未偏离，仅缺审或过程文件瑕疵：在原 worktree 对当前 tip 重新 review，只改 review 过程文件（`progress.md` 正文、`review_*.md`、渲染的 review prompt），用 `git commit --amend --no-edit` 并入同一实现 commit；`amend` 不得改 `handoff.json` 或业务交付文件。
+- 交付内容已偏离 `reviewed_scope`（`review_mismatch`）：`amend` 修不好；当无后继分支且 `report` 尚未写入 `done` 时，运行 `task.py recovery unwind {tid} --reason ...` 撤销实现 commit 回到 `active` 重审再 `finish`。
 
-图合并中断后用 `task.py graph-transaction status` 查询；保存新增改动后 `graph-transaction rollback --confirm-restore` 恢复图基线，不手删硬依赖。
+两种修复都要求：没有其它分支包含当前 tip、tip 尚未合入默认分支、且该 attempt 尚未写 `report=done`；不满足时停止并报告。禁止 `rewind` / `resume`。
 
 ## 状态恢复与升级
 
-升级到单块门禁策略前，须人工收敛 `docs/blueprint/testing.md` 中各门禁章节的 bash/sh 块，步骤见[同步规程](sync.md)「testing.md 单块门禁迁移」。该文件由消费仓维护，同步不自动覆盖。若 start、preflight、finish 或 apply 报多块错误，先按迁移步骤修正文档；同步失败还须核对持久事务和实际 diff，若 `transaction status` 显示未提交 `applied` 事务或半写入现场，先按同步恢复流程 rollback。`--skip-tests` 不绕过策略校验。
+升级到当前单块门禁策略或 v3 四位结构时，先核对 `docs/blueprint/testing.md` 单块门禁（见 [同步规程](sync.md)）。若历史仓残存已退役的 `.repo_template` 旧同步事务或旧 `$GIT_COMMON_DIR/repo_template/graph_transaction/`（`task-combine` 已退役）：未结束或损坏事务会阻断升级，须先在原旧版本工具链完成恢复后重试同步；已完结的历史 `graph_transaction/` 会在 `repo_sync.py apply` 事务内随备份安全退役移除。
 
-各 task worktree 私有 Git 目录的 `repo-task-execution.json` 留存原 reserve identity，ledger 丢失时用于 fail-closed 诊断，不代替 ledger、不入库。
+各 standard worktree 私有 Git 目录的 `repo-task-execution.json` 留存原 reserve identity，ledger 丢失时用于 fail-closed 诊断，不代替 ledger、不入库。
 
-运行态只服务本机主 clone，不提供分布式协作。迁移前停止所有会话，备份整个 Git common dir（含 `repo_template/` 状态目录）、所有 task 分支与 worktree 未提交内容；用隔离副本核对 ledger、Git refs、执行回执（`handoff.json`）和 review 可读后再迁移。不能仅复制 goal 快照或把新 clone 当作原控制面。
-
-ledger 丢失但 done 分支和已入库的执行回执完整时，运行 `task.py ledger import {tid} --confirm-stopped`。脚本验证 exact identity、恰好一个实现 commit、base、`task.md` AC 全部勾选、最终 review 和干净 worktree，原子重建完成事件；已有该 tid 事件则拒绝覆盖。所有恢复与诊断只查找固定规范路径 `docs/tasks/{tid}_{slug}/`；项目交接仅读取 `docs/handoff.md`（历史统一由 Git 历史提供，`docs/archive/handoff.md` 不参与运行期读取）；审计日志写入 `$GIT_COMMON_DIR/repo_template/tasks_audit.log`，不依赖或回退至旧路径。active、缺分支、缺执行回执或坏 review 不可猜补，必须恢复备份；`recovery` 给出停止诊断。goal 快照可用 `goal --reset` 从有效任务重新冻结，或 `goal --clear` 仅清除快照；升级前旧版快照由 `repo_sync.py apply` 迁移至当前版本。
-
-## finish 文件事务恢复
-
-journal v3 记录每一步原子业务写入的前后指纹；写 index 前先在私有 index 计算目标 tree。HEAD 未前进且文件/index 匹配已记录中间状态时，重跑 finish 可精确回滚自身写入，再重新检查。未记录的外部修改一律保留现场，不自动覆盖。
-
-prepared/writing/staging 阶段 HEAD 前进不能视为本事务提交。committing/committed 阶段还须核对唯一父提交与 handoff 执行身份；清理快照之前必须验证实际 tree、review scope。hook 改写导致 tree 不匹配时保留 journal；recovery 按 finish_tree_mismatch 诊断，满足原 finish-unwind 写权、running、无 done report、无后继约束后才可撤销重做。成功 unwind 后清理已认领事务，避免新 finish 被旧 journal 锁死。
-
-旧 journal 不自动升级；存在旧事务时先按原版本恢复或人工核验，禁止直接删除备份后升级。故障注入与真实迁移演练须在目标仓按恢复预案执行；模板发布验证不替代目标仓演练。
-
-同步与图文件事务恢复、`repo-cleanup` 清理边界统一见[同步规程](sync.md#%E5%90%8C%E6%AD%A5%E5%87%86%E5%A4%87%E4%B8%8E-apply-%E4%BA%8B%E5%8A%A1)。
-
-同步回滚仅限提交前：用户拒绝时整体恢复文件、index 与 common 状态；已有后续改动须先备份再 `transaction rollback --confirm-restore`。同步 commit 产生后只能 `git revert`，common 状态不会随之恢复，须人工核对并从备份恢复。每轮同步单独批准，一个 commit 后立即 accept。
+ledger 丢失但 `standard` `done` 分支和入库 `handoff.json` 完整时，运行 `task.py recovery ledger-import {tid} --confirm-stopped` 原子重建完成事件；主仓直修的 `delivery_mode == "direct"` task 不参与 attempt ledger，明确拒绝 `ledger-import`。active、缺分支、缺回执或坏 review 不可猜补，须从备份恢复。`goal` 快照可用 `task.py goal --reset` 重建或 `--clear` 清除。

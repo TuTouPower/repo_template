@@ -31,7 +31,7 @@
 
 8. 在 `testing.md` 明确项目测试与黑盒策略，把 `verification_policy` 改为 `project_configured`，在 `verification_notes` 写验证范围与不适用项理由；然后运行 `python3 .repo_template/scripts/repo_sync.py healthcheck`（只读检查软链、hooks 接入、来源登记、md_kx、验证策略与模板占位符）、`pytest .repo_template/tests -q -m contract` 和项目 test/blackbox；healthcheck 退出非零时逐条修复。全部适用检查通过才算初始化完成。
 
-最短工作路径：初始化通过 → `/task-create` → 无依赖单 task 直接 `/task-run tNNN` → 执行结束后批准 merge。依赖图、多会话并发、goal 见 usage，接管与恢复见 recovery，模板同步与升级见 sync；自然语言不自动授权这些入口。复制完成后把本 README 改成项目自身介绍。
+最短工作路径：初始化通过 → `/task-draft`（或直接 `/task-create` 建正式 `todo`）→ 低风险草稿走 `/task-fix tNNNN`，重装正式 task 走 `/task-run tNNNN` → 执行结束后批准 merge。依赖图、多会话并发、goal 见 usage，接管与恢复见 recovery，模板同步与升级见 sync；自然语言不自动授权这些入口。复制完成后把本 README 改成项目自身介绍。
 
 ## 入口
 
@@ -46,7 +46,6 @@
 
 ```bash
 python3 .repo_template/scripts/task.py --help
-python3 .repo_template/scripts/pending.py --help
 python3 .repo_template/scripts/findings.py --help
 python3 .repo_template/scripts/spikes.py --help
 ```

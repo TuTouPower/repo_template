@@ -10,9 +10,9 @@ reviewer 不再自行去读 task：契约区与上下文区正文直接注入 pr
 契约区自 spec 锁定来源后有变更时，prompt 末尾附「契约区 drift 警告」与 diff 供 reviewer 核对。
 
 用法（唯一入口以 --tid 定位）：
-  python3 .repo_template/scripts/render_review_prompts.py --tid t001
-  python3 .repo_template/scripts/render_review_prompts.py --tid t001 --out-dir .scratch/review_prompts
-  python3 .repo_template/scripts/render_review_prompts.py --tid t001 --root /path/to/repo
+  python3 .repo_template/scripts/render_review_prompts.py --tid t0001
+  python3 .repo_template/scripts/render_review_prompts.py --tid t0001 --out-dir .scratch/review_prompts
+  python3 .repo_template/scripts/render_review_prompts.py --tid t0001 --root /path/to/repo
 
 准入：active（执行期）或 done（review_repair 补审）且存在登记 worktree。
 todo 主仓副本是滞后快照，明确拒绝。
@@ -31,6 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from repo_task import context as ctx
 from repo_task.context import PROGRESS_FILE, RepoContext, TaskDataError
 from repo_task.documents import (
     atomic_write_text,
@@ -258,8 +259,8 @@ def render_review_prompts(
         if not fm.get(key):
             sys.exit(f"front matter requires tid, slug, diff_anchor, spec_source_sha (got {fm})")
 
-    if not re.match(r"^t[0-9]+$", fm["tid"]):
-        sys.exit(f"tid must be lowercase task id like t001 (got {fm['tid']!r})")
+    if not ctx.TID_RE.fullmatch(fm["tid"]):
+        sys.exit(f"tid must be 4-digit task id like t0001 (got {fm['tid']!r})")
 
     level = fm.get("review_level") or "full"
     if level not in VALID_REVIEW_LEVELS:
@@ -344,7 +345,7 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    parser.add_argument("--tid", required=True, help="task id（如 t001）；位置由 tid 唯一决定")
+    parser.add_argument("--tid", required=True, help="task id（如 t0001）；位置由 tid 唯一决定")
     parser.add_argument("--root", help="仓库根；默认由入口脚本 .repo_template 祖先定位")
     parser.add_argument("--out-dir", help="输出目录；不填则 stdout")
     args = parser.parse_args()

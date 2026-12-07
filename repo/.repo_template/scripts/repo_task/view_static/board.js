@@ -16,6 +16,8 @@ var CAT = {
   blocked_deps:      { label: '依赖阻塞', l: { fill: '#FFEDD5', stroke: '#F97316', text: '#9A3412' }, d: { fill: '#3E2410', stroke: '#F97316', text: '#FDBA74' } },
   blocked_conflict:  { label: '冲突阻塞', l: { fill: '#FEE2E2', stroke: '#EF4444', text: '#991B1B' }, d: { fill: '#3B1212', stroke: '#EF4444', text: '#FCA5A5' } },
   todo:              { label: '待办', l: { fill: '#E7E5E4', stroke: '#A8A29E', text: '#44403C' }, d: { fill: '#292524', stroke: '#78716C', text: '#D6D3D1' } },
+  draft:             { label: '草稿', l: { fill: '#EFF6FF', stroke: '#93C5FD', text: '#1E40AF' }, d: { fill: '#172554', stroke: '#3B82F6', text: '#93C5FD' } },
+  parked:            { label: '暂搁', l: { fill: '#F1F5F9', stroke: '#CBD5E1', text: '#475569' }, d: { fill: '#0F172A', stroke: '#475569', text: '#94A3B8' } },
   done:              { label: '已完成', l: { fill: '#F5F5F4', stroke: '#D6D3D1', text: '#78716C' }, d: { fill: '#1C1917', stroke: '#44403C', text: '#78716C' } },
   dropped:           { label: '已放弃', l: { fill: '#FAFAF9', stroke: '#E7E5E4', text: '#A8A29E' }, d: { fill: '#1C1917', stroke: '#292524', text: '#57534E' } },
 };
@@ -74,7 +76,7 @@ function truncate(s, max) {
 
 function isUnfinished(category) {
   if (window.ChainPlan) return window.ChainPlan.isUnfinished(category);
-  return category !== 'done' && category !== 'dropped';
+  return category !== 'draft' && category !== 'parked' && category !== 'done' && category !== 'dropped';
 }
 
 function recomputePlan() {
@@ -741,21 +743,24 @@ function buildChainCard(chain) {
 
 function archivedGroups() {
   var q = state.query.trim().toLowerCase();
-  var done = [], dropped = [];
+  var draft = [], parked = [], done = [], dropped = [];
   model.nodes.forEach(function (n) {
     if (isUnfinished(n.category)) return;
     if (q) {
       var hit = n.id.toLowerCase().indexOf(q) >= 0 || (n.title || '').toLowerCase().indexOf(q) >= 0;
       if (!hit) return;
     }
-    (n.category === 'done' ? done : dropped).push(n);
+    if (n.category === 'draft') draft.push(n);
+    else if (n.category === 'parked') parked.push(n);
+    else if (n.category === 'done') done.push(n);
+    else dropped.push(n);
   });
-  return { done: done, dropped: dropped };
+  return { draft: draft, parked: parked, done: done, dropped: dropped };
 }
 
 function renderArchive() {
   var groups = archivedGroups();
-  var list = state.archiveTab === 'done' ? groups.done : groups.dropped;
+  var list = groups[state.archiveTab] || groups.done;
   var pageCount = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
   if (state.archivePage >= pageCount) state.archivePage = pageCount - 1;
   var page = state.archivePage;
@@ -763,8 +768,12 @@ function renderArchive() {
   var related = relatedSets();
   var q = state.query.trim();
 
+  $('archive-draft-count').textContent = '草稿 ' + groups.draft.length;
+  $('archive-parked-count').textContent = '暂搁 ' + groups.parked.length;
   $('archive-done-count').textContent = '已完成 ' + groups.done.length;
   $('archive-dropped-count').textContent = '已放弃 ' + groups.dropped.length;
+  $('tab-draft-count').textContent = String(groups.draft.length);
+  $('tab-parked-count').textContent = String(groups.parked.length);
   $('tab-done-count').textContent = String(groups.done.length);
   $('tab-dropped-count').textContent = String(groups.dropped.length);
 
@@ -800,7 +809,7 @@ function renderArchive() {
   var grid = $('archive-grid');
   grid.textContent = '';
   if (items.length === 0) {
-    grid.appendChild(el('div', { class: 'archive-empty' }, ['当前条件下无归档任务']));
+    grid.appendChild(el('div', { class: 'archive-empty' }, ['当前分类下无任务']));
     return;
   }
   items.forEach(function (n) {
@@ -815,6 +824,14 @@ function renderArchive() {
     if (state.selectedId === n.id) card.classList.add('selected');
     card.appendChild(el('span', { class: 'mono' }, [n.id]));
     card.appendChild(el('span', { class: 'title' }, [n.title]));
+    if (n.kind === 'bug') {
+      card.appendChild(el('span', { class: 'category-badge' }, ['Bug']));
+    }
+    if (n.category === 'done' && n.delivery_mode === 'direct') {
+      card.appendChild(el('span', { class: 'category-badge' }, ['直修']));
+    } else if (n.category === 'dropped' && n.resolution) {
+      card.appendChild(el('span', { class: 'category-badge' }, [n.resolution]));
+    }
     card.appendChild(el('span', { class: 'category-badge', style: badgeStyle(n.category) }, [CAT[n.category].label]));
     card.addEventListener('click', function () { openSheet(n.id); });
     card.addEventListener('mouseenter', function () { state.hoveredId = n.id; scheduleHoverRender(); });
@@ -886,6 +903,18 @@ function renderSheetDetail() {
   $('sheet-meta').textContent = '';
   $('sheet-meta').appendChild(el('span', null, ['状态机状态:']));
   $('sheet-meta').appendChild(el('code', null, [n.status]));
+  if (n.kind) {
+    $('sheet-meta').appendChild(el('span', null, ['· 类型:']));
+    $('sheet-meta').appendChild(el('code', null, [n.kind]));
+  }
+  if (n.delivery_mode) {
+    $('sheet-meta').appendChild(el('span', null, ['· 通道:']));
+    $('sheet-meta').appendChild(el('code', null, [n.delivery_mode]));
+  }
+  if (n.resolution) {
+    $('sheet-meta').appendChild(el('span', null, ['· 结案:']));
+    $('sheet-meta').appendChild(el('code', null, [n.resolution]));
+  }
   $('sheet-meta').appendChild(el('span', null, ['· 分类:']));
   $('sheet-meta').appendChild(el('code', null, [n.category]));
 

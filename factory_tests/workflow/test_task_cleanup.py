@@ -38,158 +38,143 @@ from test_task_start_flow import (
 
 def test_finish_rejects_uncompleted_ac(git_repo):
     """finish 拦截未打勾的 AC，且零写入。"""
-    begun = _task_cli(git_repo, "run-begin", "t001", "--owner-id", "owner-a")
+    begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "owner-a")
     assert begun.returncode == 0, begun.stderr
     worktree = _worktree_path(git_repo)
-    message = prepare_finish(worktree, "t001", "alpha", tick_ac=False)
+    message = prepare_finish(worktree, "t0001", "alpha", tick_ac=False)
     before = _git(worktree, "status", "--porcelain").stdout
 
-    finished = finish_cli(worktree, "t001", "owner-a", message)
+    finished = finish_cli(worktree, "t0001", "owner-a", message)
 
     assert finished.returncode != 0
-    assert "存在未完成 AC（未打勾）：AC-001" in finished.stderr
+    assert "存在未完成 AC（未打勾）：AC-0001" in finished.stderr
     assert _git(worktree, "status", "--porcelain").stdout == before
-    assert not (worktree / "docs/archive/tasks/t001_alpha").exists()
+    assert not (worktree / "docs/archive/tasks/t0001_alpha").exists()
+
+
+def _cleanup_raises(repo, tid, identity):
+    with pytest.raises(SystemExit) as exc:
+        integration._cleanup_worktree(
+            tid, identity["attempt"], identity["execution_id"],
+            repo=ctx.RepoContext.for_root(repo),
+        )
+    return str(exc.value)
+
 
 def test_cleanup_worktree_requires_clean_commit_and_is_idempotent(git_repo):
+    repo_ctx = ctx.RepoContext.for_root(git_repo)
     _start(git_repo)
-    identity = _reserve(git_repo, "t001")
-    assert _task_cli(
-        git_repo, "attempt", "terminal", "t001", *_identity_args(identity),
-        "--status", "completed",
-    ).returncode == 0
-    # 未 finish 的 active 分支：report=done 先被同一门禁拒绝
-    not_done_report = _task_cli(
-        git_repo, "attempt", "report", "t001", *_identity_args(identity),
-        "--status", "done",
-        "--sha", _git(git_repo, "rev-parse", "HEAD").stdout.strip(),
+    identity = _reserve(git_repo, "t0001")
+    attempts.claim_execution(
+        "t0001", identity["attempt"], identity["execution_id"], "owner-a", repo=repo_ctx
     )
-    assert not_done_report.returncode != 0
-    assert "非终态" in not_done_report.stderr
-    not_done = _task_cli(
-        git_repo, "cleanup-worktree", "t001", *_identity_args(identity)
-    )
+    # 未 finish 的 active 分支：run-close --result done 与 _cleanup_worktree 均拒绝
+    not_done = _task_cli(git_repo, "run-close", "t0001", "--owner-id", "owner-a", "--result", "done")
     assert not_done.returncode != 0
+    assert "非终态" in not_done.stderr or "拒绝" in not_done.stderr
+    with pytest.raises(ctx.TaskDataError, match="须先 terminal|未 terminal|尚未"):
+        integration._require_execution_gate(
+            "t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx
+        )
 
-    # 已 finish 且提交（分支 ref=done），但 worktree 新增脏改动：拒绝
+    # 已 finish 且提交（分支 ref=done），但 worktree 新增脏改动：run-close 写 terminal+report 后于清理前拒绝
     worktree = _worktree_path(git_repo)
-    _check_ac(worktree, "t001", "alpha")
-    mark_done(worktree, "t001")
+    _check_ac(worktree, "t0001", "alpha")
+    mark_done(worktree, "t0001")
     base_sha = _git(worktree, "rev-parse", "HEAD").stdout.strip()
-    _write_handoff(worktree, "t001", "alpha", identity, base_sha)
+    _write_handoff(worktree, "t0001", "alpha", identity, base_sha)
     _git(worktree, "add", "-A")
-    _git(worktree, "commit", "-m", "feat(t001): complete alpha")
-    head = _git(worktree, "rev-parse", "HEAD").stdout.strip()
-    assert _task_cli(
-        git_repo, "attempt", "report", "t001", *_identity_args(identity),
-        "--status", "done", "--sha", head,
-    ).returncode == 0
+    _git(worktree, "commit", "-m", "feat(t0001): complete alpha")
     (worktree / "dirty.txt").write_text("x", encoding="utf-8")
-    dirty = _task_cli(
-        git_repo, "cleanup-worktree", "t001", *_identity_args(identity)
-    )
+    dirty = _task_cli(git_repo, "run-close", "t0001", "--owner-id", "owner-a", "--result", "done")
     assert dirty.returncode != 0
     assert "未提交改动" in dirty.stderr
 
-    # 清掉脏改动后 cleanup 成功且幂等
+    # 清掉脏改动后 run-close 重入成功且 _cleanup_worktree 幂等
     (worktree / "dirty.txt").unlink()
-    branch = "t001_alpha"
-    cleaned = _task_cli(
-        git_repo, "cleanup-worktree", "t001", *_identity_args(identity)
-    )
+    branch = "t0001_alpha"
+    cleaned = _task_cli(git_repo, "run-close", "t0001", "--owner-id", "owner-a", "--result", "done")
     assert cleaned.returncode == 0, cleaned.stderr
     assert not worktree.exists()
-    repeated = _task_cli(
-        git_repo, "cleanup-worktree", "t001", *_identity_args(identity)
+    repeated = integration._cleanup_worktree(
+        "t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx
     )
-    assert repeated.returncode == 0
-    assert "幂等" in repeated.stdout
+    assert "幂等" in repeated
     assert _git(git_repo, "branch", "--list", branch).stdout.strip() == branch
 
+
 def test_cleanup_worktree_rejects_wrong_registered_branch(git_repo):
+    repo_ctx = ctx.RepoContext.for_root(git_repo)
     _start(git_repo)
-    identity = _reserve(git_repo, "t001")
+    identity = _reserve(git_repo, "t0001")
     worktree = _worktree_path(git_repo)
-    _check_ac(worktree, "t001", "alpha")
-    mark_done(worktree, "t001")
+    _check_ac(worktree, "t0001", "alpha")
+    mark_done(worktree, "t0001")
     base_sha = _git(worktree, "rev-parse", "HEAD").stdout.strip()
-    _write_handoff(worktree, "t001", "alpha", identity, base_sha)
+    _write_handoff(worktree, "t0001", "alpha", identity, base_sha)
     _git(worktree, "add", "-A")
-    _git(worktree, "commit", "-m", "feat(t001): complete alpha")
-    _terminal(git_repo, "t001", identity)
-    _git(worktree, "switch", "-c", "t999_other")
+    _git(worktree, "commit", "-m", "feat(t0001): complete alpha")
+    head = _git(worktree, "rev-parse", "HEAD").stdout.strip()
+    attempts.terminal_attempt("t0001", identity["attempt"], identity["execution_id"], "completed", repo=repo_ctx)
+    control.require_report_done_ready("t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx)
+    attempts.report_attempt("t0001", identity["attempt"], identity["execution_id"], "done", sha=head, repo=repo_ctx)
+    _git(worktree, "switch", "-c", "t0999_other")
 
-    result = _task_cli(
-        git_repo, "cleanup-worktree", "t001", *_identity_args(identity)
-    )
+    err = _cleanup_raises(git_repo, "t0001", identity)
+    assert "登记分支" in err
+    assert "预期 't0001_alpha'" in err
 
-    assert result.returncode != 0
-    assert "登记分支" in result.stderr
-    assert "预期 't001_alpha'" in result.stderr
 
 def test_cleanup_worktree_rejects_unregistered_directory(git_repo):
     _start(git_repo)
-    identity, _, _ = _finish_commit_cleanup(git_repo, "t001", "alpha")
+    identity, _, _ = _finish_commit_cleanup(git_repo, "t0001", "alpha")
     unknown = _worktree_path(git_repo)
     unknown.mkdir()
     marker = unknown / "keep.txt"
     marker.write_text("user data\n", encoding="utf-8")
 
-    result = _task_cli(
-        git_repo, "cleanup-worktree", "t001", *_identity_args(identity)
-    )
-
-    assert result.returncode != 0
-    assert "未登记为 git worktree" in result.stderr
+    err = _cleanup_raises(git_repo, "t0001", identity)
+    assert "未登记为 git worktree" in err
     assert marker.read_text(encoding="utf-8") == "user data\n"
+
 
 def test_cleanup_worktree_rejects_active_even_when_clean(git_repo):
     """T2：active task 有 checkpoint commit 使 worktree clean 时，cleanup 仍拒绝。"""
+    repo_ctx = ctx.RepoContext.for_root(git_repo)
     _start(git_repo)
-    identity = _reserve(git_repo, "t001")
+    identity = _reserve(git_repo, "t0001")
     worktree = _worktree_path(git_repo)
     _git(worktree, "add", "-A")
     _git(worktree, "commit", "-m", "checkpoint")
     assert _git(worktree, "status", "--porcelain").stdout.strip() == ""
-    assert _task_cli(
-        git_repo, "attempt", "terminal", "t001", *_identity_args(identity),
-        "--status", "completed",
-    ).returncode == 0
-    # 未 finish 的 active 分支：report=done 先被同一门禁拒绝，cleanup 仍拒绝
-    not_done_report = _task_cli(
-        git_repo, "attempt", "report", "t001", *_identity_args(identity),
-        "--status", "done",
-        "--sha", _git(git_repo, "rev-parse", "HEAD").stdout.strip(),
-    )
-    assert not_done_report.returncode != 0
-    assert "非终态" in not_done_report.stderr
+    attempts.terminal_attempt("t0001", identity["attempt"], identity["execution_id"], "completed", repo=repo_ctx)
+    with pytest.raises(SystemExit, match="非终态"):
+        control.require_report_done_ready("t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx)
 
-    result = _task_cli(
-        git_repo, "cleanup-worktree", "t001", *_identity_args(identity)
-    )
-
-    assert result.returncode != 0
+    err = _cleanup_raises(git_repo, "t0001", identity)
+    assert "未 done" in err or "report" in err
     assert worktree.exists()
 
+
 def test_cleanup_worktree_rejects_prefix_collision_branch(git_repo):
-    """cleanup 拒绝 t001_scratch 这类仅共享前缀的非 task 分支。"""
+    """cleanup 拒绝 t0001_scratch 这类仅共享前缀的非 task 分支。"""
+    repo_ctx = ctx.RepoContext.for_root(git_repo)
     _start(git_repo)
-    identity = _reserve(git_repo, "t001")
+    identity = _reserve(git_repo, "t0001")
     worktree = _worktree_path(git_repo)
-    _check_ac(worktree, "t001", "alpha")
-    mark_done(worktree, "t001")
+    _check_ac(worktree, "t0001", "alpha")
+    mark_done(worktree, "t0001")
     base_sha = _git(worktree, "rev-parse", "HEAD").stdout.strip()
-    _write_handoff(worktree, "t001", "alpha", identity, base_sha)
+    _write_handoff(worktree, "t0001", "alpha", identity, base_sha)
     _git(worktree, "add", "-A")
-    _git(worktree, "commit", "-m", "feat(t001): complete alpha")
-    _terminal(git_repo, "t001", identity)
-    _git(worktree, "switch", "-c", "t001_scratch")
+    _git(worktree, "commit", "-m", "feat(t0001): complete alpha")
+    head = _git(worktree, "rev-parse", "HEAD").stdout.strip()
+    attempts.terminal_attempt("t0001", identity["attempt"], identity["execution_id"], "completed", repo=repo_ctx)
+    control.require_report_done_ready("t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx)
+    attempts.report_attempt("t0001", identity["attempt"], identity["execution_id"], "done", sha=head, repo=repo_ctx)
+    _git(worktree, "switch", "-c", "t0001_scratch")
 
-    result = _task_cli(
-        git_repo, "cleanup-worktree", "t001", *_identity_args(identity)
-    )
-
-    assert result.returncode != 0
-    assert "存在多个本地 task 分支" in result.stderr
-    assert "t001_scratch" in result.stderr
+    err = _cleanup_raises(git_repo, "t0001", identity)
+    assert "存在多个本地 task 分支" in err
+    assert "t0001_scratch" in err
     assert worktree.exists()

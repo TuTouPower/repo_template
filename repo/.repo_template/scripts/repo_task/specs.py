@@ -10,7 +10,12 @@ from .store import git_text_at_ref
 
 SPECS_DIR = "docs/specs"
 SPEC_SLUG_RE = ctx.SLUG_RE
-TASK_TOKEN_RE = re.compile(r"^(?:t[0-9]{3,}|baseline)$")
+TASK_TOKEN_RE = re.compile(
+    r"^(?:t(?:000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})|baseline)$"
+)
+LEGACY_OR_CURRENT_TASK_TOKEN_RE = re.compile(
+    r"^(?:t(?:000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3}|(?!000$)[0-9]{3})|baseline)$"
+)
 SPEC_STATUSES = ("active", "retired")
 SPEC_FM_KEYS = frozenset({"slug", "status", "tasks"})
 
@@ -19,7 +24,9 @@ class SpecError(ctx.TaskDataError):
     pass
 
 
-def _parse_tasks(value: str | list[str], *, source: str) -> list[str]:
+def _parse_tasks(
+    value: str | list[str], *, source: str, allow_legacy_tid: bool = False,
+) -> list[str]:
     if isinstance(value, str):
         text = value.strip()
         if text.startswith("[") and text.endswith("]"):
@@ -30,9 +37,10 @@ def _parse_tasks(value: str | list[str], *, source: str) -> list[str]:
     else:
         raise SpecError(f"{source}: tasks 须为逗号分隔文本或 token 列表")
     if not tokens:
-        raise SpecError(f"{source}: tasks 至少包含一个 tNNN 或 baseline")
+        raise SpecError(f"{source}: tasks 至少包含一个 tNNNN 或 baseline")
+    pattern = LEGACY_OR_CURRENT_TASK_TOKEN_RE if allow_legacy_tid else TASK_TOKEN_RE
     for token in tokens:
-        if not isinstance(token, str) or not TASK_TOKEN_RE.fullmatch(token):
+        if not isinstance(token, str) or not pattern.fullmatch(token):
             raise SpecError(f"{source}: tasks token 非法：{token!r}")
     if len(tokens) != len(set(tokens)):
         raise SpecError(f"{source}: tasks 存在重复 token")
@@ -41,7 +49,7 @@ def _parse_tasks(value: str | list[str], *, source: str) -> list[str]:
 
 def build_spec(
     slug: str, status: str, tasks: str | list[str], body: str,
-    *, source: str, path: Path | None = None,
+    *, source: str, path: Path | None = None, allow_legacy_tid: bool = False,
 ) -> dict:
     """校验 spec 字段并构造记录；文本读取与迁移共用唯一语义入口。"""
     if path is not None and slug != path.stem:
@@ -50,7 +58,7 @@ def build_spec(
         raise SpecError(f"{source}: slug 须匹配 {SPEC_SLUG_RE.pattern}")
     if status not in SPEC_STATUSES:
         raise SpecError(f"{source}: status 只允许 active/retired（实得 {status!r}）")
-    tokens = _parse_tasks(tasks, source=source)
+    tokens = _parse_tasks(tasks, source=source, allow_legacy_tid=allow_legacy_tid)
     title = slug
     for line in body.splitlines():
         if line.startswith("# "):
@@ -68,7 +76,9 @@ def build_spec(
     return record
 
 
-def parse_spec_text(text: str, *, source: str, path: Path | None = None) -> dict:
+def parse_spec_text(
+    text: str, *, source: str, path: Path | None = None, allow_legacy_tid: bool = False,
+) -> dict:
     """解析 front matter 后由 build_spec 校验字段，语法错误统一抛 SpecError。
 
     front matter 只允许 slug/status/tasks 三个键；契约不限制空白与写法。
@@ -84,7 +94,7 @@ def parse_spec_text(text: str, *, source: str, path: Path | None = None) -> dict
         )
     return build_spec(
         fm.get("slug", ""), fm.get("status", ""), fm.get("tasks", ""), body,
-        source=source, path=path,
+        source=source, path=path, allow_legacy_tid=allow_legacy_tid,
     )
 
 
@@ -93,13 +103,13 @@ def render_spec_text(slug: str, status: str, tasks: list[str], body: str) -> str
     return "\n".join(lines) + body.lstrip("\n")
 
 
-def load_spec(path: Path, *, root: Path | None = None) -> dict:
+def load_spec(path: Path, *, root: Path | None = None, allow_legacy_tid: bool = False) -> dict:
     source = f"{root / path if root else path}"
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as error:
         raise SpecError(f"spec 无法读取：{source}（{error}）") from error
-    return parse_spec_text(text, source=source, path=path)
+    return parse_spec_text(text, source=source, path=path, allow_legacy_tid=allow_legacy_tid)
 
 
 def _unique_specs(specs: list[dict]) -> list[dict]:
@@ -111,12 +121,17 @@ def _unique_specs(specs: list[dict]) -> list[dict]:
     return specs
 
 
-def load_specs(root: Path | str, *, include_retired: bool = True) -> list[dict]:
+def load_specs(
+    root: Path | str, *, include_retired: bool = True, allow_legacy_tid: bool = False,
+) -> list[dict]:
     root = Path(root)
     directory = root / SPECS_DIR
     if not directory.is_dir():
         return []
-    specs = _unique_specs([load_spec(path, root=root) for path in sorted(directory.glob("*.md"))])
+    specs = _unique_specs([
+        load_spec(path, root=root, allow_legacy_tid=allow_legacy_tid)
+        for path in sorted(directory.glob("*.md"))
+    ])
     return [spec for spec in specs if include_retired or spec["status"] == "active"]
 
 
@@ -167,9 +182,9 @@ def retired_spec_paths(root: Path | str) -> set[str]:
     }
 
 
-def validate_specs(root: Path | str) -> list[str]:
+def validate_specs(root: Path | str, *, allow_legacy_tid: bool = False) -> list[str]:
     try:
-        load_specs(root)
+        load_specs(root, allow_legacy_tid=allow_legacy_tid)
     except SpecError as error:
         return [str(error)]
     return []

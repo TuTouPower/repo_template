@@ -1,6 +1,7 @@
 """同步期 goal_queue.json 快照升版迁移（仅在同步事务内运行，运行期保持零兼容）。"""
 
 import json
+import re
 from pathlib import Path
 
 from repo_task import context as repo_ctx
@@ -14,6 +15,7 @@ from .workflow_migration import workflow_migration_status
 
 GOAL_FILENAME = "goal_queue.json"
 LEGACY_GOAL_REL = Path("docs/runtime") / GOAL_FILENAME
+_LEGACY_OR_CURRENT_TID_RE = re.compile(r"^t(?:(?!0000$)[0-9]{4}|(?!000$)[0-9]{3})$")
 
 
 def _present(path: Path) -> bool:
@@ -38,9 +40,12 @@ def _pending_source(sync: ctx.SyncContext) -> Path | None:
     return None
 
 
-def _validate_edges(value: object, queue: list[str], label: str) -> list[dict]:
+def _validate_edges(
+    value: object, queue: list[str], label: str, *, allow_legacy_tid: bool = False
+) -> list[dict]:
     if not isinstance(value, list):
         raise ctx.SyncError(f"{label} edges 须为数组；请核对或删除快照后重跑同步")
+    tid_re = _LEGACY_OR_CURRENT_TID_RE if allow_legacy_tid else repo_ctx.TID_RE
     members = set(queue)
     edges = []
     for edge in value:
@@ -51,7 +56,7 @@ def _validate_edges(value: object, queue: list[str], label: str) -> list[dict]:
         dst = edge.get("to")
         if kind not in ("dep", "conflict"):
             raise ctx.SyncError(f"{label} edges.type 非法（{kind!r}）")
-        if not all(isinstance(tid, str) and repo_ctx.TID_RE.fullmatch(tid) for tid in (src, dst)):
+        if not all(isinstance(tid, str) and tid_re.fullmatch(tid) for tid in (src, dst)):
             raise ctx.SyncError(f"{label} edges.from/to 非法")
         if src not in members or dst not in members:
             raise ctx.SyncError(f"{label} edges 引用队列外成员：{src} -> {dst}")
@@ -59,9 +64,12 @@ def _validate_edges(value: object, queue: list[str], label: str) -> list[dict]:
     return edges
 
 
-def _inspect_snapshot(path: Path, label: str) -> tuple[str, dict]:
+def _inspect_snapshot(
+    path: Path, label: str, *, allow_legacy_tid: bool = False
+) -> tuple[str, dict]:
     if path.is_symlink() or not path.is_file():
         raise ctx.SyncError(f"{label} 不是普通状态文件；请人工核对后处理")
+    tid_re = _LEGACY_OR_CURRENT_TID_RE if allow_legacy_tid else repo_ctx.TID_RE
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError, OSError) as error:
@@ -78,7 +86,7 @@ def _inspect_snapshot(path: Path, label: str) -> tuple[str, dict]:
     if (
         not isinstance(queue, list)
         or not queue
-        or not all(isinstance(tid, str) and repo_ctx.TID_RE.fullmatch(tid) for tid in queue)
+        or not all(isinstance(tid, str) and tid_re.fullmatch(tid) for tid in queue)
         or len(set(queue)) != len(queue)
     ):
         raise ctx.SyncError(f"{label} queue 非法或为空；请核对或删除后重跑同步")
@@ -90,10 +98,14 @@ def _inspect_snapshot(path: Path, label: str) -> tuple[str, dict]:
     }
     has_edges = "edges" in data and data.get("edges") is not None
     if version == SNAPSHOT_VERSION:
-        info["edges"] = _validate_edges(data.get("edges"), queue, label)
+        info["edges"] = _validate_edges(
+            data.get("edges"), queue, label, allow_legacy_tid=allow_legacy_tid
+        )
         return "current", info
     if has_edges:
-        info["edges"] = _validate_edges(data.get("edges"), queue, label)
+        info["edges"] = _validate_edges(
+            data.get("edges"), queue, label, allow_legacy_tid=allow_legacy_tid
+        )
         return "upgrade_version_only", info
     return "compute_edges", info
 
@@ -119,8 +131,9 @@ def goal_snapshot_migration_status(sync: ctx.SyncContext) -> list[str]:
     if source is None:
         return []
     label = sync.rel(source)
+    allow_legacy = bool(entity_storage_migration_status(sync))
     try:
-        mode, info = _inspect_snapshot(source, label)
+        mode, info = _inspect_snapshot(source, label, allow_legacy_tid=allow_legacy)
     except ctx.SyncError as error:
         return [f"{label} 存在异常：{error}"]
     if mode == "current":
@@ -139,10 +152,11 @@ def migrate_goal_snapshot(
         if source is None:
             return []
         label = sync.rel(source)
-        mode, info = _inspect_snapshot(source, label)
+        pending_tasks = _tasks_migration_pending(sync, src)
+        mode, info = _inspect_snapshot(source, label, allow_legacy_tid=pending_tasks)
         if mode == "current":
             return []
-        if mode == "compute_edges" and not _tasks_migration_pending(sync, src):
+        if mode == "compute_edges" and not pending_tasks:
             tasks = scan_tasks(repo=repo_ctx.RepoContext.for_root(sync.consumer))
             missing = _missing_tasks(info["queue"], tasks)
             if missing:

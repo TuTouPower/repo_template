@@ -285,7 +285,11 @@ def _unintegrated_done_branches(sync: ctx.SyncContext) -> tuple[str, list[str]]:
     listed = _git(sync.consumer, "branch", "--format=%(refname:short)", "--list", "t[0-9]*_*")
     if listed.returncode != 0:
         raise ctx.SyncError(f"无法查询 task 分支（{listed.stderr.strip()}）；拒绝放行 schema 迁移")
-    branches = [line.strip() for line in listed.stdout.splitlines() if TASK_BRANCH_RE.fullmatch(line.strip())]
+    branches = [
+        line.strip()
+        for line in listed.stdout.splitlines()
+        if re.fullmatch(r"^t[0-9]{3,4}_[a-z][a-z0-9_]*$", line.strip())
+    ]
     base = default_branch(sync.consumer)
     if not branches:
         return base, []
@@ -304,7 +308,7 @@ def _unintegrated_done_branches(sync: ctx.SyncContext) -> tuple[str, list[str]]:
 def _unintegrated_done_message(base: str, branches: list[str]) -> str:
     return (
         f"以下 task 分支尚未合入 {base}（状态为 done/backlog/dropped）：{', '.join(branches)}；"
-        "done 分支先在主仓 integrate（或 integrate-chain）合入，遗留 backlog/dropped 分支先清理后再同步"
+        "done 分支先在主仓 integrate 合入，遗留 backlog/dropped 分支先清理后再同步"
     )
 
 

@@ -57,6 +57,12 @@ def compute_schedule(tasks: dict | None = None, *, repo) -> dict:
         task_conflicts = parse_tid_list(
             task.get("conflicts_with", ""), field=f"{tid}.conflicts_with"
         )
+        if task["status"] in ctx.UNSCHEDULED_STATUSES:
+            if task_dependencies or task_conflicts:
+                raise ctx.TaskDataError(
+                    f"invalid_graph: status={task['status']} 的 {tid} 不允许声明 depends_on 或 conflicts_with"
+                )
+            continue
         for field, references in (
             ("depends_on", task_dependencies),
             ("conflicts_with", task_conflicts),
@@ -77,6 +83,15 @@ def compute_schedule(tasks: dict | None = None, *, repo) -> dict:
                 raise ctx.TaskDataError(
                     f"invalid_graph: {tid}.{field} 引用 dropped task "
                     f"{','.join(dropped)}"
+                )
+            unscheduled = [
+                reference for reference in references
+                if tasks[reference]["status"] in ctx.UNSCHEDULED_STATUSES
+            ]
+            if unscheduled:
+                raise ctx.TaskDataError(
+                    f"invalid_graph: {tid}.{field} 引用未排期（draft/parked）task "
+                    f"{','.join(unscheduled)}"
                 )
         dependencies[tid] = task_dependencies
         for peer in task_conflicts:

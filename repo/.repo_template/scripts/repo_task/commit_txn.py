@@ -33,11 +33,21 @@ TXN_DIR_NAME = "repo-task-finish"
 JOURNAL = "journal.json"
 INDEX_BACKUP = "index.backup"
 FILES_DIR = "files"
-LOCK_FILES = ("index.lock", "HEAD.lock", "shallow.lock", "MERGE_HEAD")
-JOURNAL_VERSION = 3
+LOCK_FILES = (
+    "index.lock",
+    "HEAD.lock",
+    "shallow.lock",
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "rebase-merge",
+    "rebase-apply",
+    "BISECT_LOG",
+)
+JOURNAL_VERSION = 4
 
 # task_rel 必须是 docs/tasks/<tid>_<slug> 单层目录（DS L208）。
-TASK_DIR_RE = re.compile(r"docs/tasks/(t[0-9]+)_[^/]+")
+TASK_DIR_RE = re.compile(rf"docs/tasks/(t{ctx.CANONICAL_4DIGIT_RE})_[a-z][a-z0-9_]*")
 PHASES = frozenset(
     {"prepared", "writing", "staging", "committing", "committed", "rolling_back"}
 )
@@ -45,6 +55,7 @@ PHASES = frozenset(
 # journal 必需键 → 期望类型（缺键/类型错统一 TaskDataError）。
 _REQUIRED_KEYS: dict[str, type] = {
     "version": int,
+    "delivery_mode": str,
     "tid": str,
     "attempt": int,
     "execution_id": str,
@@ -104,6 +115,8 @@ def _validate_journal(data: dict) -> None:
             raise ctx.TaskDataError(f"提交事务 journal 键 {key} 类型非法")
     if not ctx.TID_RE.fullmatch(data["tid"]):
         raise ctx.TaskDataError(f"提交事务 journal tid 非法：{data['tid']!r}")
+    if data["delivery_mode"] not in ("standard", "direct"):
+        raise ctx.TaskDataError(f"提交事务 journal delivery_mode 非法：{data['delivery_mode']!r}")
     if data["phase"] not in PHASES:
         raise ctx.TaskDataError(f"提交事务 journal phase 非法：{data['phase']!r}")
     task_rel = data["task_rel"]
@@ -214,6 +227,7 @@ def _snapshot_copy_problems(directory: Path, files: dict[str, str]) -> list[str]
 def begin(
     worktree: Path, *, tid: str, attempt: int, execution_id: str, branch: str,
     diff_anchor: str, review_scope: str, task_rel: str, message_file: str,
+    delivery_mode: str = "standard",
 ) -> dict:
     """持久化 journal 与快照；调用方随后才允许写业务文件。
 
@@ -221,6 +235,8 @@ def begin(
     journal，load 能读到并判 unknown（fail-closed），而不是无 journal 被误认为
     无事务而覆盖。
     """
+    if delivery_mode not in ("standard", "direct"):
+        raise ctx.TaskDataError(f"提交事务 delivery_mode 非法：{delivery_mode!r}")
     directory = txn_dir(worktree)
     git_dir = _git_dir(worktree)
     index_path = git_dir / "index"
@@ -233,6 +249,7 @@ def begin(
     _fsync_path(directory.parent)
     placeholder = {
         "version": JOURNAL_VERSION,
+        "delivery_mode": delivery_mode,
         "tid": tid,
         "attempt": attempt,
         "execution_id": execution_id,
@@ -406,9 +423,22 @@ def judge(worktree: Path, data: dict) -> tuple[str, str]:
             receipt = json.loads(handoff.stdout) if handoff.returncode == 0 else None
         except ValueError:
             receipt = None
-        if not isinstance(receipt, dict) or any(
-            receipt.get(key) != data[key] for key in ("tid", "attempt", "execution_id", "branch")
-        ) or receipt.get("base_sha") != data["original_head"]:
+        if data["delivery_mode"] == "direct":
+            receipt_ok = (
+                isinstance(receipt, dict)
+                and receipt.get("tid") == data["tid"]
+                and receipt.get("status") == "done"
+                and receipt.get("delivery_mode") == "direct"
+                and receipt.get("base_sha") == data["original_head"]
+            )
+        else:
+            receipt_ok = (
+                isinstance(receipt, dict)
+                and receipt.get("delivery_mode") == "standard"
+                and all(receipt.get(key) == data[key] for key in ("tid", "attempt", "execution_id", "branch"))
+                and receipt.get("base_sha") == data["original_head"]
+            )
+        if not receipt_ok:
             return "unknown", "HEAD 执行回执与该事务身份不符，保留快照"
         return "committed", f"已核对实现提交 {head[:12]} 的父提交与执行身份；tree 是否一致须由 accept 验证"
     if data["phase"] == "committed":
@@ -455,7 +485,7 @@ def verify_committed_tree(worktree: Path, data: dict) -> None:
         raise ctx.TaskDataError(f"无法认领提交：{detail}")
     result = _git(["rev-parse", "HEAD^{tree}"], root=worktree)
     if result.returncode != 0 or result.stdout.strip() != data["expected_tree"]:
-        raise ctx.TaskDataError("落盘 tree 与事务期望不一致；保留 journal，运行 recovery/finish-unwind")
+        raise ctx.TaskDataError("落盘 tree 与事务期望不一致；保留 journal，运行 recovery unwind")
 
 
 def _restore_problems(worktree: Path, data: dict) -> list[str]:

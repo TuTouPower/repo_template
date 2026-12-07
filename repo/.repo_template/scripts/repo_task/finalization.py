@@ -17,19 +17,22 @@ def _prose(text):
     return "\n".join(_visible_markdown_lines(re.sub(r"<!--.*?-->", "", text, flags=re.S)))
 
 
+_CANONICAL_NUM_RE = r"(?:000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})"
+
+
 def _references(text, prefix):
     # Inline bare IDs and docs links are references; executable inline snippets
-    # and fenced examples are not. IDs use the allocator's minimum three digits.
+    # and fenced examples are not. IDs use canonical 4-digit range (0001~9999).
     text = _prose(text)
     def inline(match):
         content = match.group(1).strip()
-        if re.fullmatch(rf"{prefix}[0-9]{{3,}}", content) or content.startswith("docs/"):
+        if re.fullmatch(rf"{prefix}{_CANONICAL_NUM_RE}", content) or content.startswith("docs/"):
             return content
         return ""
     text = re.sub(r"`([^`\n]+)`", inline, text)
-    identifiers = set(re.findall(rf"\b{prefix}[0-9]{{3,}}\b", text))
+    identifiers = set(re.findall(rf"(?<![a-zA-Z0-9_]){prefix}{_CANONICAL_NUM_RE}(?![0-9])", text))
     directory = "findings" if prefix == "d" else "spikes"
-    identifiers.update(re.findall(rf"docs/{directory}/({prefix}[0-9]{{3,}})_[a-z0-9_]+", text))
+    identifiers.update(re.findall(rf"docs/{directory}/({prefix}{_CANONICAL_NUM_RE})_[a-z0-9_]+", text))
     return identifiers
 
 
@@ -55,7 +58,7 @@ def validate_spike(root, directory):
         r"(?m)^ {0,3}[-*+][ \t]+决定[ \t]*[:：][ \t]*[是否](?:[ \t]*$|[ \t，。,;；（(])", prose
     ):
         raise ValueError(f"spike 缺结论或采纳决定：{directory.name}")
-    if not re.search(r"后续 task[ \t]*[:：][ \t]*`?t[0-9]{3,}\b", prose) and not re.search(r"无需后续理由[ \t]*[:：][ \t]*\S+", prose):
+    if not re.search(rf"后续 task[ \t]*[:：][ \t]*`?t{_CANONICAL_NUM_RE}(?![0-9])", prose) and not re.search(r"无需后续理由[ \t]*[:：][ \t]*\S+", prose):
         raise ValueError(f"spike 须有后续 tid 或无需后续理由：{directory.name}")
 
 

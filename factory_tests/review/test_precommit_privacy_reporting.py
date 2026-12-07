@@ -44,10 +44,10 @@ def _run_hook(root: Path) -> subprocess.CompletedProcess:
 
 
 def test_precommit_reports_id_failure_fail_closed(consumer):
-    pending = consumer / "docs" / "pending"
-    pending.mkdir(parents=True)
-    (pending / "p001_first.md").write_text("first\n", encoding="utf-8")
-    (pending / "p001_second.md").write_text("second\n", encoding="utf-8")
+    findings = consumer / "docs" / "findings"
+    findings.mkdir(parents=True)
+    (findings / "d0001_first.md").write_text("---\ndid: d0001\n---\n# first\n", encoding="utf-8")
+    (findings / "d0001_second.md").write_text("---\ndid: d0001\n---\n# second\n", encoding="utf-8")
     git_run(consumer, "add", "-A")
 
     id_result = _run_hook(consumer)

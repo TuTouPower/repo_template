@@ -82,10 +82,12 @@
   <section class="card archive" id="archive">
     <button type="button" class="archive-trigger" id="archive-trigger" aria-expanded="false">
       <span class="archive-icon" aria-hidden="true"></span>
-      <span class="archive-title">归档区</span>
-      <span class="muted">已完成 / 已放弃的任务不参与主视图</span>
+      <span class="archive-title">草稿与归档区</span>
+      <span class="muted">草稿 / 暂搁 / 已完成 / 已放弃的任务不参与主调度视图</span>
       <span class="archive-badge badge-amber" id="archive-related" hidden></span>
       <span class="archive-counts">
+        <span class="pill" id="archive-draft-count"></span>
+        <span class="pill" id="archive-parked-count"></span>
         <span class="pill" id="archive-done-count"></span>
         <span class="pill" id="archive-dropped-count"></span>
         <span class="chevron" aria-hidden="true"></span>
@@ -94,6 +96,8 @@
     <div class="archive-body" id="archive-body" hidden>
       <div class="archive-toolbar">
         <div class="segmented">
+          <button type="button" class="seg-item" data-tab="draft">草稿箱 (<span id="tab-draft-count"></span>)</button>
+          <button type="button" class="seg-item" data-tab="parked">暂搁箱 (<span id="tab-parked-count"></span>)</button>
           <button type="button" class="seg-item active" data-tab="done">已完成 (<span id="tab-done-count"></span>)</button>
           <button type="button" class="seg-item" data-tab="dropped">已放弃 (<span id="tab-dropped-count"></span>)</button>
         </div>

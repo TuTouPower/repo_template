@@ -1,13 +1,9 @@
 {
-  "version": 2,
+  "version": 3,
   "entities": {
     "task": {
       "identity_files": ["progress.md", "task.md"],
       "metadata_file": "progress.md"
-    },
-    "pending": {
-      "identity_files": ["{entry}.md"],
-      "metadata_file": "{entry}.md"
     },
     "spike": {
       "identity_files": ["report.md"],

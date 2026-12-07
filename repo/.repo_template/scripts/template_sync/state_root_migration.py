@@ -46,6 +46,36 @@ def _statusline_source(sync: ctx.SyncContext) -> Path | None:
     return None
 
 
+def retired_graph_transaction(sync: ctx.SyncContext) -> Path | None:
+    """检查 common 状态目录中已废弃的 graph_transaction/ 目录；未结束或损坏立即阻断，已结束返回路径供清理。"""
+    from repo_task.file_transaction import FINISHED_STATUSES
+    import json
+
+    gt_dir = _state_file_root(sync) / "graph_transaction"
+    try:
+        if gt_dir.parent.is_symlink() or gt_dir.is_symlink():
+            raise ValueError("路径是软链")
+        if not gt_dir.exists():
+            return None
+        if not gt_dir.is_dir():
+            raise ValueError("路径不是目录")
+        journal = gt_dir / "transaction.json"
+        if journal.is_symlink():
+            raise ValueError("journal 是软链")
+        if not journal.exists() and not any(gt_dir.iterdir()):
+            return gt_dir
+        data = json.loads(journal.read_text(encoding="utf-8"))
+        status = data.get("status") if isinstance(data, dict) else None
+        if not isinstance(status, str) or status not in FINISHED_STATUSES:
+            raise ValueError(f"未结束或状态非法：{status!r}")
+    except (OSError, UnicodeError, ValueError) as error:
+        raise ctx.SyncError(
+            f"旧图事务 @state/graph_transaction 无法退役（{error}）；停止迁移并保留现场，"
+            "须先在旧版本完成恢复或人工核验后再同步"
+        ) from error
+    return gt_dir
+
+
 def _unknown_runtime_entries(sync: ctx.SyncContext) -> list[Path]:
     runtime = sync.consumer.joinpath(*LEGACY_RUNTIME)
     if not runtime.is_dir():
@@ -89,6 +119,8 @@ def state_root_migration_status(sync: ctx.SyncContext) -> list[str]:
     findings = []
     try:
         findings.extend(f"删除已结束旧事务：{sync.rel(path)}" for path in finished_legacy_transactions(sync))
+        if retired_graph_transaction(sync) is not None:
+            findings.append("删除已退役旧图事务目录：@state/graph_transaction")
     except ctx.SyncError as error:
         findings.append(str(error))
     runtime = sync.consumer.joinpath(*LEGACY_RUNTIME)
@@ -165,6 +197,9 @@ def migrate_state_root(sync: ctx.SyncContext, *, write: bool = False) -> list[st
             + "\n- ".join(sync.rel(path) for path in unknown)
         )
     retired = finished_legacy_transactions(sync)
+    retired_gt = retired_graph_transaction(sync)
+    if retired_gt is not None:
+        retired = [*retired, retired_gt]
     sources = _sources(sync)
     locks = _locks(sync)
     for source, _target in sources:
@@ -179,7 +214,10 @@ def migrate_state_root(sync: ctx.SyncContext, *, write: bool = False) -> list[st
         )
     reports = [f"{sync.rel(source)} -> {sync.rel(target)}" for source, target in sources]
     reports.extend(f"清理 {sync.rel(lock)}" for lock in locks)
-    reports.extend(f"删除已结束旧事务：{sync.rel(path)}" for path in retired)
+    reports.extend(
+        f"删除已结束旧事务：{sync.rel(path) if sync.contains(path) else '@state/' + path.name}"
+        for path in retired
+    )
     if not write:
         return reports
 

@@ -111,7 +111,7 @@ def test_specs_migration_adds_front_matter_and_moves_archive(consumer):
     migrate_specs_layout(sync, write=True)
     specs = {spec["slug"]: spec for spec in load_specs(consumer)}
     assert specs["feature"]["status"] == "active"
-    assert specs["feature"]["tasks"] == ["t001"]
+    assert specs["feature"]["tasks"] == ["t0001"]
     assert specs["old"]["status"] == "retired"
     assert not (consumer / "docs/specs_index.md").exists()
     assert not (consumer / "docs/archive/specs").exists()

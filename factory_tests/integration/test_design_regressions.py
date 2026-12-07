@@ -18,6 +18,8 @@ from test_dispatch_integration import (
 )
 from test_repo_sync import env, _commit_consumer_baseline
 from task_flow_support import finish_cli, prepare_finish
+from repo_task import context as task_ctx
+from repo_task import integration
 from repo_task.documents import parse_front_matter, write_front_matter
 from repo_task.file_transaction import FileTransaction
 from repo_task.monitoring import review_scope_fingerprint
@@ -45,153 +47,110 @@ def _fm(repo, tid):
     return parse_front_matter(next((repo / "docs/tasks").glob(f"{tid}_*/progress.md")))[0]
 
 
-@pytest.mark.parametrize("new_target", [False, True])
-def test_merge_preserves_downstream_and_unions_external_dependencies(git_repo, new_target):
-    repo = git_repo
-    for slug in ("delta", "epsilon"):
-        result = _task_cli(repo, "add", "--title", slug, "--slug", slug)
-        assert result.returncode == 0, result.stderr
-    target = "t005" if new_target else "t001"
-    _edit(repo, "t001", depends_on="t004", conflicts_with="t004")
-    _edit(repo, "t003", depends_on="t001,t002", conflicts_with="t002")
-    result = _task_cli(repo, "merge-todo", target, "--sources", "t001,t002")
-    assert result.returncode == 0, result.stderr
-    assert _fm(repo, "t003")["depends_on"] == target
-    assert _fm(repo, "t003")["conflicts_with"] == target
-    assert _fm(repo, target)["depends_on"] == "t004"
-    assert "t004" in _fm(repo, target)["conflicts_with"]
-    for tid in {"t001", "t002"} - {target}:
-        notes = list((repo / "docs/tasks").glob(f"{tid}_*/progress.md"))
-        assert len(notes) == 1
-        fm, _ = parse_front_matter(notes[0])
-        assert fm["status"] == "dropped"
-        assert f"merged into {target}" in fm["note"]
-    assert _task_cli(repo, "plan", "--serial", "--json").returncode == 0
-    # The downstream still cannot start before the replacement completes.
-    assert _task_cli(repo, "start", "t003").returncode != 0
-
-
-def test_merge_cycle_rejection_is_zero_write(git_repo):
-    _edit(git_repo, "t001", depends_on="t003")
-    _edit(git_repo, "t003", depends_on="t002")
-    before = {p: p.read_bytes() for p in (git_repo / "docs/tasks").glob("t*/progress.md")}
-    result = _task_cli(git_repo, "merge-todo", "t001", "--sources", "t001,t002")
-    assert result.returncode != 0 and "依赖环" in result.stderr
-    assert all(path.read_bytes() == content for path, content in before.items())
-
-
-def test_merge_rejects_active_conflict_peer_without_partial_rewrite(git_repo):
-    _edit(git_repo, "t003", conflicts_with="t001")
-    _git(git_repo, "add", "-A")
-    _git(git_repo, "commit", "-m", "graph")
-    assert _task_cli(git_repo, "start", "t003").returncode == 0
-    before = _fm(git_repo, "t001")
-    result = _task_cli(git_repo, "merge-todo", "t002", "--sources", "t001,t002")
-    assert result.returncode != 0 and "不可编辑" in result.stderr
-    assert _fm(git_repo, "t001") == before
-
-
 def test_execution_claim_serializes_two_contexts_and_requires_stopped_takeover(git_repo):
-    assert _task_cli(git_repo, "start", "t001").returncode == 0
-    identity = _reserve(git_repo, "t001")
+    integration.cmd_start(Namespace(tid="t0001", base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
+    _reserve(git_repo, "t0001")
+
     def claim(owner):
-        return _task_cli(git_repo, "attempt", "claim", "t001", *_identity_args(identity), "--owner-id", owner)
+        return _task_cli(git_repo, "recovery", "resume", "t0001", "--owner-id", owner)
+
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(claim, ["session_a", "session_b"]))
     assert sorted(result.returncode for result in results) == [0, 1]
     winner = json.loads(next(result.stdout for result in results if result.returncode == 0))["owner_id"]
-    worktree = _worktree(git_repo, "t001")
-    refused = _task_cli(worktree, "preflight", "t001", "--owner-id", "session_c")
+    worktree = _worktree(git_repo, "t0001")
+    refused = _task_cli(worktree, "preflight", "t0001", "--owner-id", "session_c")
     assert refused.returncode != 0 and "执行权" in refused.stdout
-    assert _task_cli(worktree, "preflight", "t001", "--owner-id", winner).returncode == 0
-    wrong = _task_cli(git_repo, "attempt", "claim", "t001", *_identity_args(identity),
+    assert _task_cli(worktree, "preflight", "t0001", "--owner-id", winner).returncode == 0
+    wrong = _task_cli(git_repo, "recovery", "resume", "t0001",
                       "--owner-id", "session_c", "--replace-owner", "outdated", "--confirm-stopped")
     assert wrong.returncode != 0
-    takeover = _task_cli(git_repo, "attempt", "claim", "t001", *_identity_args(identity),
+    takeover = _task_cli(git_repo, "recovery", "resume", "t0001",
                          "--owner-id", "session_c", "--replace-owner", winner, "--confirm-stopped")
     assert takeover.returncode == 0, takeover.stderr
-    assert _task_cli(worktree, "preflight", "t001", "--owner-id", winner).returncode != 0
+    assert _task_cli(worktree, "preflight", "t0001", "--owner-id", winner).returncode != 0
 
 
 def test_active_review_upgrade_invalidates_old_scope_and_forbids_downgrade(git_repo):
-    _edit(git_repo, "t001", review_level="single")
+    _edit(git_repo, "t0001", review_level="single")
     _git(git_repo, "add", "-A")
     _git(git_repo, "commit", "-m", "single review")
-    assert _task_cli(git_repo, "start", "t001").returncode == 0
-    w = _worktree(git_repo, "t001")
-    fm = _fm(w, "t001")
-    old = review_scope_fingerprint(fm["diff_anchor"], "docs/tasks/t001_alpha", repo_root=w)
-    assert _task_cli(git_repo, "review-upgrade", "t001", "--reason", "auth surface").returncode != 0
-    result = _task_cli(w, "review-upgrade", "t001", "--reason", "auth surface")
+    integration.cmd_start(Namespace(tid="t0001", base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
+    w = _worktree(git_repo, "t0001")
+    fm = _fm(w, "t0001")
+    old = review_scope_fingerprint(fm["diff_anchor"], "docs/tasks/t0001_alpha", repo_root=w)
+    assert _task_cli(git_repo, "edit", "t0001", "--review-level", "full", "--reason", "auth surface").returncode != 0
+    result = _task_cli(w, "edit", "t0001", "--review-level", "full", "--reason", "auth surface")
     assert result.returncode == 0, result.stderr
-    assert _fm(w, "t001")["review_level"] == "full"
-    assert review_scope_fingerprint(fm["diff_anchor"], "docs/tasks/t001_alpha", repo_root=w) != old
-    assert _task_cli(w, "review-upgrade", "t001", "--reason", "again").returncode != 0
-    assert _task_cli(w, "edit", "t001", "--review-level", "single").returncode != 0
+    assert _fm(w, "t0001")["review_level"] == "full"
+    assert review_scope_fingerprint(fm["diff_anchor"], "docs/tasks/t0001_alpha", repo_root=w) != old
+    assert _task_cli(w, "edit", "t0001", "--review-level", "full", "--reason", "again").returncode != 0
+    assert _task_cli(w, "edit", "t0001", "--review-level", "single", "--reason", "downgrade").returncode != 0
 
 
 def test_default_goal_uses_dependency_order_even_with_reverse_conflict(git_repo):
-    _edit(git_repo, "t001", depends_on="t002", conflicts_with="t002")
+    _edit(git_repo, "t0001", depends_on="t0002", conflicts_with="t0002")
     result = _task_cli(git_repo, "goal")
     assert result.returncode == 0, result.stderr
     queue = json.loads((state_file(git_repo, "goal_queue.json")).read_text())["queue"]
-    assert queue.index("t002") < queue.index("t001")
+    assert queue.index("t0002") < queue.index("t0001")
 
 
 def test_lost_ledger_import_validates_final_git_evidence_then_allows_cleanup(git_repo):
-    identity, _, _ = _prepare_done(git_repo, "t001", "alpha")
+    identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
     ledger = state_file(git_repo, "ledger.jsonl")
     ledger.unlink()
-    refused = _task_cli(git_repo, "ledger", "import", "t001")
+    refused = _task_cli(git_repo, "recovery", "ledger-import", "t0001")
     assert refused.returncode != 0
-    imported = _task_cli(git_repo, "ledger", "import", "t001", "--confirm-stopped")
+    imported = _task_cli(git_repo, "recovery", "ledger-import", "t0001", "--confirm-stopped")
     assert imported.returncode == 0, imported.stderr
     assert json.loads(imported.stdout)["execution_id"] == identity["execution_id"]
-    assert _task_cli(git_repo, "ledger", "import", "t001", "--confirm-stopped").returncode != 0
-    _cleanup(git_repo, "t001", identity)
-    assert not _worktree(git_repo, "t001").exists()
+    assert _task_cli(git_repo, "recovery", "ledger-import", "t0001", "--confirm-stopped").returncode != 0
+    _cleanup(git_repo, "t0001", identity)
+    assert not _worktree(git_repo, "t0001").exists()
 
 
 def test_import_rejects_stale_review_without_creating_false_completed_record(git_repo):
-    _prepare_done(git_repo, "t001", "alpha")
-    w = _worktree(git_repo, "t001")
+    _prepare_done(git_repo, "t0001", "alpha")
+    w = _worktree(git_repo, "t0001")
     (w / "unreviewed.txt").write_text("unreviewed")
     _git(w, "add", "-A")
     _git(w, "commit", "--amend", "--no-edit")
     ledger = state_file(git_repo, "ledger.jsonl")
     ledger.unlink()
-    result = _task_cli(git_repo, "ledger", "import", "t001", "--confirm-stopped")
+    result = _task_cli(git_repo, "recovery", "ledger-import", "t0001", "--confirm-stopped")
     assert result.returncode != 0 and "review" in result.stderr
     assert not ledger.exists()
 
 
 def test_active_missing_ledger_is_not_mistaken_for_start_without_reservation(git_repo):
-    assert _task_cli(git_repo, "start", "t001").returncode == 0
-    _reserve(git_repo, "t001")
+    integration.cmd_start(Namespace(tid="t0001", base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
+    _reserve(git_repo, "t0001")
     (state_file(git_repo, "ledger.jsonl")).unlink()
-    state = _task_cli(git_repo, "recovery", "t001")
+    state = _task_cli(git_repo, "recovery", "inspect", "t0001")
     assert state.returncode == 0, state.stderr
     assert json.loads(state.stdout)["phase"] == "runtime_missing"
-    assert _task_cli(git_repo, "attempt", "reserve", "t001").returncode != 0
+    with pytest.raises(task_ctx.TaskDataError, match="ledger 缺失|无法读取"):
+        _reserve(git_repo, "t0001")
 
 
 def test_goal_reports_execution_complete_separately_from_delivery(git_repo):
-    assert _task_cli(git_repo, "goal", "t001").returncode == 0
-    identity, _, _ = _prepare_done(git_repo, "t001", "alpha")
-    _cleanup(git_repo, "t001", identity)
-    result = _task_cli(git_repo, "goal-check")
+    assert _task_cli(git_repo, "goal", "t0001").returncode == 0
+    identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", identity)
+    result = _task_cli(git_repo, "goal", "--check")
     assert result.returncode == 0, result.stderr
     assert "GOAL_QUEUE_COMPLETE" in result.stdout
     assert "execution_complete=true integrated=0/1" in result.stdout
-    assert "awaiting_merge=1 tids=t001" in result.stdout
+    assert "awaiting_merge=1 tids=t0001" in result.stdout
 
 
 def test_unconfigured_business_verification_blocks_execution_but_not_creation(git_repo):
     path = git_repo / "docs/blueprint/testing.md"
     path.write_text(path.read_text().replace("project_configured", "template_default"))
-    creation = _task_cli(git_repo, "preflight", "t001", "--creation")
+    creation = _task_cli(git_repo, "preflight", "t0001", "--creation")
     assert creation.returncode == 0 and "项目验证策略尚未确认" in creation.stdout
-    execution = _task_cli(git_repo, "preflight", "t001", "--allow-todo")
+    execution = _task_cli(git_repo, "preflight", "t0001", "--allow-todo")
     assert execution.returncode != 0 and "不能代替业务验收" in execution.stdout
 
 
@@ -375,31 +334,31 @@ def test_export_rejects_accidentally_tracked_secret_before_touching_target(env):
 def test_registry_has_complete_roles_and_real_composition_edges():
     output = render_registry()
     assert "repo-template-sync-core" in output
-    assert "bug-to-pending" in output and "task-create" in output
+    assert "task-bug" in output and "task-create" in output and "task-draft" in output and "task-fix" in output
     result = subprocess.run([sys.executable, str(SCRIPTS / "skill_registry.py")], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
 
 def test_finish_requires_spec_index_update_or_explicit_exemption(git_repo):
-    begun = _task_cli(git_repo, "run-begin", "t001", "--owner-id", "owner-a")
+    begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "owner-a")
     assert begun.returncode == 0, begun.stderr
-    w = _worktree(git_repo, "t001")
-    task = w / "docs/tasks/t001_alpha/progress.md"
+    w = _worktree(git_repo, "t0001")
+    task = w / "docs/tasks/t0001_alpha/progress.md"
     task.write_text("\n".join(line for line in task.read_text().splitlines()
                               if not line.startswith("- specs_index: not_applicable:")) + "\n")
-    message = prepare_finish(w, "t001", "alpha")
-    result = finish_cli(w, "t001", "owner-a", message)
+    message = prepare_finish(w, "t0001", "alpha")
+    result = finish_cli(w, "t0001", "owner-a", message)
     assert result.returncode != 0 and "active spec" in result.stderr
-    assert not (w / "docs/archive/tasks/t001_alpha").exists()
+    assert not (w / "docs/archive/tasks/t0001_alpha").exists()
 
     def add_spec(root):
         (root / "docs/specs").mkdir()
         (root / "docs/specs/feature.md").write_text(
-            "---\nslug: feature\nstatus: active\ntasks: [t001]\n---\n\n# feature\n"
+            "---\nslug: feature\nstatus: active\ntasks: [t0001]\n---\n\n# feature\n"
         )
 
-    message = prepare_finish(w, "t001", "alpha", mutate=add_spec)
-    result = finish_cli(w, "t001", "owner-a", message)
+    message = prepare_finish(w, "t0001", "alpha", mutate=add_spec)
+    result = finish_cli(w, "t0001", "owner-a", message)
     assert result.returncode == 0, result.stderr
 
 

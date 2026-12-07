@@ -188,21 +188,30 @@ class RepoContext:
         return fm.get("worktree") or self.worktree_rel(fm["tid"])
 
 
-VALID_STATUSES = ("todo", "active", "done", "dropped")
+VALID_STATUSES = ("draft", "parked", "todo", "active", "done", "dropped")
 TERMINAL_STATUSES = ("done", "dropped")
+UNSCHEDULED_STATUSES = ("draft", "parked")
 # 活跃状态的前向顺序（todo → active）
 STATUS_ORDER = ("todo", "active")
-# rewind 的合法来源与目标（唯一来源）；done 不在表内：实现提交不可原子回退。
-REWIND_TARGETS = {"active": ("todo",), "dropped": ("todo",)}
-DEFAULT_REWIND = {source: targets[0] for source, targets in REWIND_TARGETS.items()}
+TASK_KINDS = ("entry", "bug")
+DEFAULT_TASK_KIND = "entry"
+DELIVERY_MODES = ("", "standard", "direct")
+VALID_DROP_RESOLUTIONS = ("obsolete", "duplicate", "combined", "rejected")
+DROP_RESOLUTIONS = ("",) + VALID_DROP_RESOLUTIONS
+# rewind 的合法来源与目标；done 不可回退；dropped 按是否含完整契约决定可否回 todo。
+REWIND_TARGETS = {"active": ("todo",), "dropped": ("draft", "todo")}
+DEFAULT_REWIND = {"active": "todo", "dropped": "draft"}
 REVIEW_LEVELS = ("full", "single")
 DEFAULT_REVIEW_LEVEL = "full"
 LEDGER_REPORT_STATUSES = ("done", "blocked", "failed")
 LEDGER_TERMINAL_STATUSES = ("completed", "failed", "stopped")
 LEDGER_FAIL_CLASSES = ("infra", "task", "contract")
+CANONICAL_4DIGIT_RE = r"(?:000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})"
 SLUG_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-TASK_BRANCH_RE = re.compile(r"^(t[0-9]+)_[a-z][a-z0-9_]*$")
-TID_RE = re.compile(r"^t([0-9]+)$")
+TASK_BRANCH_RE = re.compile(rf"^(t{CANONICAL_4DIGIT_RE})_[a-z][a-z0-9_]*$")
+TID_RE = re.compile(rf"^t({CANONICAL_4DIGIT_RE})$")
+DID_RE = re.compile(rf"^d({CANONICAL_4DIGIT_RE})$")
+PLACEHOLDER_ID_RE = re.compile(r"(?<![a-zA-Z0-9_])(?:[tsd]0000|AC-0000|f0000)(?![0-9])")
 HEADING_RE = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*$")
 H3_RE = re.compile(r"^ {0,3}###[ \t]+(.+?)[ \t]*$")
 LIST_ITEM_RE = re.compile(r"^ {0,3}-[ \t]+(.+)$")
@@ -261,6 +270,10 @@ SPEC_REQUIRED_HEADINGS = (
     (3, "依赖与约束"),
     (3, "Finalization 时更新的 blueprint"),
 )
+DRAFT_SPEC_REQUIRED_HEADINGS = (
+    (1, "Task spec"),
+    (2, "背景"),
+)
 SPEC_GUIDE_OPEN = "<!-- 规范（门禁必留，不得删除） -->"
 SPEC_GUIDE_CLOSE = "<!-- /规范 -->"
 PROGRESS_FILE = "progress.md"
@@ -302,9 +315,10 @@ def now_iso() -> str:
 
 
 FRONT_MATTER_KEYS = (
-    "tid", "slug", "title", "created_at", "created_at_source", "status", "branch", "worktree",
-    "review_level", "review_limit", "verify_limit", "diff_anchor", "spec_source_sha", "depends_on", "conflicts_with",
-    "note",
+    "tid", "slug", "title", "kind", "created_at", "created_at_source", "status",
+    "delivery_mode", "resolution", "branch", "worktree",
+    "review_level", "review_limit", "verify_limit", "diff_anchor", "spec_source_sha",
+    "depends_on", "conflicts_with", "note",
 )
 
 

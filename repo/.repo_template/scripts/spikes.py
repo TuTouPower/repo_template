@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """spikes.py - spike 目录的条目分配、状态流转与列举入口。
 
-一 spike 一目录：`docs/spikes/sNNN_{slug}/`，`report.md` 包含元数据 Front Matter；有实验代码
+一 spike 一目录：`docs/spikes/sNNNN_{slug}/`（四位定长 0001~9999），`report.md` 包含元数据 Front Matter；有实验代码
 自行加 `code/`。终生固定在 `docs/spikes/`，不再移动到 `docs/archive/spikes/`。
 
 用法：
@@ -28,6 +28,7 @@ from _id_scan import (
     IdScanError,
     _assert_no_symlink,
     allocate_dir,
+    canonical_entry_id,
     id_lock,
     parse_entry_dir_name,
 )
@@ -132,7 +133,7 @@ def cmd_list(args: argparse.Namespace) -> None:
                 fm, _ = parse_front_matter(report)
                 validate_spike_metadata(
                     fm,
-                    expected_sid=f"s{parse_entry_dir_name(PREFIX, path.name)[0]:03d}",
+                    expected_sid=canonical_entry_id(PREFIX, parse_entry_dir_name(PREFIX, path.name)[0]),
                     expected_slug=spike_dir_slug(path),
                 )
                 status = fm.get("status", "unknown")
@@ -232,7 +233,7 @@ def cmd_supersede(args: argparse.Namespace) -> None:
     try:
         _canonical_sid(successor_sid)
     except SpikeMetadataError:
-        sys.exit(f"错误: --by 参数格式应为 sNNN，收到 {successor_sid!r}")
+        sys.exit(f"错误: --by 参数格式应为四位 sNNNN（如 s0002），收到 {successor_sid!r}")
 
     if not args.reason or not args.reason.strip():
         sys.exit("错误: --reason 不能为空")
@@ -316,13 +317,13 @@ def main(argv: list[str] | None = None, *, repo: RepoContext | None = None) -> N
     list_parser.set_defaults(func=cmd_list)
 
     complete_parser = sub.add_parser("complete", help="闭环并标记 spike 为 completed")
-    complete_parser.add_argument("sid", help="spike sid（如 s001）")
+    complete_parser.add_argument("sid", help="spike sid（如 s0001）")
     complete_parser.add_argument("--write", action="store_true", help="落盘（默认 dry-run）")
     complete_parser.set_defaults(func=cmd_complete)
 
     supersede_parser = sub.add_parser("supersede", help="标记 spike 为 superseded 并指定有效后继")
-    supersede_parser.add_argument("sid", help="被替代的 spike sid（如 s001）")
-    supersede_parser.add_argument("--by", required=True, help="替代目标的 spike sid（如 s002）")
+    supersede_parser.add_argument("sid", help="被替代的 spike sid（如 s0001）")
+    supersede_parser.add_argument("--by", required=True, help="替代目标的 spike sid（如 s0002）")
     supersede_parser.add_argument("--reason", required=True, help="替代原因")
     supersede_parser.add_argument("--write", action="store_true", help="落盘（默认 dry-run）")
     supersede_parser.set_defaults(func=cmd_supersede)

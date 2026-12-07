@@ -6,7 +6,7 @@
 
 spec 正文已随本 prompt 注入（见「spec 契约区」「spec 上下文区」），无需再去读 `{spec_path}`。判覆盖前先核对上下文区的「有意不测」与「测试策略」。review_level：`{review_level}`。
 
-输出到 `{task_dir}/review_test.md`（仓库内相对路径 `{task_dir_rel}`），finding 前缀 `{tid}_test_fNNN`（从 f001 起，跨轮全局续编）。
+输出到 `{task_dir}/review_test.md`（仓库内相对路径 `{task_dir_rel}`），finding 前缀 `{tid}_test_fNNNN`（从 f0001 起，跨轮全局续编）。
 
 ## 评审维度
 
@@ -81,7 +81,7 @@ diff 无测试文件时：0 finding 合法，结论注明「本 task 无测试�
 
 ## Findings
 
-### {tid}_test_f001 - 标题
+### {tid}_test_f0001 - 标题
 
 - 严重度：critical / important / minor
 - 锚点：违反的 AC 编号，或「行为缺陷」+ 一句话失败场景
@@ -100,8 +100,8 @@ diff 无测试文件时：0 finding 合法，结论注明「本 task 无测试�
 
 ### AC 复验方式
 
-- AC-001：TICK-VALID，re_verified。一句话证据
-- AC-002：TICK-VOID，trust_prior。一句话原因（每条 AC 一行，格式与规则见「AC 复验披露」）
+- AC-0001：TICK-VALID，re_verified。一句话证据
+- AC-0002：TICK-VOID，trust_prior。一句话原因（每条 AC 一行，格式与规则见「AC 复验披露」）
 
 coverage = re_verified / 总 AC 数
 

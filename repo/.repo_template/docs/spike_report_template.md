@@ -31,9 +31,9 @@ status: "active"
 
 - 决定：{是 / 否}
 - 理由：{原因}
-- 后续 task：{采纳时填写 {tid}，如 t001；否则写“无”}
+- 后续 task：{采纳时填写 {tid}，如 t0000；否则写“无”}
 - 无需后续理由：{后续 task 为无时说明理由；有后续时写“不适用”}
 
 ## 关联 findings
 
-- {结论已抽取到的 dNNN；须指向现存 docs/findings 条目。}
+- {结论已抽取到的 dNNNN；须指向现存 docs/findings 条目。}

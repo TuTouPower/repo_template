@@ -72,7 +72,7 @@ def test_legacy_specs_preview_and_apply_without_separate_migration(env, capsys, 
 
 @pytest.mark.parametrize("text, diagnostic", [
     (VALID.replace("active", "invalid"), "status 只允许"),
-    (VALID.replace("[baseline]", "[t001, t001]"), "重复 token"),
+    (VALID.replace("[baseline]", "[t0001, t0001]"), "重复 token"),
     (VALID.replace("tasks: [baseline]", "tasks: [baseline]\nextra: forbidden"), "多余字段"),
     ("---\nslug: feature\nstatus: active\ntasks: [baseline]\n", "未闭合"),
     (VALID.replace("slug: feature", "slug: feature\nslug: feature"), "重复键"),
