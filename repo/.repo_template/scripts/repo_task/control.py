@@ -236,7 +236,15 @@ def _resolve_session_id(explicit: str | None) -> str:
         candidate = os.environ.get(key, "").strip()
         if candidate:
             return candidate
-    return _resolve_kimi_host_session()
+    try:
+        return _resolve_kimi_host_session()
+    except (*_STATUSLINE_ERRORS, RuntimeError) as error:
+        # 宿主会话发现是展示层副作用：失败不得掩盖已完成的 claim/收尾写入。
+        print(
+            f"WARNING: 宿主会话发现失败（{error}）；本次跳过状态行绑定",
+            file=sys.stderr,
+        )
+        return ""
 
 
 def _statusline_diagnostic(

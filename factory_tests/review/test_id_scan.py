@@ -19,6 +19,7 @@ SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from git_repo_support import get_controlled_git_env
+from git_repo_support import entity_schema_text
 from _id_scan import IdScanError, allocate, allocate_dir, scan_max_id
 import pending as pending_mod
 import findings as findings_mod
@@ -52,7 +53,7 @@ def _init_repo(tmp_path):
     (repo / "docs" / "pending").mkdir(parents=True)
     (repo / "docs" / "pending" / ".gitkeep").write_text("", encoding="utf-8")
     (repo / ".repo_template").mkdir(exist_ok=True)
-    (repo / ".repo_template/entity_schema.json").write_text('{"version": 1}\n', encoding="utf-8")
+    (repo / ".repo_template/entity_schema.json").write_text(entity_schema_text(), encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-m", "init")
     return repo

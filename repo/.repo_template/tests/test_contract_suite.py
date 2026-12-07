@@ -36,6 +36,8 @@ CONTRACT_MODULES = frozenset({
     "test_task_core_asset_guard.py",
     "test_tooling_guards.py",
     "test_format_exempt.py",
+    "test_entity_schema.py",
+    "test_findings.py",
 })
 
 

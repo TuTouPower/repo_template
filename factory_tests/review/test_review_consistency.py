@@ -7,6 +7,7 @@ from factory_paths import FACTORY_ROOT
 import pytest
 
 from git_repo_support import get_controlled_git_env, git_run
+from git_repo_support import entity_schema_text
 from git_repo_support import state_file
 from repo_task import commit_txn, statusline
 from repo_task.context import RepoContext, TaskDataError
@@ -36,7 +37,7 @@ def consumer(tmp_path, monkeypatch):
     git_run(root, "config", "user.email", "review@example.com")
     (root / ".gitignore").write_text(".scratch/\n")
     (root / ".repo_template").mkdir()
-    (root / ".repo_template/entity_schema.json").write_text('{"version": 1}\n')
+    (root / ".repo_template/entity_schema.json").write_text(entity_schema_text())
     git_run(root, "add", "-A")
     git_run(root, "commit", "-m", "initial")
     return root

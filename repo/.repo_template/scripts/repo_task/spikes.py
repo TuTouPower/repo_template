@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+from . import context as repo_ctx
 from .context import TaskDataError
 from .documents import parse_front_matter_text, parse_front_matter
 
@@ -12,7 +13,10 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(_[a-z0-9]+)*$")
 # 拒绝 s0001_x 这类「按编号 startswith 找不到」的非规范目录名。
 ENTRY_DIR_RE = re.compile(r"^s(0[0-9]{2}|[1-9][0-9]{2,})_[a-z0-9_]+$")
 VALID_STATUSES = frozenset({"active", "completed", "superseded"})
-ALLOWED_FRONT_MATTER_KEYS = frozenset({"sid", "slug", "status", "superseded_by", "reason"})
+ALLOWED_FRONT_MATTER_KEYS = frozenset({
+    "sid", "slug", "status", "created_at", "created_at_source",
+    "superseded_by", "reason",
+})
 
 
 class SpikeMetadataError(TaskDataError, ValueError):
@@ -74,10 +78,26 @@ def validate_spike_metadata(
             f"spike front matter 包含未知字段：{', '.join(sorted(unknown_keys))}"
         )
 
-    for k in ("sid", "slug", "status", "superseded_by", "reason"):
+    for k in (
+        "sid", "slug", "status", "created_at", "created_at_source",
+        "superseded_by", "reason",
+    ):
         v = fm.get(k)
         if v is not None and ("\n" in v or "\r" in v):
             raise SpikeMetadataError(f"spike {k} 严禁包含换行符：{v!r}")
+
+    created_at = fm.get("created_at")
+    if created_at:
+        try:
+            repo_ctx.validate_created_at(created_at)
+        except ValueError as error:
+            raise SpikeMetadataError(str(error)) from error
+    created_source = fm.get("created_at_source")
+    if created_source is not None and created_source not in repo_ctx.CREATED_AT_SOURCES:
+        raise SpikeMetadataError(
+            f"spike created_at_source 非法：{created_source!r}"
+            f"（期望 {sorted(repo_ctx.CREATED_AT_SOURCES)}）"
+        )
 
     sid = fm.get("sid")
     if not sid or not sid.strip():

@@ -21,6 +21,7 @@ import pytest
 
 SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS))
+from git_repo_support import entity_schema_text
 
 from template_sync import context as ctx
 from template_sync.entity_storage_migration import (
@@ -48,7 +49,7 @@ def _init_consumer(tmp_path: Path) -> Path:
     _git(root, "config", "user.email", "test@example.com")
     _git(root, "config", "user.name", "Tester")
     (root / ".repo_template").mkdir()
-    (root / ".repo_template/entity_schema.json").write_text('{"version": 1}\n', encoding="utf-8")
+    (root / ".repo_template/entity_schema.json").write_text(entity_schema_text(), encoding="utf-8")
     (root / "README.md").write_text("# Repo\n", encoding="utf-8")
     return root
 

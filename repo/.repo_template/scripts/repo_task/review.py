@@ -182,9 +182,18 @@ def _parse_dispositions(task_md: Path) -> dict[str, str]:
 
     lines = extract_h2_lines(read(task_md), "## Review 处置")
     round_seen: set[str] = set()
+    last_round: int | None = None
     index = 0
     while index < len(lines):
-        if ROUND_SECTION_HEADING_RE.match(lines[index]):
+        round_heading = ROUND_SECTION_HEADING_RE.match(lines[index])
+        if round_heading:
+            number = int(round_heading.group(1))
+            if last_round is not None and number <= last_round:
+                raise ReviewDataError(
+                    f"Review 处置轮次须严格递增：Round {number} 出现在 Round {last_round} 之后。"
+                    "重复或倒序轮次会让同一 finding 的最终状态无法判定"
+                )
+            last_round = number
             round_seen = set()
             index += 1
             continue

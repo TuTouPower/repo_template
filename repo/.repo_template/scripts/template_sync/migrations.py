@@ -14,6 +14,10 @@ from .entity_storage_migration import (
     entity_storage_migration_status,
     migrate_entity_storage,
 )
+from .entity_created_at_migration import (
+    entity_created_at_migration_status,
+    migrate_entity_created_at,
+)
 from .goal_snapshot_migration import goal_snapshot_migration_status, migrate_goal_snapshot
 from .hooks import migrate_retired_hooks, retired_hooks_status
 from .retired_docs_migration import migrate_retired_docs, retired_docs_migration_status
@@ -96,6 +100,7 @@ class Migration:
 
 _FINDINGS = {
     "entity-storage": entity_storage_migration_status, "state-root": state_root_migration_status,
+    "entity-created-at": entity_created_at_migration_status,
     "goal-snapshot": goal_snapshot_migration_status,
     "conventions": conventions_migration_status, "agents-zones": agents_zone_migration_status,
     "specs-layout": specs_migration_status, "reviews": reviews_migration_status,
@@ -104,6 +109,7 @@ _FINDINGS = {
 }
 _EXECUTORS = {
     "entity-storage": migrate_entity_storage, "state-root": migrate_state_root,
+    "entity-created-at": migrate_entity_created_at,
     "specs-layout": migrate_specs_layout, "reviews": migrate_reviews, "adr": migrate_adr,
     "retired-docs": migrate_retired_docs,
 }
@@ -120,6 +126,9 @@ MIGRATIONS = (
         "docs/tasks_index.json", "docs/archive/tasks_index.json",
         "docs/archive/tasks_audit.log", "docs/runtime", "docs/archive/handoff.md",
         "docs/handoff.md", "docs/specs_index.md",
+    )),
+    Migration("entity-created-at", (
+        "docs/tasks", "docs/pending", "docs/findings", "docs/spikes",
     )),
     Migration("state-root", ("docs/runtime", ".repo_template/sync_state.json", ".scratch/statusline_workdir.jsonl",
                              ".scratch/repo_sync_rollback", ".scratch/task_graph_transaction"),

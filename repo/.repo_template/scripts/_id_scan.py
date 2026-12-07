@@ -42,7 +42,7 @@ from pathlib import Path, PurePosixPath
 
 from repo_task.locks import TASK_ID_LOCK_NAME, git_common_lock
 from repo_task.context import TaskDataError
-from repo_task.entity_schema import SCHEMA_PATH, current_schema, validate_schema
+from repo_task.entity_schema import SCHEMA_PATH, classify_schema, current_schema
 from repo_task.git_ops import controlled_git_env, is_git_redirect_var
 
 LOCK_NAME = TASK_ID_LOCK_NAME
@@ -486,10 +486,9 @@ def branch_uses_current_schema(repo_root: Path, ref: str) -> bool:
     except ValueError as error:
         raise IdScanError(f"{ref}:{SCHEMA_PATH} 损坏：{error}") from error
     try:
-        validate_schema(data, source=f"{ref}:{SCHEMA_PATH}")
+        return classify_schema(data, source=f"{ref}:{SCHEMA_PATH}")
     except TaskDataError as error:
         raise IdScanError(str(error)) from error
-    return True
 
 
 def validate_merge_sources(repo_root: Path) -> bool:

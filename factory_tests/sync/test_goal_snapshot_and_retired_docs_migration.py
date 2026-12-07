@@ -10,6 +10,7 @@ import pytest
 
 from factory_paths import FACTORY_ROOT
 from git_repo_support import install_fake_md_kx, state_file
+from git_repo_support import entity_schema_text
 from migration_support import exercise_migrations, findings
 from repo_task.context import common_state_dir
 from repo_task.documents import parse_front_matter, write_front_matter
@@ -46,7 +47,7 @@ def _write_task(repo: Path, tid: str, slug: str, *, status: str = "todo", depend
 def _init_contract_ready_consumer(env_dict: dict) -> Path:
     consumer = env_dict["consumer"]
     (consumer / ".repo_template/entity_schema.json").parent.mkdir(parents=True, exist_ok=True)
-    (consumer / ".repo_template/entity_schema.json").write_text('{"version": 1}\n', encoding="utf-8")
+    (consumer / ".repo_template/entity_schema.json").write_text(entity_schema_text(), encoding="utf-8")
     testing = consumer / "docs/blueprint/testing.md"
     testing.parent.mkdir(parents=True, exist_ok=True)
     testing.write_text(

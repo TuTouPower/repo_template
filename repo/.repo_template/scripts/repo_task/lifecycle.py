@@ -45,13 +45,17 @@ def cmd_add(args):
 
     # 取号 + 建目录持统一 ID 锁（剥离宿主 GIT_* 重定向），与四类取号互斥（RT-009）
     try:
-        from _id_scan import IdScanError, id_lock, scan_max_id
+        from _id_scan import IdScanError, id_lock, require_current_schema, scan_max_id
     except ImportError:
         scripts_dir = str(Path(__file__).resolve().parent.parent)
         if scripts_dir not in sys.path:
             sys.path.insert(0, scripts_dir)
-        from _id_scan import IdScanError, id_lock, scan_max_id
+        from _id_scan import IdScanError, id_lock, require_current_schema, scan_max_id
     with id_lock(repo.root):
+        try:
+            require_current_schema(repo.root)
+        except IdScanError as error:
+            sys.exit(str(error))
         tasks = scan_tasks(repo=repo)
         for t in tasks:
             if t["slug"] == args.slug:
@@ -73,6 +77,7 @@ def cmd_add(args):
             "tid": tid,
             "slug": args.slug,
             "title": args.title.strip(),
+            "created_at": ctx.now_iso(),
             "status": "todo",
             "branch": "",
             "worktree": "",

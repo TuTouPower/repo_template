@@ -17,6 +17,7 @@ import pytest
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
+from git_repo_support import entity_schema_text
 
 from template_sync import context as ctx
 from template_sync.agents_merge import _apply_agents_sectioned, agents_section_status
@@ -390,7 +391,7 @@ def test_workflow_migration_upgrades_legacy_backlog_status_and_preflight_passes(
     consumer = env['consumer']
     _install_current_workflow_templates(env['src'])
     current_spec, current_task = _install_current_workflow_templates(consumer)
-    (consumer / '.repo_template/entity_schema.json').write_text('{"version": 1}\n', encoding='utf-8')
+    (consumer / '.repo_template/entity_schema.json').write_text(entity_schema_text(), encoding='utf-8')
     task_dir = consumer / 'docs/tasks/t001_legacy'
     task_dir.mkdir(parents=True)
     (task_dir / 'task.md').write_text(current_spec, encoding='utf-8')

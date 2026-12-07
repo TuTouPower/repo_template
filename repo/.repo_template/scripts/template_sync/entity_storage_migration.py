@@ -40,6 +40,7 @@ from repo_task.context import (
     RepoContext,
     PROGRESS_FILE,
     TaskDataError,
+    validate_created_at,
 )
 from repo_task.documents import (
     atomic_write_text,
@@ -47,7 +48,7 @@ from repo_task.documents import (
     parse_front_matter_text,
 )
 from repo_task.store import task_record, scan_tasks
-from repo_task.entity_schema import SCHEMA_PATH, SCHEMA_VERSION, current_schema
+from repo_task.entity_schema import SCHEMA_PATH, current_schema, schema_document
 from repo_task.spikes import (
     ENTRY_DIR_RE as SPIKE_DIR_RE,
     validate_spike_metadata,
@@ -94,6 +95,43 @@ def _render_front_matter(fm: dict, body: str) -> str:
     """
     clean = body.lstrip("\r\n").rstrip()
     return dump_front_matter(fm) + "\n" + (clean + "\n" if clean else "")
+
+
+def _render_finding_identity(text: str, did: str, slug: str, *, source_label: str) -> str:
+    """改号后同步 finding front matter 的 did/slug，正文与创建时间字段保持不变。"""
+    fm, body = parse_front_matter_text(text, source=source_label)
+    fm["did"] = did
+    fm["slug"] = slug
+    order = ("did", "slug", "created_at", "created_at_source")
+    lines = ["---"]
+    for key in order:
+        if key in fm:
+            lines.append(f"{key}: {json.dumps(str(fm[key]), ensure_ascii=False)}")
+    for key in fm:
+        if key not in order:
+            lines.append(f"{key}: {json.dumps(str(fm[key]), ensure_ascii=False)}")
+    lines.append("---")
+    clean = body.lstrip("\r\n").rstrip()
+    return "\n".join(lines) + "\n\n" + (clean + "\n" if clean else "")
+
+
+def _validate_finding_fm(text: str, did: str, slug: str, *, source_label: str) -> None:
+    """已有 front matter 的 finding 必须身份一致、时间合法；缺时间交给回填迁移。"""
+    if not text.startswith("---"):
+        return
+    fm, _ = parse_front_matter_text(text, source=source_label)
+    for key, expected in (("did", did), ("slug", slug)):
+        value = fm.get(key)
+        if value is not None and value != expected:
+            raise MigrationError(
+                f"{source_label}: finding {key} 声明 {value!r} 与文件名身份 {expected!r} 不一致"
+            )
+    created = fm.get("created_at")
+    if created:
+        try:
+            validate_created_at(str(created))
+        except ValueError as error:
+            raise MigrationError(f"{source_label}: {error}") from error
 
 
 def _validate_spike_fm(fm: dict, sid: str, slug: str, rep: Path, sync: ctx.SyncContext) -> None:
@@ -236,9 +274,13 @@ def validate_current_entities(
                     )
                     validate_pending_front_matter(fm, filename=name, source=sync.rel(path))
                 else:
+                    finding_text = path.read_text(encoding="utf-8")
                     validate_and_rewrite_h1(
-                        path.read_text(encoding="utf-8"), "d", eid, eid,
+                        finding_text, "d", eid, eid,
                         source_label=sync.rel(path),
+                    )
+                    _validate_finding_fm(
+                        finding_text, eid, parsed[1], source_label=sync.rel(path)
                     )
 
         seen_spikes: set[str] = set()
@@ -438,6 +480,9 @@ def _parse_legacy_pending_content(
         "slug": slug,
         "status": status,
     }
+    for key in ("created_at", "created_at_source"):
+        if fm.get(key):
+            result_fm[key] = fm[key]
     if status == "parked":
         if not reason or not str(reason).strip():
             raise MigrationError(f"{source_label}: 暂搁条目缺少暂搁依据 (reason)")
@@ -881,6 +926,10 @@ def build_migration_plan(
                     text = validate_and_rewrite_h1(
                         data["text"], "d", dec.orig_id, dec.final_id, source_label=cand.identity_key
                     )
+                    if dec.renumbered and text.startswith("---"):
+                        text = _render_finding_identity(
+                            text, dec.final_id, cand.slug, source_label=cand.identity_key
+                        )
                 findings_plan.append(FindingItem(
                     dec.orig_id, dec.final_id, cand.slug,
                     consumer / "docs/findings.md" if from_ledger else data["path"],
@@ -1234,7 +1283,10 @@ def migrate_entity_storage(sync: ctx.SyncContext, *, write: bool = False) -> lis
 
     # 10. 严格目标验收 + 建立 schema + 轻量收敛确认（不重建完整计划）
     _assert_converged(consumer, sync)
-    atomic_write_text(consumer / SCHEMA_PATH, json.dumps({"version": SCHEMA_VERSION}) + "\n")
+    atomic_write_text(
+        consumer / SCHEMA_PATH,
+        json.dumps(schema_document(), ensure_ascii=False, indent=2) + "\n",
+    )
     return reports
 
 

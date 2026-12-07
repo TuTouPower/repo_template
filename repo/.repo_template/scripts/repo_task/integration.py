@@ -839,7 +839,7 @@ def _is_pure_todo_to_done_member_conflict(
         return False
     if any(
         head_fm.get(key, "") != branch_fm.get(key, "")
-        for key in ("tid", "slug", "title", "depends_on", "conflicts_with")
+        for key in ("tid", "slug", "title", "created_at", "depends_on", "conflicts_with")
     ):
         return False
 

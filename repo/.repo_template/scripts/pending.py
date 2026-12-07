@@ -53,6 +53,7 @@ from _id_scan import (
     SLUG_RE,
 )
 from md_format import MdFormatError, format_file
+from repo_task import context as repo_ctx
 from repo_task.documents import atomic_write_text, parse_front_matter_text
 
 PREFIX = "p"
@@ -65,7 +66,10 @@ PARKED_RE = re.compile(r"^[ \t]*-[ \t]*暂搁[ \t]*[:：].*$")
 SCRATCH_REF_RE = re.compile(r"\.scratch/[^\s`'\"<>()\[\]{}，。；：、！？]+")
 _SCRATCH_TRAILING = ".,;:!?，。；：、！？'\"`)]}>"
 
-ALLOWED_FM_KEYS = frozenset({"pid", "slug", "status", "resolution", "reason", "fix_ref"})
+ALLOWED_FM_KEYS = frozenset({
+    "pid", "slug", "status", "created_at", "created_at_source",
+    "resolution", "reason", "fix_ref",
+})
 VALID_STATUSES = frozenset({"todo", "parked", "closed"})
 VALID_RESOLUTIONS = frozenset({"resolved", "transferred", "obsolete", "duplicate"})
 # 状态机唯一合法性来源：正常流转与终态纠正分开建模。
@@ -75,6 +79,7 @@ CORRECTION_TRANSITIONS = frozenset({("closed", "todo"), ("closed", "parked")})
 ENTRY_TEMPLATE = """---
 pid: "{id}"
 slug: "{slug}"
+created_at: "{created_at}"
 status: "todo"
 ---
 # {id} {title}
@@ -87,6 +92,7 @@ status: "todo"
 BUG_TEMPLATE = """---
 pid: "{id}"
 slug: "{slug}"
+created_at: "{created_at}"
 status: "todo"
 ---
 # {id} {title}
@@ -169,6 +175,19 @@ def validate_pending_front_matter(
         if slug != fn_slug:
             raise IdScanError(f"{src_prefix}元数据 slug ({slug}) 与文件名 slug ({fn_slug}) 不一致")
 
+    created_at = fm.get("created_at")
+    if created_at:
+        try:
+            repo_ctx.validate_created_at(str(created_at))
+        except ValueError as error:
+            raise IdScanError(f"{src_prefix}{error}") from error
+    created_source = fm.get("created_at_source")
+    if created_source is not None and created_source not in repo_ctx.CREATED_AT_SOURCES:
+        raise IdScanError(
+            f"{src_prefix}created_at_source 非法：{created_source!r}"
+            f"（期望 {sorted(repo_ctx.CREATED_AT_SOURCES)}）"
+        )
+
     status = fm.get("status")
     if status not in VALID_STATUSES:
         raise IdScanError(f"{src_prefix}status 非法：{status!r}（期望 {sorted(VALID_STATUSES)}）")
@@ -205,8 +224,20 @@ def validate_pending_front_matter(
             raise IdScanError(f"{src_prefix}status=closed 时必须提供非空 reason 说明闭环依据")
 
 
+def _identity_fields(fm: dict[str, str]) -> dict[str, str]:
+    """状态流转只重建可变字段；创建时间与实体身份保持原值。"""
+    return {
+        key: fm[key]
+        for key in ("pid", "slug", "created_at", "created_at_source")
+        if key in fm
+    }
+
+
 def dump_pending_front_matter(fm: dict[str, str]) -> str:
-    key_order = ["pid", "slug", "status", "resolution", "reason", "fix_ref"]
+    key_order = [
+        "pid", "slug", "created_at", "created_at_source",
+        "status", "resolution", "reason", "fix_ref",
+    ]
     lines = ["---"]
     for key in key_order:
         if key in fm and fm[key] is not None:
@@ -359,7 +390,9 @@ def cmd_new(args: argparse.Namespace) -> None:
 
     title = args.title or "{一句话简述}"
     template = BUG_TEMPLATE if args.kind == "bug" else ENTRY_TEMPLATE
-    body = template.replace("{title}", title)
+    body = template.replace("{title}", title).replace(
+        "{created_at}", repo_ctx.now_iso()
+    )
     try:
         path = allocate(
             repo.root,
@@ -515,8 +548,7 @@ def cmd_park(args: argparse.Namespace) -> None:
             },
         )
         new_fm = {
-            "pid": fm["pid"],
-            "slug": fm["slug"],
+            **_identity_fields(fm),
             "status": "parked",
             "reason": reason,
         }
@@ -542,8 +574,7 @@ def cmd_revive(args: argparse.Namespace) -> None:
             },
         )
         new_fm = {
-            "pid": fm["pid"],
-            "slug": fm["slug"],
+            **_identity_fields(fm),
             "status": "todo",
         }
         new_body = set_field_text(body, HANDLE_RE, "- 处理：未开")
@@ -581,8 +612,7 @@ def cmd_close(args: argparse.Namespace) -> None:
             },
         )
         new_fm = {
-            "pid": fm["pid"],
-            "slug": fm["slug"],
+            **_identity_fields(fm),
             "status": "closed",
             "resolution": resolution,
             "reason": reason,
@@ -612,13 +642,20 @@ def cmd_reopen(args: argparse.Namespace) -> None:
                 f"p{number:03d} 当前在 {current}；reopen 只允许 closed → todo/parked"
             )
         new_fm = {
-            "pid": fm["pid"],
-            "slug": fm["slug"],
+            **_identity_fields(fm),
             "status": target,
         }
         if target == "parked":
             new_fm["reason"] = reason
-        new_body = append_history(body, f"状态纠正：closed → {target}；原因：{reason}")
+        new_body = body
+        closed_record = "；".join(
+            f"{key}={fm[key]}"
+            for key in ("resolution", "reason", "fix_ref")
+            if fm.get(key)
+        )
+        if closed_record:
+            new_body = append_history(new_body, f"原闭环：{closed_record}")
+        new_body = append_history(new_body, f"状态纠正：closed → {target}；原因：{reason}")
         if target == "parked":
             new_body = append_history(new_body, f"暂搁：{reason}")
         plan.append((number, path, new_fm, new_body, expected_sha, current))

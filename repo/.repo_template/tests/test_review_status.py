@@ -1078,3 +1078,31 @@ def test_review_parse_front_matter_raises_on_missing_or_corrupt_file(tmp_path):
     bad.write_text("---\ntid: t001\ntid: t001\n---\n", encoding="utf-8")
     with pytest.raises(ReviewDataError, match="front matter 重复键"):
         parse_front_matter(bad)
+
+
+def test_disposition_stats_rejects_duplicate_round_heading(tmp_path):
+    p = tmp_path / "task.md"
+    p.write_text(
+        "---\ntid: t001\n---\n\n## Review 处置\n\n"
+        "### Round 1 (2026-12-01T10:00:00+08:00)\n\n"
+        "| finding_id | status |\n|---|---|\n| t001_code_f001 | 已修 |\n\n"
+        "### Round 1 (2026-12-01T11:00:00+08:00)\n\n"
+        "| finding_id | status |\n|---|---|\n| t001_code_f001 | 撤回 |\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ReviewDataError, match="严格递增"):
+        disposition_stats(p)
+
+
+def test_disposition_stats_rejects_out_of_order_rounds(tmp_path):
+    p = tmp_path / "task.md"
+    p.write_text(
+        "---\ntid: t001\n---\n\n## Review 处置\n\n"
+        "### Round 2 (2026-12-02T10:00:00+08:00)\n\n"
+        "| finding_id | status |\n|---|---|\n| t001_code_f001 | 已修 |\n\n"
+        "### Round 1 (2026-12-01T10:00:00+08:00)\n\n"
+        "| finding_id | status |\n|---|---|\n| t001_code_f002 | 已修 |\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ReviewDataError, match="严格递增"):
+        disposition_stats(p)

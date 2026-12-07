@@ -37,6 +37,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -460,14 +461,14 @@ def _entry_identity(path: Path, *, include_bytes: bool) -> list:
         st = path.lstat()
     except OSError as error:
         return ["missing", str(error)]
-    if path.is_symlink():
+    if stat.S_ISLNK(st.st_mode):
         return ["symlink", os.fsdecode(os.fsencode(os.readlink(path)))]
-    if path.is_file():
+    if stat.S_ISREG(st.st_mode):
         info: list = ["file", st.st_mode & 0o7777, st.st_size, st.st_mtime_ns]
         if include_bytes:
             info.append(_file_sha256(path))
         return info
-    if path.is_dir():
+    if stat.S_ISDIR(st.st_mode):
         children: list = []
         for walk_root, dirs, files in os.walk(path, topdown=True, followlinks=False):
             dirs.sort()
@@ -481,17 +482,23 @@ def _entry_identity(path: Path, *, include_bytes: bool) -> list:
                 except OSError as error:
                     children.append([rel_child, "missing", str(error)])
                     continue
-                if child.is_symlink():
+                if stat.S_ISLNK(cst.st_mode):
                     children.append([rel_child, "symlink", os.fsdecode(os.fsencode(os.readlink(child)))])
-                elif child.is_dir():
+                elif stat.S_ISDIR(cst.st_mode):
                     children.append([rel_child, "dir", cst.st_mode & 0o7777])
-                else:
+                elif stat.S_ISREG(cst.st_mode):
                     entry: list = [rel_child, "file", cst.st_mode & 0o7777, cst.st_size, cst.st_mtime_ns]
                     if include_bytes:
                         entry.append(_file_sha256(child))
                     children.append(entry)
+                else:
+                    # FIFO / socket / device：只记录类型与元数据，绝不 open，避免阻塞扫描。
+                    children.append([
+                        rel_child, "special", cst.st_mode & 0o7777,
+                        cst.st_rdev, cst.st_size, cst.st_mtime_ns,
+                    ])
         return ["dir", st.st_mode & 0o7777, children]
-    return ["other", st.st_mode]
+    return ["other", st.st_mode & 0o7777, st.st_rdev]
 
 
 def compute_plan_token(
@@ -508,7 +515,7 @@ def compute_plan_token(
                 "category": hit["category"],
                 "kind": hit["kind"],
                 "identity": _entry_identity(
-                    repo / hit["path"], include_bytes=(hit["category"] != "node")
+                    repo / hit["path"], include_bytes=True
                 ),
             }
             for hit in result.hits

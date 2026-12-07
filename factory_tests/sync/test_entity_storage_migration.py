@@ -42,6 +42,7 @@ SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from git_repo_support import state_file
+from git_repo_support import entity_schema_text
 
 from repo_task.context import RepoContext, TaskDataError
 from repo_task.documents import parse_front_matter_text
@@ -486,7 +487,7 @@ def test_entity_storage_migration_status_reports_flat_active_spike_without_front
     """R04：扁平布局的 active spike 完全没有 Front Matter 时，status 必须报待迁移。"""
     schema = repo / ".repo_template/entity_schema.json"
     schema.parent.mkdir(parents=True)
-    schema.write_text('{"version": 1}\n', encoding="utf-8")
+    schema.write_text(entity_schema_text(), encoding="utf-8")
 
     report = repo / "docs/spikes/s001_network/report.md"
     report.parent.mkdir(parents=True)

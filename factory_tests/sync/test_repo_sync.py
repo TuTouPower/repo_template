@@ -82,6 +82,7 @@ def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
 
 
 from git_repo_support import copy_seed_repo, state_file as repo_state_file, state_dir as repo_state_dir
+from git_repo_support import entity_schema_text
 
 
 @pytest.fixture
@@ -111,7 +112,7 @@ def env(tmp_path: Path, sync_source_seed: Path) -> dict:
     }, indent=2))
 
     (consumer / ".repo_template").mkdir(parents=True, exist_ok=True)
-    (consumer / ".repo_template/entity_schema.json").write_text('{"version": 1}\n')
+    (consumer / ".repo_template/entity_schema.json").write_text(entity_schema_text())
     _commit_consumer_baseline(consumer)
     sync = ctx.SyncContext.for_consumer(consumer)
     return {"src": src, "consumer": consumer, "head": head, "state_file": state_file, "sync": sync}

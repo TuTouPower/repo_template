@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -276,9 +276,33 @@ IMPLEMENTATION_NOTE_GUIDANCE = (
     "创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。",
 )
 TZ_CN = timezone(timedelta(hours=8))
+# 实体 created_at 的唯一格式：带偏移的 ISO 8601（秒级）。
+CREATED_AT_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
+)
+# 回填来源标记；新实体不写该字段（缺省即创建命令写入的权威时间）。
+CREATED_AT_SOURCES = frozenset({"git-backfill", "fs-mtime", "ledger-backfill"})
+
+
+def validate_created_at(value: str) -> None:
+    """校验带时区 ISO 8601 且日期/偏移实际存在；失败抛 ValueError。"""
+    if not isinstance(value, str) or not CREATED_AT_RE.fullmatch(value):
+        raise ValueError(f"created_at 须为带时区的 ISO 8601：{value!r}")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ValueError(f"created_at 不是合法时间：{value!r}") from error
+    if parsed.tzinfo is None:
+        raise ValueError(f"created_at 缺少时区：{value!r}")
+
+
+def now_iso() -> str:
+    """当前时间，带 +08:00 偏移的 ISO 8601；实体 created_at 的唯一取值来源。"""
+    return datetime.now(TZ_CN).isoformat(timespec="seconds")
+
 
 FRONT_MATTER_KEYS = (
-    "tid", "slug", "title", "status", "branch", "worktree",
+    "tid", "slug", "title", "created_at", "created_at_source", "status", "branch", "worktree",
     "review_level", "review_limit", "verify_limit", "diff_anchor", "spec_source_sha", "depends_on", "conflicts_with",
     "note",
 )

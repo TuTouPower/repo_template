@@ -12,6 +12,7 @@ import pytest
 
 SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS))
+from git_repo_support import entity_schema_text
 
 from _id_scan import IdScanError, scan_occupied_max_ids, validate_snapshot_ids
 from repo_task.context import RepoContext
@@ -40,7 +41,7 @@ def _init_consumer(tmp_path: Path) -> Path:
     _git(root, "config", "user.name", "t")
     _git(root, "config", "commit.gpgsign", "false")
     (root / ".repo_template").mkdir()
-    (root / ".repo_template/entity_schema.json").write_text('{"version": 1}\n', encoding="utf-8")
+    (root / ".repo_template/entity_schema.json").write_text(entity_schema_text(), encoding="utf-8")
     for d in ("docs/findings", "docs/pending", "docs/spikes"):
         (root / d).mkdir(parents=True)
     (root / ".gitignore").write_text(".scratch/\n", encoding="utf-8")

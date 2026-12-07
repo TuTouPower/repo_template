@@ -14,6 +14,7 @@ from git_repo_support import (
     git_run,
     install_fake_md_kx,
 )
+from git_repo_support import entity_schema_text
 from repo_task.specs import render_spec_text
 from template_sync import context as sync_context
 from template_sync.specs_migration import migrate_specs_layout
@@ -36,7 +37,7 @@ def review_repo(tmp_path: Path) -> Path:
     git_run(root, "config", "user.email", "test@example.com")
     git_run(root, "config", "user.name", "test")
     (root / ".repo_template").mkdir()
-    (root / ".repo_template/entity_schema.json").write_text('{"version": 1}\n', encoding="utf-8")
+    (root / ".repo_template/entity_schema.json").write_text(entity_schema_text(), encoding="utf-8")
     (root / "seed.txt").write_text("seed\n", encoding="utf-8")
     for day in range(1, 6):
         _write_review_dir(root, day)

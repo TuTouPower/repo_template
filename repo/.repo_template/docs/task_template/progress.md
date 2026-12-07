@@ -2,6 +2,7 @@
 tid: t000
 slug: example_slug
 title: "示例 task 标题"
+created_at: ""
 status: todo
 branch: ""
 worktree: ""

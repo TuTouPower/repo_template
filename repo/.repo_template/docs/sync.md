@@ -16,7 +16,7 @@
 python3 "$product/.repo_template/scripts/repo_sync.py" --consumer "$consumer" --source "$source" --checkout "$checkout" apply --expected-commit "$commit"
 ```
 
-一次同步只开一个 `FileTransaction`，覆盖全部待迁移路径、模板同步路径与 common 状态文件。顺序固定为 `legacy-state → workflow-schema → entity-storage → state-root → goal-snapshot → conventions → agents-zones → specs-layout → reviews → adr → retired-hooks → retired-docs`，随后同步模板、格式化本次变更 Markdown、校验迁移收敛、spec 与实体契约、项目验证策略和模板契约测试。任一步失败整体回滚，不保留已完成迁移。`entity-storage` 统一负责旧总账拆分、旧目录收敛、当前实体清单、重复编号一次性改号消除与精确路径引用更新；不再设独立 `pending-ledger` / `findings-ledger` 阶段，`status` / `plan` / `apply` 共用同一只读迁移计划。同步先持控制面锁、再持公共 ID 锁，ID 锁覆盖占用扫描、计划确定、备份、写盘、校验与回滚整轮 apply。
+一次同步只开一个 `FileTransaction`，覆盖全部待迁移路径、模板同步路径与 common 状态文件。顺序固定为 `legacy-state → workflow-schema → entity-storage → entity-created-at → state-root → goal-snapshot → conventions → agents-zones → specs-layout → reviews → adr → retired-hooks → retired-docs`，随后同步模板、格式化本次变更 Markdown、校验迁移收敛、spec 与实体契约、项目验证策略和模板契约测试。任一步失败整体回滚，不保留已完成迁移。`entity-storage` 统一负责旧总账拆分、旧目录收敛、当前实体清单、重复编号一次性改号消除与精确路径引用更新；不再设独立 `pending-ledger` / `findings-ledger` 阶段，`status` / `plan` / `apply` 共用同一只读迁移计划。同步先持控制面锁、再持公共 ID 锁，ID 锁覆盖占用扫描、计划确定、备份、写盘、校验与回滚整轮 apply。
 
 开始前工作区与暂存区必须完全干净，未跟踪文件也须处理，忽略文件除外；来源 clean 且 SHA 与 plan 一致，无登记 worktree、无未结束同步或图事务，md_kx 可用。数据阻断项只报告与给出修复方案；用户批准后修复，修复单独批准并提交，再同步。迁移不从旧 state 推断来源，始终使用本轮固定来源。
 
@@ -48,9 +48,24 @@ python3 "$product/.repo_template/scripts/repo_sync.py" --consumer "$consumer" --
 
 旧目录 `docs/archive/tasks`、`docs/archive/spikes`、`docs/archive/pending`、`docs/pending/todo`、`docs/pending/parked` 中，顶层非规范实体项均在本次事务内删除，不作为数据阻断项。规范实体仅指 tasks/spikes 中名称匹配当前规范的真实目录，或 pending 中匹配 `pNNN_slug.md` 的普通文件。其余文件、目录、软链、隐藏项与命名不合规的形似实体项均删除；每项单列路径与类型，目录附内部全部文件路径，必须报告给用户。规范实体内部 front matter 非法、编号冲突等仍阻断。拒绝同步时整体回滚，恢复删除项原始字节与软链。
 
+## entity-created-at 创建时间回填
+
+`entity-created-at` 紧跟 `entity-storage`，为存量 task / pending / spike / finding 回填 `created_at`（带时区的 ISO 8601）。来源按实体身份归并全部历史路径的首次加入提交，写 `created_at_source: git-backfill`；旧总账拆出的实体取总账首提交，写 `ledger-backfill`；仅完全无历史、未提交的实体才回退 mtime，写 `fs-mtime`。Git 查询失败直接阻断，不降级伪造时间。finding 首次引入 front matter（`did` / `slug` / `created_at`），正文与既有 H1 保持不变。已有字段校验实际日期与时区，空值原位补齐，不重复追加键；非法时间或损坏 front matter 立即阻断。`status` / `plan` 只读计数，`apply` 才写盘，备份与回滚复用同一 `FileTransaction`。新实体由创建命令直接写字段，不写来源标记。
+
 ## 其它内置迁移
 
 workflow 将 `spec.md` + `task.md` 或 `task.md` + `note.md` 转为 `task.md` + `progress.md`，保留实施记录与 review 处置，更新模板规范块、旧 `status: blocked` / `status: backlog` 与轮次上限字段。`note.md` 与 `progress.md` 并存时阻断，不猜测合并。预检按转换后的 progress 验证实体，避免依赖顺序误报。
+
+task 初始状态 `backlog` 更名为 `todo` 属破坏性接口变更，迁移只改数据；消费仓自有脚本、看板与 hook 须同步替换：
+
+|旧接口 / 输出|新接口 / 输出|
+|---|---|
+|`task.py merge-backlog`|`task.py merge-todo`|
+|`preflight --allow-backlog`|`preflight --allow-todo`|
+|`rewind --to backlog`|`rewind --to todo`|
+|计划 / 看板 JSON 分类 `backlog`|`todo`|
+
+旧参数与旧分类值不再接受，升级后须一次性替换调用点。
 
 `agents-zones` 按历史模板基线拆分 AGENTS；`specs-layout` 把 archive specs 迁回 `docs/specs`、补 front matter 并删除 `docs/specs_index.md`，预检全部 slug、front matter 与目标冲突；`reviews` 合并 archive 后只保留最近 5 个，超额目录一律删除（含 `_meta/`、被引用或忽略附件），在 plan 与执行报告逐目录展示。
 

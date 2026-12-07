@@ -13,6 +13,7 @@
 10. 旧命令与旧状态移除（archive、rename、--state archived 被拒绝）
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -29,10 +30,20 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from _id_scan import IdScanError, scan_max_id
 import pending as pending_mod
 from functools import partial
-from repo_task.context import RepoContext
+from repo_task.context import CREATED_AT_RE, RepoContext
 from repo_task.documents import atomic_write_text
+from repo_task.entity_schema import schema_document
 
 pytestmark = pytest.mark.contract
+
+
+def _strip_created(fm: dict) -> dict:
+    """断言创建时间合法且为创建命令写入（无回填来源标记），返回其余字段。"""
+    created = fm.pop("created_at")
+    assert CREATED_AT_RE.fullmatch(created)
+    assert created.endswith("+08:00")
+    assert "created_at_source" not in fm
+    return fm
 
 
 @pytest.fixture
@@ -41,7 +52,9 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (r / "docs" / "pending").mkdir(parents=True)
     (r / "docs" / "pending" / ".gitkeep").write_text("", encoding="utf-8")
     (r / ".repo_template").mkdir(exist_ok=True)
-    (r / ".repo_template/entity_schema.json").write_text('{"version": 1}\n')
+    (r / ".repo_template/entity_schema.json").write_text(
+        json.dumps(schema_document(), ensure_ascii=False) + "\n"
+    )
     _git(r, "add", "-A")
     _git(r, "commit", "-m", "init")
 
@@ -58,7 +71,7 @@ def test_pending_new_creates_canonical_path_and_todo_state(repo: Path, capsys: p
     assert path.is_file()
 
     fm, body = pending_mod.parse_pending_file(path, repo=RepoContext.for_root(repo))
-    assert fm == {
+    assert _strip_created(fm) == {
         "pid": "p001",
         "slug": "demo_task",
         "status": "todo",
@@ -114,7 +127,7 @@ def test_park_then_revive_round_trip(repo: Path) -> None:
     pending_mod.main(["park", "p001", "--reason", "2026-11-08 等外部依赖", "--write"])
     assert path.is_file()
     fm, body = pending_mod.parse_pending_file(path, repo=RepoContext.for_root(repo))
-    assert fm == {
+    assert _strip_created(fm) == {
         "pid": "p001",
         "slug": "demo",
         "status": "parked",
@@ -129,7 +142,7 @@ def test_park_then_revive_round_trip(repo: Path) -> None:
     pending_mod.main(["revive", "p001", "--write"])
     assert path.is_file()
     fm, body = pending_mod.parse_pending_file(path, repo=RepoContext.for_root(repo))
-    assert fm == {
+    assert _strip_created(fm) == {
         "pid": "p001",
         "slug": "demo",
         "status": "todo",
@@ -178,7 +191,7 @@ def test_close_direct_from_todo(repo: Path) -> None:
 
     assert path.is_file()
     fm, body = pending_mod.parse_pending_file(path, repo=RepoContext.for_root(repo))
-    assert fm == {
+    assert _strip_created(fm) == {
         "pid": "p001",
         "slug": "demo",
         "status": "closed",
@@ -240,7 +253,7 @@ def test_reopen_corrects_closed_to_todo(repo: Path) -> None:
     fm, body = pending_mod.parse_pending_file(
         repo / "docs/pending/p001_demo.md", repo=RepoContext.for_root(repo)
     )
-    assert fm == {"pid": "p001", "slug": "demo", "status": "todo"}
+    assert _strip_created(fm) == {"pid": "p001", "slug": "demo", "status": "todo"}
     assert "- 处理：t042；resolution=transferred；reason=误转办" in body
     assert "- 状态纠正：closed → todo；原因：用户决定继续处理" in body
 
@@ -258,7 +271,7 @@ def test_reopen_corrects_closed_to_parked(repo: Path) -> None:
     fm, body = pending_mod.parse_pending_file(
         repo / "docs/pending/p001_demo.md", repo=RepoContext.for_root(repo)
     )
-    assert fm == {
+    assert _strip_created(fm) == {
         "pid": "p001", "slug": "demo", "status": "parked", "reason": "等外部依赖",
     }
     assert "- 处理：resolution=duplicate；reason=重复" in body
@@ -663,3 +676,37 @@ def test_task_add_uses_unified_scan_and_purge_reclaims_uncommitted_draft(
     assert (repo / "docs/tasks/t008_reclaimed").is_dir()
 
 
+
+
+def test_reopen_preserves_previous_closed_evidence(repo: Path) -> None:
+    """closed → reopen → closed 后，首次闭环依据仍保留在独立历史行。"""
+    pending_mod.main(["new", "demo"])
+    pending_mod.main([
+        "close", "p001", "--reason", "转办", "--resolution", "transferred",
+        "--fix-ref", "t042", "--write",
+    ])
+    pending_mod.main([
+        "reopen", "p001", "--to", "todo", "--reason", "改判继续", "--write",
+    ])
+    pending_mod.main([
+        "close", "p001", "--reason", "重复", "--resolution", "duplicate", "--write",
+    ])
+
+    fm, body = pending_mod.parse_pending_file(
+        repo / "docs/pending/p001_demo.md", repo=RepoContext.for_root(repo)
+    )
+    assert fm["resolution"] == "duplicate"
+    assert "原闭环：resolution=transferred；reason=转办；fix_ref=t042" in body
+    assert "状态纠正：closed → todo；原因：改判继续" in body
+
+
+def test_rejects_invalid_calendar_created_at(repo: Path) -> None:
+    """格式像 ISO 但日期/偏移不存在时，解析器必须拒绝。"""
+    path = repo / "docs/pending/p001_demo.md"
+    path.write_text(
+        '---\npid: "p001"\nslug: "demo"\ncreated_at: "2026-19-88T29:88:99+99:99"\n'
+        'status: "todo"\n---\n# p001 Demo\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(IdScanError, match="created_at"):
+        pending_mod.parse_pending_file(path, repo=RepoContext.for_root(repo))

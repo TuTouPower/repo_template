@@ -702,3 +702,33 @@ def test_lock_errors_become_cleanup_errors(tmp_path, monkeypatch, error):
         rc.main(["scan"])
     assert "repo_cleanup:" in str(exc.value)
     assert "无法获取控制面锁" in str(exc.value)
+
+
+def test_special_file_identity_never_opens_fifo(tmp_path: Path):
+    """FIFO/socket 等特殊文件只记录元数据，不 open，避免扫描阻塞。"""
+    directory = tmp_path / "bulk"
+    directory.mkdir()
+    fifo = directory / "pipe"
+    os.mkfifo(fifo)
+    identity = rc._entry_identity(directory, include_bytes=True)
+    children = identity[2]
+    assert any(child[0] == "pipe" and child[1] == "special" for child in children)
+
+
+def test_node_plan_token_covers_file_contents(tmp_path: Path):
+    """点名的 node 目录也必须绑定内容，不能只靠大小/mtime 复用旧凭证。"""
+    repo = init_repo(tmp_path / "repo")
+    index = repo / "node_modules/pkg/index.js"
+    index.parent.mkdir(parents=True)
+    index.write_text("aaaa\n", encoding="utf-8")
+    st = index.stat()
+    result = SimpleNamespace(
+        hits=[{"path": "node_modules", "category": "node", "kind": "dir"}],
+        scratch_note=None,
+    )
+    before = rc.compute_plan_token(repo, ["node"], [], result)
+
+    index.write_text("bbbb\n", encoding="utf-8")
+    os.utime(index, ns=(st.st_atime_ns, st.st_mtime_ns))
+    after = rc.compute_plan_token(repo, ["node"], [], result)
+    assert before != after

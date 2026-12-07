@@ -1,6 +1,7 @@
 """test_spikes.py - Spike 实体稳定存储、元数据与状态机契约测试。"""
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -17,8 +18,9 @@ import spikes as spikes_mod
 from functools import partial
 from repo_task.context import RepoContext
 from _id_scan import IdScanError
-from repo_task.context import TaskDataError
+from repo_task.context import CREATED_AT_RE, TaskDataError
 from repo_task.documents import parse_front_matter, write_front_matter
+from repo_task.entity_schema import schema_document
 from repo_task.finalization import check_finalization, validate_spike
 from repo_task.spikes import (
     SpikeMetadataError,
@@ -39,6 +41,7 @@ def _init_repo(tmp_path: Path) -> Path:
         "---\n"
         'sid: "{id}"\n'
         'slug: "{slug}"\n'
+        'created_at: "{created_at}"\n'
         'status: "active"\n'
         "---\n\n"
         "# Spike report\n\n"
@@ -56,7 +59,9 @@ def _init_repo(tmp_path: Path) -> Path:
         "- {结论已抽取到的 dNNN；须指向现存 docs/findings 条目。}\n",
         encoding="utf-8",
     )
-    (repo / ".repo_template/entity_schema.json").write_text('{"version": 1}\n')
+    (repo / ".repo_template/entity_schema.json").write_text(
+        json.dumps(schema_document(), ensure_ascii=False) + "\n"
+    )
     _git(repo, "add", "-A")
     _git(repo, "commit", "-m", "chore: init template")
     return repo
@@ -282,6 +287,10 @@ def test_spikes_new_creates_directory_and_frontmatter(tmp_path, monkeypatch, cap
     assert report.is_file()
 
     fm, body = parse_front_matter(report)
+    created_at = fm.pop("created_at")
+    assert CREATED_AT_RE.fullmatch(created_at)
+    assert created_at.endswith("+08:00")
+    assert "created_at_source" not in fm
     assert fm == {"sid": "s001", "slug": "uv_lock", "status": "active"}
     assert "# Spike report: UV Lock Probe" in body
 
@@ -387,6 +396,7 @@ def test_spikes_complete_dry_run_and_validation_checks(tmp_path, monkeypatch, ca
     assert "dry-run" in out
     fm_dry, _ = parse_front_matter(spike_dir / "report.md")
     assert fm_dry["status"] == "active"
+    created_at = fm_dry["created_at"]
 
     # 4. --write：原位更新为 completed
     spikes_mod.main(["complete", "s001", "--write"])
@@ -394,6 +404,8 @@ def test_spikes_complete_dry_run_and_validation_checks(tmp_path, monkeypatch, ca
     assert "已完成 spike s001" in out
     fm_done, _ = parse_front_matter(spike_dir / "report.md")
     assert fm_done["status"] == "completed"
+    assert fm_done["created_at"] == created_at
+    assert "created_at_source" not in fm_done
 
     # 验证不自动 git add
     staged = _git(repo, "diff", "--cached", "--name-only").stdout

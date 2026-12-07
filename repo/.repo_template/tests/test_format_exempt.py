@@ -1,5 +1,6 @@
 """模板自有资产 format 豁免契约：根锚定、真实 ignore 语义与提交前断言。"""
 
+import json
 import sys
 from pathlib import Path
 
@@ -10,6 +11,7 @@ SCRIPTS_DIR = TESTS_DIR.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from template_sync import context as ctx
+from repo_task.entity_schema import schema_document
 from template_sync.shared_files import (
     _git_ignored,
     _prettierignore_rules,
@@ -26,7 +28,9 @@ def _sync(tmp_path):
 
 def _toolkit(tmp_path):
     (tmp_path / ".repo_template").mkdir()
-    (tmp_path / ".repo_template/entity_schema.json").write_text('{"version": 1}\n')
+    (tmp_path / ".repo_template/entity_schema.json").write_text(
+        json.dumps(schema_document(), ensure_ascii=False) + "\n"
+    )
     (tmp_path / ".repo_template/future_asset.json").write_text('{"x": 1}\n')
     merge_prettierignore(set(), _sync(tmp_path))
 
@@ -75,7 +79,9 @@ def test_negation_rule_is_blocked_before_commit(tmp_path):
 
 def test_missing_rules_fail_closed(tmp_path):
     (tmp_path / ".repo_template").mkdir()
-    (tmp_path / ".repo_template/entity_schema.json").write_text('{"version": 1}\n')
+    (tmp_path / ".repo_template/entity_schema.json").write_text(
+        json.dumps(schema_document(), ensure_ascii=False) + "\n"
+    )
     with pytest.raises(ctx.SyncError, match="format 豁免规则缺失"):
         assert_format_exempt(tmp_path)
 
@@ -83,7 +89,9 @@ def test_missing_rules_fail_closed(tmp_path):
 def test_actual_consumer_rules_with_old_unanchored_rule_are_blocked(tmp_path):
     """消费仓实际 .prettierignore 残留旧未锚定规则时，嵌套目录范围核验必须阻断。"""
     (tmp_path / ".repo_template").mkdir()
-    (tmp_path / ".repo_template/entity_schema.json").write_text('{"version": 1}\n')
+    (tmp_path / ".repo_template/entity_schema.json").write_text(
+        json.dumps(schema_document(), ensure_ascii=False) + "\n"
+    )
     (tmp_path / ".prettierignore").write_text(
         ".repo_template/\n" + "\n".join(ctx.PRETTIERIGNORE_TEMPLATE_RULES) + "\n"
     )

@@ -1,6 +1,7 @@
 ---
 sid: "{id}"
 slug: "{slug}"
+created_at: "{created_at}"
 status: "active"
 ---
 

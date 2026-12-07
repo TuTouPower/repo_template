@@ -1103,3 +1103,12 @@ def test_chain_locked_uses_shared_file_lock(tmp_path, monkeypatch):
     assert my_action(21, repo=ctx.RepoContext.for_root(tmp_path)) == 42
     assert len(lock_calls) == 1
     assert lock_calls[0] == tmp_path / "integrate.lock"
+
+
+def test_session_discovery_failure_degrades_without_masking(monkeypatch, capsys):
+    """宿主会话目录不可展开时返回空串并诊断，不得抛异常掩盖已完成的写入。"""
+    for key in control._HOST_SESSION_ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("KIMI_HOST_SESSIONS_DIR", "~definitely_missing_user/sessions")
+    assert control._resolve_session_id(None) == ""
+    assert "宿主会话发现失败" in capsys.readouterr().err

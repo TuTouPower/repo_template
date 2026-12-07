@@ -27,6 +27,7 @@ from template_sync.skills_links import cmd_link_skills, opencode_commands_status
 from template_sync.state import cmd_prompt
 from template_sync.status_plan import cmd_plan, cmd_status
 from git_repo_support import state_file
+from git_repo_support import entity_schema_text
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -52,7 +53,7 @@ def _pair(tmp_path: Path):
     _git(consumer, "config", "user.email", "t@e.c")
     _git(consumer, "config", "user.name", "T")
     (consumer / ".repo_template").mkdir(parents=True)
-    (consumer / ".repo_template/entity_schema.json").write_text('{"version": 1}\n', encoding="utf-8")
+    (consumer / ".repo_template/entity_schema.json").write_text(entity_schema_text(), encoding="utf-8")
     (state_file(consumer, "sync_state.json")).write_text(json.dumps({
         "template_source": {"kind": "path", "value": str(src)},
         "last_synced_commit": None, "last_synced_at": None, "user_prompts": [],

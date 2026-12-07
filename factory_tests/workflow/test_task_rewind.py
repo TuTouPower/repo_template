@@ -159,3 +159,23 @@ def test_rewind_write_failure_appends_failed_audit_marker(git_repo, monkeypatch)
     audit_text = audit_file.read_text(encoding="utf-8")
     assert "rewind_failed" in audit_text
     assert "injected disk failure" in audit_text
+
+
+def test_rewind_todo_not_covered_by_dropped_branch(git_repo):
+    """worktree 内 drop 后 rewind 保留分支，view 不得再把 dropped 当有效状态。"""
+    _start(git_repo)
+    worktree = _worktree_path(git_repo)
+    note = worktree / "docs/tasks/t001_alpha/progress.md"
+    fm, body = parse_front_matter(note)
+    fm["status"] = "dropped"
+    write_front_matter(note, fm, body)
+    _git(worktree, "add", "-A")
+    _git(worktree, "commit", "-m", "drop in worktree")
+
+    _rewind(git_repo, "t001")
+
+    assert _git(git_repo, "branch", "--list", "t001_alpha").stdout.strip() == "t001_alpha"
+    result = _task_cli(git_repo, "view")
+    assert result.returncode == 0, result.stderr
+    assert "[运行中] active 0" in result.stdout
+    assert "t001  alpha" in result.stdout

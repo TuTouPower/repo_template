@@ -28,8 +28,16 @@ for _p in (SCRIPTS_DIR, TEMPLATE_DIR / "tests"):
         sys.path.insert(0, str(_p))
 
 from repo_task.documents import parse_front_matter, write_front_matter
+from repo_task.entity_schema import schema_document
 from review_support import configure_project_verification, valid_spec
 from factory_paths import FACTORY_ROOT
+
+
+def entity_schema_text() -> str:
+    """当前实体 schema 的规范文本；测试夹具统一通过它建 schema 边界。"""
+    import json
+
+    return json.dumps(schema_document(), ensure_ascii=False) + "\n"
 
 
 def get_controlled_git_env(overrides: dict[str, str] | None = None) -> dict[str, str]:
@@ -111,7 +119,7 @@ def _build_workflow_tasks_seed(seed_dir: Path, tasks: list[tuple[str, str]]) -> 
         scripts_dir = seed_dir / ".repo_template" / "scripts"
         tasks_dir.mkdir(parents=True)
         scripts_dir.mkdir(parents=True)
-        (scripts_dir.parent / "entity_schema.json").write_text('{"version": 1}\n')
+        (scripts_dir.parent / "entity_schema.json").write_text(entity_schema_text())
         shutil.copy2(SCRIPTS_DIR / "_id_scan.py", scripts_dir / "_id_scan.py")
         shutil.copy2(SCRIPTS_DIR / "_runtime.py", scripts_dir / "_runtime.py")
 
@@ -202,7 +210,7 @@ def build_sync_source_seed(seed_dir: Path) -> Path:
 
         toolkit = seed_dir / ".repo_template"
         (toolkit / "scripts").mkdir(parents=True)
-        (toolkit / "entity_schema.json").write_text('{"version": 1}\n')
+        (toolkit / "entity_schema.json").write_text(entity_schema_text())
         (toolkit / "scripts/task.py").write_text("print('task')\n", encoding="utf-8")
         (toolkit / "tests").mkdir(parents=True)
         (toolkit / "tests/test_x.py").write_text("def test_x():\n    pass\n", encoding="utf-8")

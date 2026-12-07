@@ -89,7 +89,9 @@ def cmd_new(args: argparse.Namespace) -> None:
         raise IdScanError(
             f'模板缺少标准 Front Matter (---)：{(repo.toolkit_root / "docs/spike_report_template.md").relative_to(repo.root).as_posix()}'
         )
-    content = template_text.replace("{slug}", slug)
+    content = template_text.replace("{slug}", slug).replace(
+        "{created_at}", ctx.now_iso()
+    )
 
     if args.title:
         title = args.title.strip()

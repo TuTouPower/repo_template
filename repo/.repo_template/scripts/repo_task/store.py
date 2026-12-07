@@ -111,6 +111,17 @@ def task_record(fm: dict, *, directory: str, source: str) -> dict:
     tid = fm.get("tid", "")
     if not ctx.TID_RE.match(tid):
         raise ctx.TaskDataError(f"{source}: front matter tid 非法（{tid!r}）")
+    number = int(ctx.TID_RE.match(tid).group(1))
+    if tid != f"t{number:03d}":
+        raise ctx.TaskDataError(
+            f"{source}: task 编号须为规范形式 t{number:03d}（收到 {tid!r}）"
+        )
+    created_at = fm.get("created_at")
+    if created_at:
+        try:
+            ctx.validate_created_at(str(created_at))
+        except ValueError as error:
+            raise ctx.TaskDataError(f"{source}: {error}") from error
     expected = f"{tid}_{fm.get('slug', '')}"
     if Path(directory).name != expected:
         raise ctx.TaskDataError(f"{directory}: 目录名与 front matter 不符（应为 {expected}）")
@@ -716,12 +727,13 @@ def _discover_effective_entries(
             sources[owner_tid] = ("branch", branch)
             continue
         main_task = effective.get(owner_tid)
-        # rewind 保留的分支状态过时：main 已显式回 todo 时，分支 active 不覆盖。
-        # worktree 从 start 到 finish 一直存在，无登记 worktree 的 active 分支只来自 rewind。
+        # rewind 保留的分支状态过时：main 已显式回 todo 时，分支 active/dropped 不覆盖。
+        # worktree 从 start 到 finish 一直存在，无登记 worktree 的 active 分支只来自 rewind；
+        # dropped 分支同理来自 worktree 内 drop 后 rewind。
         if (
             main_task is not None
             and main_task["status"] == "todo"
-            and branch_task["status"] == "active"
+            and branch_task["status"] in ("active", "dropped")
         ):
             continue
         effective[owner_tid] = branch_task

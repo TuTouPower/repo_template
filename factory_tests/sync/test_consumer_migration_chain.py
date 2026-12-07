@@ -23,6 +23,7 @@ for _path in (SCRIPTS, SUPPORT):
 
 from git_repo_support import get_controlled_git_env, install_fake_md_kx
 from repo_task.context import common_state_dir
+from repo_task.documents import parse_front_matter
 from repo_task.specs import load_specs
 from template_sync import context as ctx
 from template_sync.healthcheck import run_healthcheck
@@ -176,6 +177,14 @@ def _build_988fd06_consumer(tmp_path: Path) -> Path:
 def test_consumer_migration_chain_from_988fd06_layout(tmp_path: Path, monkeypatch) -> None:
     """真实历史来源 + 当前产物，一次 apply 后只提交一次，hooks 不改写。"""
     consumer = _build_988fd06_consumer(tmp_path)
+    pending_created = _git(
+        consumer, "log", "--diff-filter=A", "--format=%aI", "-1",
+        "--", "docs/pending/todo/p001_fix_cli.md",
+    ).stdout.strip()
+    task_created = _git(
+        consumer, "log", "--diff-filter=A", "--format=%aI", "-1",
+        "--", "docs/archive/tasks/t001_alpha/progress.md",
+    ).stdout.strip()
     _write(consumer / "docs/tasks/t002_beta/task.md", "# t002 beta\n\n实现 beta。\n")
     _write(
         consumer / "docs/tasks/t002_beta/progress.md",
@@ -217,7 +226,14 @@ def test_consumer_migration_chain_from_988fd06_layout(tmp_path: Path, monkeypatc
         assert (state / "sync_transaction" / rel / "transaction.json").exists()
     assert (consumer / "docs/tasks/t001_alpha/progress.md").is_file()
     assert 'status: "todo"' in (consumer / "docs/tasks/t002_beta/progress.md").read_text(encoding="utf-8")
-    assert (consumer / "docs/pending/p001_fix_cli.md").is_file()
+    pending_path = consumer / "docs/pending/p001_fix_cli.md"
+    assert pending_path.is_file()
+    pending_fm, _ = parse_front_matter(pending_path)
+    assert pending_fm["created_at"] == pending_created
+    assert pending_fm["created_at_source"] == "git-backfill"
+    task_fm, _ = parse_front_matter(consumer / "docs/tasks/t001_alpha/progress.md")
+    assert task_fm["created_at"] == task_created
+    assert task_fm["created_at_source"] == "git-backfill"
     assert not (consumer / "docs/archive/tasks").exists()
     assert not (consumer / "docs/archive/handoff.md").exists()
     agents = (consumer / "AGENTS.md").read_text()

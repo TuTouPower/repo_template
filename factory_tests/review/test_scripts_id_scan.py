@@ -27,6 +27,7 @@ from _id_scan import (  # noqa: E402
     scan_max_id,
 )
 from git_repo_support import get_controlled_git_env  # noqa: E402
+from git_repo_support import entity_schema_text
 
 from template_sync.legacy_ledgers import legacy_ledger_entries
 
@@ -55,7 +56,7 @@ def _init_repo(tmp_path: Path) -> Path:
     (repo / "docs/pending").mkdir(parents=True)
     (repo / "docs/pending/.gitkeep").write_text("", encoding="utf-8")
     (repo / ".repo_template").mkdir(exist_ok=True)
-    (repo / ".repo_template/entity_schema.json").write_text('{"version": 1}\n')
+    (repo / ".repo_template/entity_schema.json").write_text(entity_schema_text())
     _git(repo, "add", "-A")
     _git(repo, "commit", "-m", "init")
     return repo

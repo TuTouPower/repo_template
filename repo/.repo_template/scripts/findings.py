@@ -18,7 +18,7 @@ from _runtime import require_python, run
 require_python()
 
 import argparse
-from repo_task.context import RepoContext, TaskDataError
+from repo_task.context import RepoContext, TaskDataError, now_iso
 import sys
 from pathlib import Path
 
@@ -32,7 +32,12 @@ from md_format import MdFormatError, format_file
 
 PREFIX = "d"
 
-TEMPLATE = """# {id} {一句话简述}
+TEMPLATE = """---
+did: "{id}"
+slug: "{slug}"
+created_at: "{created_at}"
+---
+# {id} {一句话简述}
 
 - 来源：{sNNN spike / tNNN task / 日常}
 - 结论：{验证出的事实，一句话说清}
@@ -50,7 +55,7 @@ def cmd_new(args: argparse.Namespace) -> None:
             prefix=PREFIX,
             target_dir=(repo.root / "docs/findings"),
             slug=args.slug,
-            body=TEMPLATE,
+            body=TEMPLATE.replace("{created_at}", now_iso()),
             formatter=format_file,
         )
     except (IdScanError, MdFormatError) as error:
