@@ -411,3 +411,62 @@ def test_v2_to_v3_closed_pending_with_3digit_ac_normalizes_and_converges(
     second_apply = _run([*sync_cmd, "apply", "--expected-commit", pin, "--skip-tests"])
     assert second_apply.returncode == 0, second_apply.stdout + second_apply.stderr
     assert not _git(consumer, "status", "--porcelain").stdout.strip()
+
+
+def test_v2_to_v3_pending_preserves_attachment_links_urls_and_cjk_ac_boundaries(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """回归（审阅 01 & 05）：迁移不改坏附件名/外链并准确重定位，中文紧邻 AC 正确升级且保留零占位。"""
+    from template_sync.entity_storage_migration import entity_storage_migration_status
+
+    install_fake_md_kx(tmp_path, monkeypatch)
+    consumer, _ = _build_v2_consumer(tmp_path)
+    _write(consumer / "assets/AC-009.txt", "ac evidence\n")
+    _write(consumer / "assets/t001_code_f001.txt", "finding evidence\n")
+    _write(
+        consumer / "docs/pending/p009_links_and_cjk.md",
+        "---\n"
+        'pid: "p009"\n'
+        'slug: "links_and_cjk"\n'
+        'status: "closed"\n'
+        'resolution: "resolved"\n'
+        'reason: "核对附件 ../../assets/t001_code_f001.txt 并处理t001_code_f001完成（保留 t000_code_f001 与 t001_code_f000占位）"\n'
+        "---\n\n"
+        "# p009 links and cjk\n\n"
+        "- 内容：见 [附件](../../assets/AC-009.txt)、裸路径 ../../assets/AC-009.txt 与外链 https://example.com/AC-003，验收AC-002通过；"
+        "保留 AC-000占位 与 AC-000（占位）。\n",
+    )
+    _git(consumer, "add", "-A")
+    _git(consumer, "commit", "-m", "chore: add pending with attachments, url, and cjk AC boundaries")
+
+    source, pin = _prepare_source_clone(tmp_path)
+    sync_cmd = [
+        sys.executable,
+        str(source / "repo/.repo_template/scripts/repo_sync.py"),
+        "--consumer", str(consumer),
+        "--source", str(source),
+        "--checkout", str(source),
+    ]
+    apply_res = _run([*sync_cmd, "apply", "--expected-commit", pin, "--skip-tests"])
+    assert apply_res.returncode == 0, apply_res.stdout + apply_res.stderr
+
+    converted_dir = consumer / "docs/tasks/t0008_links_and_cjk"
+    spec_text = (converted_dir / "task.md").read_text(encoding="utf-8")
+    assert "[附件](../../../assets/AC-009.txt)" in spec_text
+    assert "裸路径 ../../../assets/AC-009.txt" in spec_text
+    assert "https://example.com/AC-003" in spec_text
+    assert "AC-0009.txt" not in spec_text
+    assert "https://example.com/AC-0003" not in spec_text
+    assert "验收AC-0002通过" in spec_text
+    assert "验收AC-002通过" not in spec_text
+    assert "AC-000占位" in spec_text
+    assert "AC-000（占位）" in spec_text
+    assert "AC-0000" not in spec_text
+
+    _, prog_body = parse_front_matter(converted_dir / "progress.md")
+    assert "../../../assets/t001_code_f001.txt" in prog_body
+    assert "t0001_code_f0001.txt" not in prog_body
+    assert "处理t0001_code_f0001完成" in prog_body
+    assert "t000_code_f001" in prog_body
+    assert "t001_code_f000占位" in prog_body
+    assert entity_storage_migration_status(sync=ctx.SyncContext.for_consumer(consumer)) == []
