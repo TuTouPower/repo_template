@@ -56,20 +56,30 @@ def read(path: Path) -> str:
 def visible_markdown_lines(text: str) -> list[str]:
     """移除 fenced code、缩进代码块与 blockquote，保留可参与结构解析的正文行。
 
-    围栏规则统一委托 ctx.FenceState（与 documents/render_review_prompts 同源）；
-    缩进代码块（行首 4 空格或制表符）与 documents._strip_code_blocks 同口径跳过，
-    其中的 AC/verdict/scope 示例不得被采信。
+    围栏规则统一委托 ctx.FenceState（与 documents/render_review_prompts 同源）。
+    缩进代码块按 CommonMark 块边界判定：行首 4 空格/制表符**且处于块起始**
+    （文档首行、前一行空行，或引用块边界）才算代码块，其中的 AC/verdict/scope
+    示例不得被采信。紧跟列表项/段落的缩进行是续行而非代码块——md_kx 会把列表
+    续行缩进 4 空格，一律丢弃会把格式化后的 `reviewed_scope:` 误判为缺失
+    （Issue #105）。
     """
     lines = []
     fence = FenceState()
+    at_block_start = True
     for line in text.splitlines():
         if fence.feed(line):
             continue
-        if _INDENTED_CODE_RE.match(line):
+        indented = _INDENTED_CODE_RE.match(line) is not None
+        quoted = line.lstrip().startswith(">")
+        if indented and at_block_start:
+            # 真正的缩进代码块（前置空行 / 块起始 / 引用块边界）整行丢弃。
             continue
-        if line.lstrip().startswith(">"):
+        if quoted:
+            # 引用块结束即回到块起始，后续缩进行按块边界处理。
+            at_block_start = True
             continue
         lines.append(line)
+        at_block_start = not line.strip()
     return lines
 
 

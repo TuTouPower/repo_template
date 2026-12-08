@@ -46,6 +46,8 @@ spec 正文已随本 prompt 注入（见「spec 契约区」「spec 上下文区
 - round：本轮编号
 - reviewed_at：YYYY-MM-DDThh:mm:ss+08:00
 
+reviewed_scope: {review_scope_fingerprint}
+
 ## Findings
 
 ### {tid}_gen_f0001 - 标题

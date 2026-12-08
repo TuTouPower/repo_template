@@ -1,12 +1,13 @@
 ### review scope 指纹（PASS 有效性锚点）
 
-本报告必须含一行审查范围指纹，格式精确如下（整行照抄，禁止反引号、加粗或列表前缀等 markdown 修饰）：
+本报告必须含一行审查范围指纹。该行必须**独立成段、顶格（0 缩进）、前后各留空行**，格式精确如下（整行照抄，禁止反引号、加粗、列表前缀等 markdown 修饰）：
+
 reviewed_scope: {review_scope_fingerprint}
 
-指纹按相对 `{diff_anchor}` 的完整 worktree 内容变化计算，包含未跟踪交付文件，绑定 review_level，排除 progress.md 正文 / 处置表 / 纯新增的旁支 draft task / findings 等流程文件。实施方派审前须对明确的新交付文件执行 `git add -N`，让它们同时出现在 reviewer 的 `git diff` 中。`task.py review-status --task-dir <task_dir>` 重算当前指纹比对：
+不得紧接在 `- reviewed_at：…` 等列表项下一行：格式化器会把列表续行缩进 4 空格，解析器会误判为缩进代码块而丢弃该行。指纹按相对 `{diff_anchor}` 的完整 worktree 内容变化计算，包含未跟踪交付文件，绑定 review_level，排除 progress.md 正文 / 处置表 / 纯新增的旁支 draft task / findings 等流程文件。实施方派审前须对明确的新交付文件执行 `git add -N`，让它们同时出现在 reviewer 的 `git diff` 中。`task.py review-status --task-dir <task_dir>` 重算当前指纹比对：
 
 - 报告缺 `reviewed_scope` 行，或指纹与当前不一致 → 判定「审查后又改动，PASS 失效」，overall=INCOMPLETE，须重审。
-- 多轮追加时，`## Round N` 小节内写**本轮** reviewed_scope 行；脚本取全文最后一条与当前比对。
+- 多轮追加时，`## Round N` 小节内写**本轮** reviewed_scope 行，同样独立成段、顶格；脚本取全文最后一条与当前比对。
 
 ### 共享规则（所有 reviewer 都遵守）
 

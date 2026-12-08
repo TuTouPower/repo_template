@@ -106,6 +106,36 @@ def test_reviewed_scope_hint_ignores_fenced_only_mention(tmp_path):
     assert reviewed_scope_hint(p) is False
 
 
+def test_reviewed_scope_tolerates_list_continuation_indent(tmp_path):
+    """Issue #105：md_kx 把列表项续行缩进 4 空格后，reviewed_scope 仍可解析。
+
+    `- reviewed_at：…` 下一行的指纹是列表续行（非缩进代码块），格式化器按
+    indent_width=4 缩进后不得被当代码块丢弃。
+    """
+    p = tmp_path / "r.md"
+    p.write_text(
+        "- reviewed_at：2026-12-08T15:34:00+08:00\n"
+        "    reviewed_scope: 0123456789abcdef\n"
+        "verdict: PASS\n",
+        encoding="utf-8",
+    )
+    assert reviewed_scope(p) == "0123456789abcdef"
+    assert reviewed_scope_hint(p) is True
+
+
+def test_reviewed_scope_ignores_indented_code_block(tmp_path):
+    """前置空行的真正缩进代码块示例仍不采信。"""
+    p = tmp_path / "r.md"
+    p.write_text(
+        "示例：\n\n"
+        "    reviewed_scope: ffffffffffffffff\n"
+        "verdict: PASS\n",
+        encoding="utf-8",
+    )
+    assert reviewed_scope(p) is None
+    assert reviewed_scope_hint(p) is False
+
+
 # --- regression_rounds ---
 
 def test_regression_rounds_single_pass(tmp_path):

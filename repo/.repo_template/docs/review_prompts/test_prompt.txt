@@ -79,6 +79,8 @@ diff 无测试文件时：0 finding 合法，结论注明「本 task 无测试�
 - round：本轮编号
 - reviewed_at：YYYY-MM-DDThh:mm:ss+08:00
 
+reviewed_scope: {review_scope_fingerprint}
+
 ## Findings
 
 ### {tid}_test_f0001 - 标题

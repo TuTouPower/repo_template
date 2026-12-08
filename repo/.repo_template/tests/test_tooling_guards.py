@@ -222,3 +222,23 @@ def test_spikes_complete_and_supersede_share_entry_validator(tmp_path, monkeypat
 
     with pytest.raises(SystemExit, match="替代目标元数据非法.*slug 与预期不符"):
         spikes_cli.main(["--root", str(repo), "supersede", "s0001", "--by", "s0002", "--reason", "upgrade"])
+
+
+# --- Issue #105：reviewed_scope 必须是独立顶格段落，避免被格式化器缩进误判 ---
+
+PROMPTS_DIR = TESTS_DIR.parent / "docs" / "review_prompts"
+
+
+@pytest.mark.parametrize("name", ["code_prompt.txt", "test_prompt.txt", "general_prompt.txt"])
+def test_output_format_has_standalone_reviewed_scope_line(name):
+    section = rrp.extract_section(
+        (PROMPTS_DIR / name).read_text(encoding="utf-8"), "## 输出格式"
+    )
+    assert section
+    assert "\n\nreviewed_scope: {review_scope_fingerprint}\n\n" in section
+
+
+def test_share_prompt_requires_standalone_top_level_reviewed_scope():
+    text = (PROMPTS_DIR / "share_prompt.txt").read_text(encoding="utf-8")
+    assert "\n\nreviewed_scope: {review_scope_fingerprint}\n\n" in text
+    assert "独立成段" in text and "顶格" in text
