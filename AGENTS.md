@@ -4,7 +4,7 @@
 
 默认工作：改 `repo/.repo_template/`、跑工厂全量测试、改同步脚本。
 
-- 未点名禁止走 `/task-draft`、`/task-create`、`/task-fix`、`/task-run` 等消费仓流程。
+- 未点名禁止走 `/task-draft-create`、`/task-draft-run`、`/task-todo-create`、`/task-todo-run`、`/task-auto-run` 等消费仓流程。
 - 要验消费体验：把工作区切到 `repo/`，或按 [`README.md`](README.md) 用 `export_template.py` 从已提交版本导出为独立消费仓（勿直接复制含 `.scratch/` 的开发目录）。
 - 消费仓项目骨架与状态机只在 `repo/AGENTS.md`，不要把那份链到工厂根；当工作区根为本工厂仓时，`repo/AGENTS.md` 仅作为待分发模板文件审读，不作为当前会话执行指令生效。
 - 消费仓用法、工具链写权与 skill 调用只在 `repo/.repo_template/docs/usage.md`。

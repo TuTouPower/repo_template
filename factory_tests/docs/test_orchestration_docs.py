@@ -1,5 +1,6 @@
 """C/J1/A3：skill 与文档与新编排接口一致（run-begin / run-close / finish / 身份默认解析）。"""
 
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -15,8 +16,8 @@ def _text(path):
     return path.read_text(encoding="utf-8")
 
 
-def test_task_run_main_path_uses_run_begin_and_run_close_only():
-    skill = _text(SKILLS / "task-run" / "SKILL.md")
+def test_task_todo_run_main_path_uses_run_begin_and_run_close_only():
+    skill = _text(SKILLS / "task-todo-run" / "SKILL.md")
     assert "run-begin {tid} --owner-id {owner_id}" in skill
     assert "run-close {tid} --owner-id {owner_id} --result done" in skill
     assert "--result blocked" in skill and "--result failed" in skill
@@ -86,10 +87,61 @@ def test_task_dirs_stay_in_tasks_and_agents_has_no_archive_exception():
     assert "每个标准通道 task 恰好一个实现 commit" in agents
     assert "归档移动在集成时进入同一个 merge commit" not in agents
     assert not (PRODUCT / "docs/pending").exists()
-    for retired in ("task-schedule", "task-combine", "pending-fix", "pending-record", "pending-to-task", "bug-to-pending"):
+    for retired in (
+        "task-schedule", "task-combine", "pending-fix", "pending-record",
+        "pending-to-task", "bug-to-pending",
+        "task-draft", "task-bug", "task-fix", "task-create", "task-run",
+    ):
         assert not (SKILLS / retired).exists()
-    for v3_skill in ("task-draft", "task-bug", "task-fix"):
-        assert (SKILLS / v3_skill / "SKILL.md").is_file()
+    for active_skill in (
+        "task-draft-create", "task-draft-run",
+        "task-todo-create", "task-todo-run", "task-auto-run",
+    ):
+        assert (SKILLS / active_skill / "SKILL.md").is_file()
+
+
+def test_task_auto_run_and_invocation_tiering_contract():
+    """L90：task-auto-run 全仓三段编排与 model_invocable 分层契约。"""
+    registry = json.loads(_text(SKILLS / "registry.json"))
+    skills = registry["skills"]
+    locked_public = {
+        name for name, entry in skills.items()
+        if entry["role"] == "public" and not entry["model_invocable"]
+    }
+    auto_public = {
+        name for name, entry in skills.items()
+        if entry["role"] == "public" and entry["model_invocable"]
+    }
+    internal = {name for name, entry in skills.items() if entry["role"] == "internal"}
+    assert locked_public == {"task-auto-run", "task-draft-run", "task-todo-run"}
+    assert auto_public == {
+        "task-draft-create", "task-todo-create", "task-preflight", "task-integrate",
+        "repo-cleanup", "repo-template-sync", "template-issue-report",
+    }
+    assert internal == {"task-work", "repo-template-sync-core"}
+
+    auto_skill = _text(SKILLS / "task-auto-run" / "SKILL.md")
+    for required in (
+        "Step 0", "Phase 1", "Phase 2", "Phase 3",
+        "task-draft-create", "task-draft-run", "task-todo-create", "task-todo-run",
+        "analysis-only", "无新产品歧义",
+        "严禁无参调用 `task.py plan --serial --json`",
+        "task.py park <tid> --reason",
+        "不越边直接读取 `task-integrate`",
+    ):
+        assert required in auto_skill
+
+    draft_create = _text(SKILLS / "task-draft-create" / "SKILL.md")
+    assert "analysis-only" in draft_create and "同类位点" in draft_create
+
+    draft_run = _text(SKILLS / "task-draft-run" / "SKILL.md")
+    assert "finish --direct" in draft_run and "docs/specs/<slug>.md" in draft_run
+
+    preflight_skill = _text(SKILLS / "task-preflight" / "SKILL.md")
+    assert "task.py revive <tid>" in preflight_skill
+
+    issue_skill = _text(SKILLS / "template-issue-report" / "SKILL.md")
+    assert "明确发布授权" in issue_skill and "禁止未经确认直接外发" in issue_skill
 
 
 def test_private_local_dir_is_declared_and_ignored():

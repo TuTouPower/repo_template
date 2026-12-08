@@ -1,34 +1,33 @@
 ---
-name: task-fix
-description: 在主仓 main 直修小而低风险的 draft task：逐条复现、TDD 修复、跑项目门禁、经 task.py finish --direct 生成 direct 回执并单次提交闭环。用户要求直接修草稿或粘贴 /task-fix 时调用。
+name: task-draft-run
+description: 在主仓默认分支直修小而低风险的 draft task：逐条复现、TDD 修复、跑项目门禁、经 task.py finish --direct 生成 direct 回执并单次提交闭环。仅用户显式粘贴 /task-draft-run 时调用。
 disable-model-invocation: true
-metadata:
-  opencode/autoinvoke: "false"
 ---
 
-# task-fix
+# task-draft-run
 
-在主仓默认分支（如 `main`）直修小而低风险的 `draft` 态 task（`status == draft`），每条经 `task.py finish <tid> --direct` 原子完成 `done[direct]`、`handoff.json` 与唯一修复 commit `fix: {摘要} (tNNNN)`。不升 `todo`、不建 worktree、不进独立 review；超出准入的条目跳过并建议走 `/task-create tNNNN`。
+在主仓默认分支（如 `main`）直修小而低风险的 `draft` 态 task（`status == draft`），每条经 `task.py finish <tid> --direct` 原子完成 `done[direct]`、`handoff.json` 与唯一修复 commit `fix: {摘要} (tNNNN)`。不升 `todo`、不建 worktree、不进独立 review；超出准入的条目跳过并建议走 `task-todo-create tNNNN`（或 `/task-auto-run` 统一清盘）。
 
 ## 组合契约
 
-仅用户显式授权入口或 `registry.json` 已登记父流程可执行；作为子流程时由父流程直接读取本正文，原样传递参数、identity、owner_id 与授权，不扩大授权。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
+仅用户显式 `/` 入口或 `registry.json` 已登记父流程（`task-auto-run`）可执行；作为子流程时由父流程直接读取本正文，原样传递参数、队列与授权，不扩大授权。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
 
 ## 授权与队列
 
 - **显式 `tNNNN` 列表**：执行范围严格锁定为给定条目，按 `tNNNN` 升序（目标须为 `draft`，若为 `parked` / `todo` / 终态则报告并跳过或拒绝）。
 - **无参数调用**：候选为 `task.py list --status draft` 的全部条目，按 `tNNNN` 升序；`parked` 与 `todo` 均不纳入。
-- 开始前列出队列（`tNNNN`、`kind`、`title`）并向用户确认；同意即授权队列内每条的直修与单次 `finish --direct` 提交，不逐条询问。不 push。
+- **独立启动**：开始前列出队列（`tNNNN`、`kind`、`title`）并向用户确认；同意即授权队列内每条的直修与单次 `finish --direct` 提交，不逐条询问。不 push。
+- **由 `task-auto-run` 调用**：直接执行父流程已获用户授权的直修子队列，不重复确认队列；同样不 push。
 
 ## 准入
 
 每条轮到时按当前主干现场判定（前面的修复可能已改变现场）：
 
 - **状态合法**：当前有效状态必须为 `draft`，且问题仍在（已过时、已由其它条目或活跃任务覆盖时跳过，询问/建议使用 `task.py drop <tid> --resolution obsolete|duplicate --reason ...`）。
-- **改动小且低风险**：不涉及安全、鉴权、资金、并发、迁移、协议兼容，不新增依赖，不改变 `docs/specs/` 或 `docs/blueprint/` 描述的长期行为或接口契约。
-- **根因清楚**：若为 `kind: bug` 且根因尚未落到可验证机制，跳过并建议先经 `/task-bug tNNNN` 分析，本 skill 不代做深度根因研究。
+- **改动小且低风险**：不涉及安全、鉴权、资金、并发、持久化迁移、协议兼容、架构或对外接口契约变更、复杂跨模块状态流转，不新增依赖。明确的小文案、局部 UI 或小范围局部行为修正可纳入直修，并在收尾时同步更新关联 `docs/specs/<slug>.md`（未触及长期规格时写 `specs_index: not_applicable`）。
+- **根因清楚**：若为 `kind: bug` 且根因尚未落到可验证机制，跳过并建议先经 `task-draft-create`（或由 `/task-auto-run` 补查后分流）完成根因分析，本 skill 不代做深度根因研究。
 
-不满足准入时跳过该条，报告原因并建议走 `/task-create tNNNN` 正规立项，继续下一条。
+不满足准入时跳过该条，报告原因并建议走 `task-todo-create tNNNN` 正规立项，继续下一条。
 
 ## 流程
 
@@ -38,7 +37,7 @@ metadata:
 2. **TDD 修复**：可测行为先写失败测试，再修复。测试须触达生产逻辑；不弱化断言、不 mock 被测逻辑、不就地改旧测试预期伪造通过。
 3. 确认 `docs/blueprint/testing.md` 的 `verification_policy` 为 `project_configured`（否则停止），运行与改动相关的 `test_cmd`；改动触及用户或调用方可观察行为且 `blackbox_verify` 不是「无」时一并执行。
 4. 检查新增调试输出与临时文件，运行项目 lint/format，执行 `git diff --check`，Markdown 用 `md_format.py --changed`（确保零格式漂移）。
-5. 检查长期文档闭环：仅改动注释/局部实现且未改长期规格时，在 `progress.md` 的 `### 长期文档闭环` 写 `- specs_index: not_applicable: 具体原因`；否则同步更新关联 `docs/specs/<slug>.md` `tasks`。
+5. 检查长期文档闭环：仅改动注释/局部实现且未改长期规格时，在 `progress.md` 的 `### 长期文档闭环` 写 `- specs_index: not_applicable: 具体原因`；否则同步更新关联 `docs/specs/<slug>.md` `tasks`（并按需更新对应 spec 正文）。
 6. 原位填写 `docs/tasks/tNNNN_{slug}/progress.md`（保持 `task.md` 草稿形态不变，绝不事后补写伪造契约区与 AC）：
     - `## 实施笔记` 追加简明修复与验证记录；
     - `## 收尾报告 / ### 验收与验证` 填写 `- 结果：全部满足`、`- 测试：<实际命令与结果>`、`- 黑盒：<实际结果或「无（testing.md 未配置黑盒门禁）」>`、`- review：无（delivery_mode=direct，跳过独立审阅）`、`- AC 判定：草稿直修不适用`；
@@ -52,7 +51,7 @@ metadata:
 - 需要密钥、账号、外部环境或产品决策：停止整个队列并说明所需输入。
 - 用户指定停止。
 
-队列结束或停止时报告：已修复条目（`tNNNN` 与 commit SHA）、跳过条目与原因（含建议 `/task-create` 项）、停止点与剩余队列。
+队列结束或停止时报告：已修复条目（`tNNNN` 与 commit SHA）、跳过条目与原因（含建议 `task-todo-create` 项）、停止点与剩余队列。
 
 ## 边界
 

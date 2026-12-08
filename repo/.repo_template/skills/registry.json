@@ -2,57 +2,81 @@
   "version": 1,
   "skills": {
     "repo-cleanup": {
-      "role": "public"
+      "role": "public",
+      "model_invocable": true
     },
     "repo-template-sync": {
-      "role": "public"
+      "role": "public",
+      "model_invocable": true
     },
     "repo-template-sync-core": {
-      "role": "internal"
+      "role": "internal",
+      "model_invocable": false
     },
-    "task-bug": {
-      "role": "public"
+    "task-auto-run": {
+      "role": "public",
+      "model_invocable": false
     },
-    "task-create": {
-      "role": "public"
+    "task-draft-create": {
+      "role": "public",
+      "model_invocable": true
     },
-    "task-draft": {
-      "role": "public"
-    },
-    "task-fix": {
-      "role": "public"
+    "task-draft-run": {
+      "role": "public",
+      "model_invocable": false
     },
     "task-integrate": {
-      "role": "public"
+      "role": "public",
+      "model_invocable": true
     },
     "task-preflight": {
-      "role": "public"
+      "role": "public",
+      "model_invocable": true
     },
-    "task-run": {
-      "role": "public"
+    "task-todo-create": {
+      "role": "public",
+      "model_invocable": true
+    },
+    "task-todo-run": {
+      "role": "public",
+      "model_invocable": false
     },
     "task-work": {
-      "role": "internal"
+      "role": "internal",
+      "model_invocable": false
     },
     "template-issue-report": {
-      "role": "public"
+      "role": "public",
+      "model_invocable": true
     }
   },
   "calls": [
     {
-      "parent": "task-draft",
-      "child": "task-bug"
+      "parent": "task-auto-run",
+      "child": "task-draft-create"
     },
     {
-      "parent": "task-create",
-      "child": "task-bug"
+      "parent": "task-auto-run",
+      "child": "task-draft-run"
     },
     {
-      "parent": "task-run",
+      "parent": "task-auto-run",
+      "child": "task-todo-create"
+    },
+    {
+      "parent": "task-auto-run",
+      "child": "task-todo-run"
+    },
+    {
+      "parent": "task-todo-create",
+      "child": "task-draft-create"
+    },
+    {
+      "parent": "task-todo-run",
       "child": "task-work"
     },
     {
-      "parent": "task-run",
+      "parent": "task-todo-run",
       "child": "task-integrate"
     },
     {

@@ -3,8 +3,6 @@ name: repo-template-sync-core
 description: 同步流程本体。保留完整 status/plan/apply、回滚、测试、state 和审批语义；由 repo-template-sync 从固定来源直接读取。
 disable-model-invocation: true
 user-invocable: false
-metadata:
-  opencode/autoinvoke: "false"
 ---
 
 # repo-template-sync-core

@@ -1,5 +1,6 @@
 """消费仓契约套件边界：标记范围、默认门禁命令、同步验证命令。"""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -134,18 +135,21 @@ def test_sync_apply_runs_contract_suite(monkeypatch):
     assert calls["timeout"] == ctx.CONSUMER_TEST_TIMEOUT
 
 
-def test_all_consumer_skills_disable_model_invocation():
+def test_consumer_skills_match_registry_invocation_policy():
+    from skill_registry import validate_skill_entry
+
     skills_dir = REPO_ROOT / ".repo_template/skills"
-    skill_files = sorted(skills_dir.glob("*/SKILL.md"))
+    registry = json.loads((skills_dir / "registry.json").read_text(encoding="utf-8"))
+    skill_files = {p.parent.name: p for p in sorted(skills_dir.glob("*/SKILL.md"))}
     assert skill_files
-    for skill_md in skill_files:
-        text = skill_md.read_text(encoding="utf-8")
-        assert text.startswith("---\n"), f"{skill_md} missing frontmatter"
-        end = text.find("\n---\n", 4)
-        assert end != -1, f"{skill_md} unclosed frontmatter"
-        fm_lines = [ln.strip() for ln in text[4:end].splitlines() if ln.strip()]
-        assert "disable-model-invocation: true" in fm_lines, (
-            f"{skill_md.parent.name}/SKILL.md missing disable-model-invocation: true"
+    assert set(skill_files) == set(registry["skills"])
+    for name, skill_md in sorted(skill_files.items()):
+        entry = registry["skills"][name]
+        validate_skill_entry(
+            skill_md.parent,
+            name,
+            role=entry["role"],
+            model_invocable=entry["model_invocable"],
         )
 
 

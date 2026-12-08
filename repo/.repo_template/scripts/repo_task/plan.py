@@ -67,7 +67,7 @@ def chain_text(chain: dict) -> str:
 
 
 def _task_run_line(task_ids: list[str]) -> str:
-    return "/task-run " + " -> ".join(task_ids)
+    return "/task-todo-run " + " -> ".join(task_ids)
 
 
 def _chain_head_kind(data: dict, head_tid: str) -> str:
@@ -700,7 +700,7 @@ def build_execution_plan(*, mode: str = "batch", queue: list[str] | None = None,
 def format_plan_text(plan: dict, *, copy_only: bool = False) -> str:
     """人类可读 plan 输出。
 
-    active 链首语义：输出仍含 `/task-run`（task-run 可接续已有 worktree）；
+    active 链首语义：输出仍含 `/task-todo-run`（task-todo-run 可接续已有 worktree）；
     非 copy 模式标注「接续」；copy 模式在链行尾注释 `# 接续`。
     """
     titles = plan.get("titles") or {}
@@ -725,7 +725,7 @@ def format_plan_text(plan: dict, *, copy_only: bool = False) -> str:
         lines.append("（base 即 run-begin --base：链内以紧邻前一成员分支为 base，链首用默认分支。）")
     else:
         lines.append("== 本波可并发 ==")
-        lines.append("（链首 active = 接续运行中；runnable = 新启动。task-run 均可粘贴。）")
+        lines.append("（链首 active = 接续运行中；runnable = 新启动。task-todo-run 均可粘贴。）")
 
     if not chains:
         lines.append("（无可推荐链）")

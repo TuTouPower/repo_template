@@ -334,7 +334,13 @@ def test_export_rejects_accidentally_tracked_secret_before_touching_target(env):
 def test_registry_has_complete_roles_and_real_composition_edges():
     output = render_registry()
     assert "repo-template-sync-core" in output
-    assert "task-bug" in output and "task-create" in output and "task-draft" in output and "task-fix" in output
+    for name in (
+        "task-auto-run", "task-draft-create", "task-draft-run",
+        "task-todo-create", "task-todo-run",
+    ):
+        assert f"`{name}`" in output
+    for retired in ("task-bug", "task-draft", "task-fix", "task-create", "task-run"):
+        assert f"`{retired}`" not in output
     result = subprocess.run([sys.executable, str(SCRIPTS / "skill_registry.py")], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 

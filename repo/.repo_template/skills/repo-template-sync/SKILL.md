@@ -1,14 +1,11 @@
 ---
 name: repo-template-sync
-description: 同步启动器。直接运行固定来源中的同步器并读取 core，消费资产只在 apply 事务内修改。仅用户显式请求时运行。
-disable-model-invocation: true
-metadata:
-  opencode/autoinvoke: "false"
+description: 同步启动器。直接运行固定来源中的同步器并读取 core，消费资产只在经用户确认后的 apply 事务内修改。用户要求检查模板更新、同步或升级 repo_template 时调用。
 ---
 
 # repo-template-sync
 
-仅用户显式请求时同步。来源脚本与 core 直接读取，不复制到消费仓、不运行 prep。父子组合遵循 usage 与 registry：读取 canonical 正文，不调用宿主原生 Skill 工具。
+用户通过自然语言或 `/` 入口请求同步/升级模板时运行。来源脚本与 core 直接读取，不复制到消费仓、不运行 prep。父子组合遵循 usage 与 registry：读取 canonical 正文，不调用宿主原生 Skill 工具。
 
 1. 来源取用户输入，否则读本机 sync_state，缺失读可移植 sync_manifest。来源为本地产物根、工厂根或 Git URL；拼错路径不得当 URL。无法确定就停止。
 

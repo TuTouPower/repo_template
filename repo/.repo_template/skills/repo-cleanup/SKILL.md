@@ -1,9 +1,6 @@
 ---
 name: repo-cleanup
 description: 清理仓库缓存、构建产物与运行垃圾（pycache/pytest/logs/OS/编辑器/scratch），默认 dry-run；scratch 默认清理，3 天内有主草稿保留；node/artifacts/data 须点名。用户要求清理仓库垃圾、释放空间或核对可清文件时调用。
-disable-model-invocation: true
-metadata:
-  opencode/autoinvoke: "false"
 ---
 
 # repo-cleanup
@@ -12,7 +9,7 @@ metadata:
 
 ## 组合契约
 
-仅用户显式授权入口或 registry.json 已登记父流程可执行；作为子流程时由父流程直接读取本正文，原样传递参数、identity、owner_id 与授权，不扩大授权。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
+本入口允许自然语言或 `/` 入口触发，也可由 `registry.json` 已登记父流程直接读取本正文执行（原样传递参数、identity、owner_id 与授权，不扩大授权；禁止通过原生 Skill 工具嵌套调用）。无论如何触发，仅 `scan` 为只读预览，`apply` 删除前必须取得用户确认。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
 
 ## 流程
 

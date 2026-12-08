@@ -313,7 +313,7 @@ def _require_fresh_run(tid: str, *, repo: ctx.RepoContext) -> None:
     if task["status"] in ctx.UNSCHEDULED_STATUSES:
         sys.exit(
             f"run-begin 拒绝：{tid} 有效状态为 {task['status']}（草稿/暂搁不可进重装通道）；"
-            f"正式立项请先走 /task-create（promote {tid}），低风险直修请走 /task-fix {tid}"
+            f"正式立项请先走 task-todo-create（promote {tid}），低风险直修请走 /task-draft-run {tid}（或 /task-auto-run 统一清盘）"
         )
     if task["status"] != "todo":
         sys.exit(f"run-begin 拒绝：{tid} 有效状态为 {task['status']}（仅 todo 可新启动）；{hint}，不做隐式恢复")

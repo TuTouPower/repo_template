@@ -78,32 +78,35 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 
 <!-- skill_registry:start -->
 
-|skill|角色|
-|---|---|
-|`repo-cleanup`|用户入口|
-|`repo-template-sync`|用户入口|
-|`repo-template-sync-core`|内部正文流程|
-|`task-bug`|用户入口|
-|`task-create`|用户入口|
-|`task-draft`|用户入口|
-|`task-fix`|用户入口|
-|`task-integrate`|用户入口|
-|`task-preflight`|用户入口|
-|`task-run`|用户入口|
-|`task-work`|内部正文流程|
-|`template-issue-report`|用户入口|
+|skill|角色|触发方式|
+|---|---|---|
+|`repo-cleanup`|用户入口|自然语言 / `/` 入口|
+|`repo-template-sync`|用户入口|自然语言 / `/` 入口|
+|`repo-template-sync-core`|内部正文流程|仅父流程读取|
+|`task-auto-run`|用户入口|仅显式 `/` 入口|
+|`task-draft-create`|用户入口|自然语言 / `/` 入口|
+|`task-draft-run`|用户入口|仅显式 `/` 入口|
+|`task-integrate`|用户入口|自然语言 / `/` 入口|
+|`task-preflight`|用户入口|自然语言 / `/` 入口|
+|`task-todo-create`|用户入口|自然语言 / `/` 入口|
+|`task-todo-run`|用户入口|仅显式 `/` 入口|
+|`task-work`|内部正文流程|仅父流程读取|
+|`template-issue-report`|用户入口|自然语言 / `/` 入口|
 
 |父流程|子流程（直接读取 canonical 正文）|
 |---|---|
-|`task-draft`|`task-bug`|
-|`task-create`|`task-bug`|
-|`task-run`|`task-work`|
-|`task-run`|`task-integrate`|
+|`task-auto-run`|`task-draft-create`|
+|`task-auto-run`|`task-draft-run`|
+|`task-auto-run`|`task-todo-create`|
+|`task-auto-run`|`task-todo-run`|
+|`task-todo-create`|`task-draft-create`|
+|`task-todo-run`|`task-work`|
+|`task-todo-run`|`task-integrate`|
 |`repo-template-sync`|`repo-template-sync-core`|
 
 <!-- skill_registry:end -->
 
-父流程直接读取 `.repo_template/skills/{child}/SKILL.md` 执行正文，禁止通过原生 Skill 工具嵌套调用。只接受注册调用边，主路径传 `tid`、`owner_id`、写域与授权；`attempt` / `execution_id` 仅在 recovery 显式指定 exact identity 时传。父流程授权不扩大，缺少所需授权时停止；`analysis-only` 不含立项或 commit，merge 必须另行授权。自然语言匹配 description 不构成显式授权。
+父流程直接读取 `.repo_template/skills/{child}/SKILL.md` 执行正文，禁止通过原生 Skill 工具嵌套调用。只接受注册调用边，主路径传 `tid`、`owner_id`、写域与授权；`attempt` / `execution_id` 仅在 recovery 显式指定 exact identity 时传。父流程授权不扩大，缺少所需授权时停止；`analysis-only` 不含立项或 commit，merge 必须另行授权。触发分层以 `registry.json` 的 `model_invocable` 为唯一权威：仅 3 个公开执行入口（`task-auto-run` / `task-draft-run` / `task-todo-run`）与 2 个内部流程（`task-work` / `repo-template-sync-core`，另带 `user-invocable: false`）同时在 `SKILL.md` 顶层设置 `disable-model-invocation: true`（Claude / OpenCode）并在 `agents/openai.yaml` 设置 `policy.allow_implicit_invocation: false`（Codex）禁止自动触发；其余 7 个公开 skill 允许自然语言或 `/` 入口触发，但模型自动加载 skill 不跳过流程内的写盘、commit、apply、merge 或外部发布确认闸门。
 
 CLI/reviewer 接口与 skill 调用图分开：创建有效性用 `preflight {tid} --creation`；执行就绪用 `preflight {tid} --allow-todo`，执行期严格验证用 `preflight --require-verified --owner-id ...`。reviewer 只读，`review-status` 的 PASS/FAIL/INCOMPLETE 和 `next_action` 是机械判定，不授予写权。
 
@@ -119,8 +122,8 @@ Git 原生 `integrate` 的内容校验依赖 `git merge-tree --write-tree --name
 
 ## workflow 示例
 
-1. **草稿/缺陷与批量清盘最快路径**：`/task-draft` 持续记录 `draft`（或 `park`） / `/task-bug` 深度分析缺陷 → 低风险项直接 `/task-fix` 在主仓 `finish --direct` 单次提交直落 `done[direct]` → 剩余复杂 `draft` 由 `/task-create` 整理聚合（过时/重复/被合并项就地 `drop`）、补齐契约 `promote` 为 `todo` 并当场写齐 `depends_on`/`conflicts_with`、跑通 `task.py plan` 一次提交。
-2. **标准重装执行路径**：`task.py plan` / `task.py view --serve` → 一个或多个会话 `/task-run`（仅接受 `todo` / 待恢复 `active`）。主仓 `run-begin` → `render_review_prompts.py --tid {tid}` / worktree 内 `preflight` / `task.py review-status` / `finish` → 主仓 `run-close --result done` → 授权后 `/task-integrate`（统一调用 `task.py integrate {tid}` 与 `--continue`，自动识别单体/链尾；`direct` 模式不进入待合并清单）。阻塞或失败用 `run-close --result blocked|failed`。
+1. **全仓自动清盘最快路径**：通过 `task-draft-create` 持续记录 `draft`（或 `park`）与排查 bug 根因 → 运行 `/task-auto-run` 一次性盘点分流全部 `draft` 与存量 `todo`：确认一次分流表后自动先在主干直修低风险 `draft`（`task-draft-run` + `finish --direct`）、再统筹淘汰/聚合/立项重装 `draft`（`task-todo-create`）、无新产品歧义时默认直通串行跑完存量及新晋升 `todo`（`task-todo-run`），收尾统一询问 `task-integrate` 合并。
+2. **原子入口按需单步执行**：只直修指定轻草稿用 `/task-draft-run tNNNN`；只做立项排期不开工用 `task-todo-create`；`task.py plan` / `task.py view --serve` 后一个或多个会话跑固定队列用 `/task-todo-run`（仅接受 `todo` / 待恢复 `active`）。标准通道为主仓 `run-begin` → `render_review_prompts.py --tid {tid}` / worktree 内 `preflight` / `task.py review-status` / `finish` → 主仓 `run-close --result done` → 授权后 `task-integrate`（统一调用 `task.py integrate {tid}` 与 `--continue`，自动识别单体/链尾；`direct` 模式不进入待合并清单）。阻塞或失败用 `run-close --result blocked|failed`。
 3. **goal 自治队列**：先 `task.py goal` 冻结可调度队列并粘贴其输出的 `/goal` 行（内置调用 `task.py goal --check`）；`goal --check` 退出码 COMPLETE=0、STOPPED=3、INCOMPLETE=2、快照错误=1（COMPLETE 仅表示执行闭环，不表示全部已合主干）。`goal` 快照为 `version: 2`（含 `edges` 冻结拓扑）；`--reset` 重建覆盖、`--clear` 清除。
 
 ### `.repo_template/scripts/` 使用示例
@@ -139,9 +142,10 @@ python3 .repo_template/scripts/repo_state.py --help  # 完整工作树 vs baseli
 |系统|macOS、Linux 的 POSIX/Bash 路径；WSL/Git Bash 须自行验证软链与 shell，原生 Windows 全流程未验证|
 |基础工具|Python 3.15.2+、Git 2.38+、pytest、Bash；Markdown 使用 md_kx（发行名 md-kx）|
 |工厂测试|Node 22；工厂全量 pytest，消费默认 contract 不运行全部 Git 集成场景|
-|Claude|原生加载 `CLAUDE.md`，须由宿主全局配置加载 `AGENTS.md` 或在消费仓根自建 `CLAUDE.md` 引入 `@AGENTS.md`；依赖用户 `/` 入口、文件读取与工具权限；使用 disable-model-invocation 和内部 user-invocable=false|
+|Claude|原生加载 `CLAUDE.md`，须由宿主全局配置加载 `AGENTS.md` 或在消费仓根自建 `CLAUDE.md` 引入 `@AGENTS.md`；仅原生读取 `.claude/skills/`（须保留 `.claude/skills/` 软链）；支持顶层 `disable-model-invocation: true` 和内部 `user-invocable: false`|
+|Codex|原生读取 `.agents/skills/`；通过 `agents/openai.yaml` 的 `policy.allow_implicit_invocation: false` 禁止隐式自动触发（仍支持用户显式 `$skill-name` 调用；不解析 `SKILL.md` 的 `disable-model-invocation`）|
 |Kimi Code|使用显式入口与文件读取；原生 Skill 禁用字段兼容性须按安装版本实测|
-|OpenCode|使用 metadata.opencode/autoinvoke=false，公开命令由 link-skills 生成；不依赖 v2 兼容别名|
+|OpenCode|原生读取 `.agents/skills/`（并兼容 `.claude/skills/`）与顶层 `disable-model-invocation: true`（等价 `autoinvoke: false`，从模型自动发现列表隐藏；公开 `/` 命令经 `link-skills` 薄层按 ID 加载）。OpenCode 原生允许模型已知 ID 时显式按工具加载，因此各执行入口与内部流程正文仍保留写域与显式授权守卫；不依赖 v2 兼容别名|
 |可选能力|后台子代理不支持时顺序执行；goal 仅宿主支持时使用；hooks 需显式 install-hooks|
 |网络|本地固定来源可离线同步；URL clone/fetch 与 GitHub issue 需要网络及用户现有凭据|
 

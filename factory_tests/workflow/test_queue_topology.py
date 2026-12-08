@@ -125,9 +125,9 @@ def test_plan_batch_json_does_not_gain_queue_fields(git_repo):
 # --------------------------------------------------------------------------
 
 
-def test_task_run_skill_and_architecture_describe_chain_grouping():
+def test_task_todo_run_skill_and_architecture_describe_chain_grouping():
     product = FACTORY_ROOT / "repo" / ".repo_template"
-    skill = (product / "skills" / "task-run" / "SKILL.md").read_text(encoding="utf-8")
+    skill = (product / "skills" / "task-todo-run" / "SKILL.md").read_text(encoding="utf-8")
     assert "plan --serial --json" in skill
     assert "--base {base.branch}" in skill
     assert "只停当前链" in skill

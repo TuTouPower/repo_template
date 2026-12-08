@@ -278,7 +278,7 @@ def resolve_start_base(
 ) -> tuple[str, str]:
     """解析 start base。
 
-    `task-run` 链式：后一个 task 从上一个已完成 task 分支创建，传 `--base`。
+    `task-todo-run` 链式：后一个 task 从上一个已完成 task 分支创建，传 `--base`。
     多会话手动并发：用户未传 `--base` 且最新前置未合并主干时，由 `cmd_start`
     自动落到前置分支 tip（见 integration.py）；否则从主干 HEAD 创建。
     """

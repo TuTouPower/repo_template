@@ -1,15 +1,13 @@
 ---
 name: task-work
-description: 内部实施流程：task-run 读取正文后在登记 worktree 实施并完成 review，止于一个实现 commit。
+description: 内部实施流程：task-todo-run 读取正文后在登记 worktree 实施并完成 review，止于一个实现 commit。
 disable-model-invocation: true
 user-invocable: false
-metadata:
-  opencode/autoinvoke: "false"
 ---
 
 # task-work
 
-在已登记的 task worktree 中完成一个 task，止于 `finish` 提交的一个实现 commit。主仓 `run-begin`、`run-close` 和 merge 由 `task-run` 负责。项目骨架与状态权威见 `AGENTS.md`；工具链写权和调用契约见 `.repo_template/docs/usage.md`。
+在已登记的 task worktree 中完成一个 task，止于 `finish` 提交的一个实现 commit。主仓 `run-begin`、`run-close` 和 merge 由 `task-todo-run` 负责。项目骨架与状态权威见 `AGENTS.md`；工具链写权和调用契约见 `.repo_template/docs/usage.md`。
 
 ## 组合契约
 
@@ -49,4 +47,4 @@ metadata:
 
 ## 完成
 
-交给 `task-run`：`tid`、分支与最终 commit SHA，附测试、黑盒、review、旁支新建 `draft` task / finding 和 worktree 摘要。已提交后的 review 修复按 `recovery.md` 处理；停止时报告门禁、所需输入和恢复入口。
+交给 `task-todo-run`：`tid`、分支与最终 commit SHA，附测试、黑盒、review、旁支新建 `draft` task / finding 和 worktree 摘要。已提交后的 review 修复按 `recovery.md` 处理；停止时报告门禁、所需输入和恢复入口。

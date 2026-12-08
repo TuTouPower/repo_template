@@ -664,12 +664,12 @@ function buildChainCard(chain) {
   var copyBtn = el('button', {
     type: 'button',
     class: 'icon-btn',
-    title: '复制本链 /task-run 命令（与 plan --copy 一致）',
+    title: '复制本链 /task-todo-run 命令（与 plan --copy 一致）',
   }, ['⎘']);
   copyBtn.addEventListener('click', function (ev) {
     ev.stopPropagation();
-    // 与 task.py plan --copy 对齐：可粘贴 /task-run
-    var line = '/task-run ' + chain.taskIds.join(' -> ');
+    // 与 task.py plan --copy 对齐：可粘贴 /task-todo-run
+    var line = '/task-todo-run ' + chain.taskIds.join(' -> ');
     if (chain.head_kind === 'continue') line += '  # 接续 active';
     copyText(line);
     showToast('已复制 ' + chain.name);
@@ -1070,7 +1070,7 @@ function bindEvents() {
     }
     // 与 task.py plan --copy 对齐
     copyText(plan.chains.map(function (c) {
-      var line = '/task-run ' + c.taskIds.join(' -> ');
+      var line = '/task-todo-run ' + c.taskIds.join(' -> ');
       if (c.head_kind === 'continue') line += '  # 接续 active';
       return line;
     }).join('\n'));

@@ -144,7 +144,7 @@ def test_goal_freezes_default_queue_and_prints_paste_line(git_repo):
     result = _cli(git_repo, "goal")
     assert result.returncode == 0, result.stderr
     assert _snapshot(git_repo)["queue"] == ["t0001", "t0002"]
-    assert "/goal 按 task-run skill 链式串行执行冻结队列 [t0001, t0002]" in result.stdout
+    assert "/goal 按 task-todo-run skill 链式串行执行冻结队列 [t0001, t0002]" in result.stdout
     assert "goal --check" in result.stdout
 
 

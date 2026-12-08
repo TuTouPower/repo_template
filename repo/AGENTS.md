@@ -21,8 +21,8 @@
 |`docs/archive/`|消费仓自有历史（研究、蓝图、旧计划等）；模板不管理|日常只追加；模板迁移不删除|
 |`schemas/`|跨服务接口契约|改契约走 task 流程|
 |`config/`|配置（默认 + 环境覆盖 +`.env.example`）|仅`.env.example` 入库；真值写本地 `.env`|
-|`src/` `tests/` `assets/`|源码、测试、静态源|仅在 task 执行期按 spec 修改，或经授权由 `task-fix` 在默认分支直修；debug 复现不得写入|
-|`scripts/`|用户项目脚本|仅在 task 执行期按 spec 修改，或经授权由 `task-fix` 在默认分支直修；debug 复现不得写入|
+|`src/` `tests/` `assets/`|源码、测试、静态源|仅在 task 执行期按 spec 修改，或经授权由 `task-draft-run`（含 `task-auto-run` 编排）在默认分支直修；debug 复现不得写入|
+|`scripts/`|用户项目脚本|仅在 task 执行期按 spec 修改，或经授权由 `task-draft-run`（含 `task-auto-run` 编排）在默认分支直修；debug 复现不得写入|
 |`.repo_template/`|模板工具链（skills、scripts、docs、hooks）|仅模板演进时修改；细目与写权见`.repo_template/docs/usage.md`|
 |`artifacts/` `data/` `.scratch/`|产物、项目程序运行数据、一次性草稿|运行与草稿；`artifacts/` `data/` 须点名才清；`.scratch/` 默认由 `repo-cleanup` 清理，无主随时清，有主超过 3 天未修改也清，不放需长期保留的文件，长期保留放 `local/`；debug 复现和临时实验只写`.scratch/`（已 gitignore）；需保留的 spike 验证材料写 `docs/spikes/{sid}_{slug}/code/`|
 |`local/`|用户私有本地文件：备份、大文件、参考资料等不入库内容（已 gitignore；目录随模板存在，`.gitkeep` 占位）|只属于用户：工具链不扫描、不清理、不链接；agent 未经用户点名不读写；task worktree 需要时在 `.worktreeinclude` 声明 `/local/`|
@@ -33,7 +33,7 @@
 - TDD：可测部分先红后绿；测试须触达生产逻辑。实现变更让旧测试语义失效时，新增覆盖新语义的测试；旧测试原样保留或整体删除并写明理由，**禁止就地把旧测试的预期改成当前实现的输出**。
 - 用户未明确要求修改，且当前任务不在获准写入的 skill 流程中时，禁止修改未被 gitignore 的代码文件。
 - task 状态以 `task.py list`（默认有效状态）为准；进行中 task 的状态在其合并前不进主干，细则见 `.repo_template/docs/usage.md`「task 状态读取」。
-- 每个标准通道 task 恰好一个实现 commit（低风险 `draft` 经 `task-fix` + `finish --direct` 在默认分支单提交直修）；review 失效的修复见 `.repo_template/docs/recovery.md`；创建期和状态维护 commit 分开。每个 commit 必须独立可验证，有工程意义。
+- 每个标准通道 task 恰好一个实现 commit（低风险 `draft` 经 `task-draft-run` + `finish --direct` 在默认分支单提交直修）；review 失效的修复见 `.repo_template/docs/recovery.md`；创建期和状态维护 commit 分开。每个 commit 必须独立可验证，有工程意义。
 - 发现 commit 混入不属于当前工作的改动时，立即停止工作并向用户汇报；未经用户确认，不继续提交、合并或修正。
 - 使用 `.repo_template` 提供的工具链、skills、hooks、模板文件时发现缺陷，不静默处理、不自行绕过或修改，报告用户决定。
 - task 六态：`draft` / `parked` / `todo` / `active` / `done`（`standard` | `direct`） / `dropped`（`obsolete` | `duplicate` | `combined` | `rejected`）。

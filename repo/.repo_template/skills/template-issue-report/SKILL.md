@@ -1,9 +1,6 @@
 ---
 name: template-issue-report
-description: 将消费仓发现的模板工具链或约定问题写成脱敏 issue；只描述现象和期望，不替模板仓定位根因。
-disable-model-invocation: true
-metadata:
-  opencode/autoinvoke: "false"
+description: 将消费仓发现的模板工具链或约定问题写成脱敏 issue；只描述现象和期望，不替模板仓定位根因。用户要求向模板仓上报工具链、skill 或工作流缺陷/需求时调用。
 ---
 
 # template-issue-report
@@ -12,7 +9,7 @@ metadata:
 
 ## 组合契约
 
-仅用户显式授权入口或 registry.json 已登记父流程可执行；作为子流程时由父流程直接读取本正文，原样传递参数、identity、owner_id 与授权，不扩大授权。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
+本入口允许自然语言或 `/` 入口触发，也可由 `registry.json` 已登记父流程直接读取本正文执行（原样传递参数、identity、owner_id 与授权，不扩大授权；禁止通过原生 Skill 工具嵌套调用）。无论如何触发，本地起草与脱敏可自动完成，但向外部 GitHub 仓库执行 `gh issue create` 发布前必须先向用户展示拟发内容并取得明确发布授权。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
 
 ## 流程
 
@@ -21,7 +18,7 @@ metadata:
 3. 分类为 `bug` 或 `需求`。
 4. 在 `.scratch/repo_template_issues/` 写本地完整版，使用既定报告模板；文件以 front matter `issue: ""` 开头，发布地址回写此字段。
 5. 生成 `.issue.md` 脱敏版：去除用户名、绝对路径、仓库名、业务细节、内部 URL/IP 和所有 secret；模板相对路径可保留。
-6. 从已确认的模板源确定 GitHub `<owner>/<repo>`，不要默认用消费仓 origin。核对 `gh` 可用且已登录、目标仓库与脱敏正文，查重后用 `gh issue create --repo <owner>/<repo> --title <问题摘要> --body-file <脱敏版路径>` 发布。目标无法确认或 GitHub 不可用则停止发布，报告两份本地文件供人工交接。成功须取得 issue 编号或地址，并把 `https://github.com/<owner>/<repo>/issues/<编号>` 回写到本地完整版 front matter 的 `issue` 字段；超时先查询是否已创建，查到后同样回写。发布失败时字段保持为空，并提示用户：未发布报告 3 天未修改会被 `repo-cleanup` 清理，需长期保留请移到 `local/`。
+6. 从已确认的模板源确定 GitHub `<owner>/<repo>`，不要默认用消费仓 origin。核对 `gh` 可用且已登录、目标仓库与脱敏正文并查重；目标无法确认或 GitHub 不可用则停止发布，报告两份本地文件供人工交接。核对无误后，先向用户展示目标 `<owner>/<repo>`、拟发标题与 `.issue.md` 脱敏正文并请求明确发布授权（禁止未经确认直接外发；若用户仅要求准备或核对材料则止于两份本地文件，并提示未发布报告 3 天未修改会被 `repo-cleanup` 清理，需长期保留请移到 `local/`）。仅在用户明确批准发布后，执行 `gh issue create --repo <owner>/<repo> --title <问题摘要> --body-file <脱敏版路径>`。成功须取得 issue 编号或地址，并把 `https://github.com/<owner>/<repo>/issues/<编号>` 回写到本地完整版 front matter 的 `issue` 字段；超时先查询是否已创建，查到后同样回写。发布失败时字段保持为空，并提示上述 3 天清理规则。
 
 ## 报告结构
 

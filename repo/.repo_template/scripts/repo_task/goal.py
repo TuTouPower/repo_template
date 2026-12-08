@@ -47,10 +47,10 @@ CLOSED_STATES = {"closed", "integrated"}
 STOP_STATES = {"blocked", "failed", "dropped"}
 
 GOAL_LINE_TEMPLATE = (
-    '/goal 按 task-run skill 链式串行执行冻结队列 [{queue}]'
+    '/goal 按 task-todo-run skill 链式串行执行冻结队列 [{queue}]'
     "（快照 Git common dir/repo_template/goal_queue.json，禁止变更队列成员）。"
     "队列执行授权已给出：禁止逐 task 征求确认、禁止进入 plan mode；"
-    "停止条件仅限 task-run skill「停止条件」列举项；attempt report=blocked 只停所在链："
+    "停止条件仅限 task-todo-run skill「停止条件」列举项；attempt report=blocked 只停所在链："
     "按 skill 跳过该链后续成员并继续其它链。"
     "队列处理完后按 skill 一次性列出待合分支并询问合并授权。"
     "终态判定：在主仓根目录运行 python3 .repo_template/scripts/task.py goal --check——"
@@ -77,7 +77,7 @@ def _compute_queue(args, repo) -> list[str]:
             status = task["status"]
             if status in ctx.UNSCHEDULED_STATUSES:
                 raise ctx.TaskDataError(
-                    f"{tid} status={status}（草稿/暂搁不可入 goal 队列；请先 promote 为 todo 或走 /task-fix）"
+                    f"{tid} status={status}（草稿/暂搁不可入 goal 队列；请先 promote 为 todo 或走 /task-draft-run）"
                 )
             if status in ctx.TERMINAL_STATUSES:
                 raise ctx.TaskDataError(f"{tid} 已是终态（{status}）；done/dropped 永不入队")

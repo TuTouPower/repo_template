@@ -1,9 +1,6 @@
 ---
 name: task-integrate
-description: 合并已完成的分支态 standard done 单 task 分支或线性链尾；必须明确授权，只合入本地主干，不 push。
-disable-model-invocation: true
-metadata:
-  opencode/autoinvoke: "false"
+description: 合并已完成的分支态 standard done 单 task 分支或线性链尾；必须经用户明确确认后才执行合并，只合入本地主干，不 push。用户要求合并已完成分支或查看待合分支时调用。
 ---
 
 # task-integrate
@@ -12,7 +9,7 @@ metadata:
 
 ## 组合契约
 
-仅用户显式授权入口或 `registry.json` 已登记父流程可执行；作为子流程时由父流程直接读取本正文，原样传递参数、identity、owner_id 与授权，不扩大授权。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
+本入口允许自然语言或 `/` 入口触发，也可由 `registry.json` 已登记父流程（`task-todo-run`）直接读取本正文执行（原样传递参数、identity、owner_id 与授权，不扩大授权；禁止通过原生 Skill 工具嵌套调用）。无论如何触发，真正执行 merge 前必须核对待合分支并取得用户明确批准。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
 
 ## 合并前门禁
 

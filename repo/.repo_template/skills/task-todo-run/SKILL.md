@@ -1,26 +1,24 @@
 ---
-name: task-run
-description: 按用户给定顺序串行执行固定 todo/active task 队列：task-work 实施、run-close 收尾；merge 不在启动授权内，整链完成后再询问。用户要求连续跑一批 task 或粘贴 /task-run 队列时调用。
+name: task-todo-run
+description: 按给定顺序串行执行固定 todo/active task 队列：task-work 实施、run-close 收尾；merge 不在启动授权内，整链完成后再询问。仅用户显式粘贴 /task-todo-run 或 /goal 冻结队列时调用。
 disable-model-invocation: true
-metadata:
-  opencode/autoinvoke: "false"
 ---
 
-# task-run
+# task-todo-run
 
-按用户给定顺序串行执行固定 `todo`（及待恢复 `active`）task 队列。单 task 实施由 `task-work` 完成，合并由 `task-integrate` 完成。严禁将 `draft`、`parked` 或已终态 task 纳入执行队列。
+按给定顺序串行执行固定 `todo`（及待恢复 `active`）task 队列。单 task 实施由 `task-work` 完成，合并由 `task-integrate` 完成。严禁将 `draft`、`parked` 或已终态 task 纳入执行队列。
 
 ## 组合契约
 
-仅用户显式授权入口或 `registry.json` 已登记父流程可执行；作为子流程时由父流程直接读取本正文，原样传递参数、identity、owner_id 与授权，不扩大授权。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
+仅用户显式 `/` 入口、`/goal` 冻结队列或 `registry.json` 已登记父流程（`task-auto-run`）可执行；作为子流程时由父流程直接读取本正文，原样传递参数、identity、owner_id 与授权，不扩大授权。完整规则见 `.repo_template/docs/usage.md`「skill 调用」。
 
 ## 授权与队列
 
 执行范围严格限定在已获授权的队列成员内，队列外任务绝不执行。merge 不在启动授权内，队列处理完后必须单独向用户请求明确授权。
 
-- 显式指定 `tNNNN` 或经 `task.py goal --check` 核验的 `/goal` 冻结队列：成员必须均处于可调度状态（`todo` 或待恢复 `active`）；执行范围严格锁定为给定的成员序列；队列内成员按指定顺序执行到各自实现 commit 与 `run-close` 收尾，不逐 task 询问 commit。
-- 无参数调用：必须先列出 `task.py plan --serial --json` 拟定执行的成员清单（仅含 `todo`/`active`，含 `tid`、title、顺序、所属链与 base）并向用户确认，取得明确同意后方可开始执行，禁止静默全量执行。
-- `draft` / `parked` / `done` / `dropped` 严禁作为新执行成员；若用户显式点名了 `draft` 或 `parked`，报错拒绝并提示先走 `/task-create`（或低风险直修 `/task-fix`）。
+- 显式指定 `tNNNN`、经 `task.py goal --check` 核验的 `/goal` 冻结队列、或由 `task-auto-run` 传入的已获授权目标队列：成员必须均处于可调度状态（`todo` 或待恢复 `active`）；执行范围严格锁定为给定的成员序列；队列内成员按指定顺序执行到各自实现 commit 与 `run-close` 收尾，不逐 task 询问 commit。
+- 无参数独立调用：必须先列出 `task.py plan --serial --json` 拟定执行的成员清单（仅含 `todo`/`active`，含 `tid`、title、顺序、所属链与 base）并向用户确认，取得明确同意后方可开始执行，禁止静默全量执行。
+- `draft` / `parked` / `done` / `dropped` 严禁作为新执行成员；若用户显式点名了 `draft` 或 `parked`，报错拒绝并提示先走 `task-todo-create`（或低风险直修 `/task-draft-run`、全仓自动分流 `/task-auto-run`）。
 - 队列启动后成员和顺序固定；依赖必须位于依赖者之前。队列外依赖须在 `run-begin` 前已 `done`（若未合入主干，链首 `run-begin` 可加 `--base <链尾分支>` 或在未指定 `--base` 时由脚本自动落到未合并依赖分支 tip）。
 - 队列按[执行拓扑](../../docs/architecture.md#%E6%89%A7%E8%A1%8C%E6%8B%93%E6%89%91)分链。执行前运行 `task.py plan --serial --json {队列 tid 按顺序}`（无参数调用直接用默认队列的输出），读取 `members[]` 的 `chain`、`base.tid`、`base.branch` 与 `queue_chains[]` 的 `tail`；队列启动后沿用该结果。
 

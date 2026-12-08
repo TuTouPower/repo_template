@@ -635,8 +635,8 @@ def cmd_preflight(args):
         print(f"# preflight {args.tid}")
         print(
             f"  FAIL : status={fm['status']}（未晋升 todo 的草稿/暂搁任务）；"
-            f"若须完整契约正式实施请先走 /task-create（promote {args.tid}）补契约，"
-            f"若为低风险直修候选请走 /task-fix {args.tid}（finish --direct）"
+            f"若须完整契约正式实施请先走 task-todo-create（promote {args.tid}）补契约，"
+            f"若为低风险直修候选请走 /task-draft-run {args.tid}（finish --direct）"
         )
         print("\npreflight=FAIL（1 项）；修复后重跑")
         sys.exit(1)
@@ -1324,7 +1324,7 @@ def _finish_direct_locked(args) -> None:
         if has_contract_section(spec_text):
             sys.exit(
                 f"finish=FAIL：{tid} 的 task.md 已包含 ## 契约区，不能走 --direct 直修；"
-                f"请走 promote {tid} + /task-run 标准通道。零写入退出"
+                f"请走 promote {tid} + /task-todo-run 标准通道。零写入退出"
             )
         draft_problems, _ = validate_draft_task_documents(spec_text, body)
         if draft_problems:

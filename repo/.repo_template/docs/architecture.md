@@ -7,7 +7,7 @@ task 工具链的执行拓扑、六态状态机、双通道交付、review 与�
 全仓工作项收敛为单一 `task`（`t0001~t9999`），与 `spike`（`s0001~s9999`）、`finding`（`d0001~d9999`）构成正交三实体：
 
 - **未排期池（`draft` / `parked`）**：仅包含 `# Task spec` + `## 背景`（普通需求 `kind: entry` 或缺陷分析 `kind: bug`）。严禁持有 `depends_on` / `conflicts_with` 边；`plan` / `goal` / `run-begin` 严格排除，任何活跃任务引用 `draft` / `parked` / `dropped` 立即报 `invalid_graph` 阻断。`parked` 表示用户明确暂搁（必填非空 `note`），无参批扫静默跳过。
-- **调度与标准执行池（`todo` / `active`）**：具备完整三段式契约（`## 背景` + `## 契约区` + `## 上下文区`）与行为 `AC-NNNN`。每个标准通道 `todo` task 通过独立分支 `tNNNN_{slug}` 和 worktree 执行，产出恰好 1 个实现 commit（含 `delivery_mode="standard"` `handoff.json`）。`task-run` 按给定顺序串行执行，并按成员间 `depends_on` / `conflicts_with` 连通分量分链；链首以默认分支为 base，后继以紧邻前一成员分支为 `--base`：
+- **调度与标准执行池（`todo` / `active`）**：具备完整三段式契约（`## 背景` + `## 契约区` + `## 上下文区`）与行为 `AC-NNNN`。每个标准通道 `todo` task 通过独立分支 `tNNNN_{slug}` 和 worktree 执行，产出恰好 1 个实现 commit（含 `delivery_mode="standard"` `handoff.json`）。`task-todo-run` 按给定顺序串行执行，并按成员间 `depends_on` / `conflicts_with` 连通分量分链；链首以默认分支为 base，后继以紧邻前一成员分支为 `--base`：
 
 ```text
 main ─┬─ t0001 ── t0003 ── t0004   链 1：三者经依赖或冲突相连
@@ -42,7 +42,7 @@ run-begin(start → reserve → claim) → task-work(finish) → run-close(termi
 
 - `depends_on`：真实硬前置（仅限 `todo`/`active`/`done`）；有环、引用缺失或引用 `draft`/`parked`/`dropped` 均拒绝。
 - `conflicts_with`：并发提示；单向声明按无向读取；不引用 `draft`/`parked`/`dropped`。
-- `task-create` 在建库或晋升 `todo` 同一轮内写齐 `depends_on`/`conflicts_with` 并跑 `task.py plan` 验图，不再设独立 `/task-schedule` 与 `/task-combine`。
+- `task-todo-create` 在建库或晋升 `todo` 同一轮内写齐 `depends_on`/`conflicts_with` 并跑 `task.py plan` 验图，不再设独立 `/task-schedule` 与 `/task-combine`。
 - `task.py view` 展示全部六态分箱与调度建议；`task.py plan` 只规划 `todo`/`active` 队列。
 
 ## Task 存储架构与核心资产保护
@@ -101,11 +101,12 @@ git merge --no-ff --no-commit <branch-or-tail>
 
 |阶段|写域|职责|
 |---|---|---|
-|`task-draft` / `task-bug`|当前新增/更新的 `draft` / `parked` 目录、`.scratch/`|快速记录需求草稿或排查缺陷根因并登记 `kind: bug` 草稿；不改生产代码|
-|`task-fix`|主仓默认分支实现/测试/文档及当前 `draft` 目录|`draft` 低风险直修；`finish --direct` 原位落盘 `done[direct]` + `handoff.json` + 单commit|
-|`task-create`|本批 `todo` / 淘汰 `dropped` 任务目录|直建或整理 `draft` 晋升 `todo`、补齐契约、同轮写依赖冲突边并跑 `plan`|
+|`task-draft-create`|当前新增/更新的 `draft` / `parked` 目录、`.scratch/`|快速记录需求草稿或排查缺陷根因、同类位点与测试缺口并登记 `kind: bug` 草稿；含 `analysis-only` 供上层补查；不改生产代码|
+|`task-draft-run`|主仓默认分支实现/测试/文档及当前 `draft` 目录|`draft` 低风险直修；`finish --direct` 原位落盘 `done[direct]` + `handoff.json` + 单 commit|
+|`task-todo-create`|本批 `todo` / 淘汰 `dropped` 任务目录|直建或整理 `draft` 晋升 `todo`、补齐契约、同轮写依赖冲突边并跑 `plan`|
 |`task-work`|当前 task worktree|实现、测试、黑盒、review、纯新增旁支 `draft`/`finding`、`finish` 提交标准实现 commit|
-|`task-run`|主仓控制面|`run-begin`、`run-close`、队列推进|
+|`task-todo-run`|主仓控制面|`run-begin`、`run-close`、队列推进|
+|`task-auto-run`|按阶段委托上述子流程写域|全仓盘点分流 `draft` 与存量 `todo`，严格串行编排 `task-draft-run` → `task-todo-create` → `task-todo-run`|
 |`task-integrate`|主仓默认分支|经授权执行 Git merge、`integrated` 与分支清理|
 
 ## 实体协议（v3）与原子写

@@ -16,4 +16,4 @@ Agent 友好的通用仓库模板工厂。产物在 [`repo/`](repo/)，本仓设
 - 工具链：`repo/.repo_template/`
 - 测试：工厂全量命令与范围见 [`AGENTS.md`](AGENTS.md)；消费仓默认门禁见 [`repo/docs/blueprint/testing.md`](repo/docs/blueprint/testing.md)
 
-未点名不要对工厂仓走消费侧 `/task-create`。
+未点名不要对工厂仓走消费侧 `task-todo-create` / `/task-auto-run` 等任务流程。

@@ -160,10 +160,10 @@ def test_format_includes_titles_and_copy_mode():
     plan["unlocks"] = []
     text = format_plan_text(plan)
     assert "扣减 owner" in text
-    assert "/task-run t0001 -> t0002" in text
+    assert "/task-todo-run t0001 -> t0002" in text
     assert plan["chains"][0].get("head_kind") == "start"
     copy = format_plan_text(plan, copy_only=True)
-    assert copy.strip() == "/task-run t0001 -> t0002"
+    assert copy.strip() == "/task-todo-run t0001 -> t0002"
     assert "扣减" not in copy
 
 
@@ -197,7 +197,7 @@ def test_active_head_kind_continue_and_copy_annotation():
     text = format_plan_text(plan)
     assert "[接续]" in text
     copy = format_plan_text(plan, copy_only=True)
-    assert "/task-run t0001 -> t0002" in copy
+    assert "/task-todo-run t0001 -> t0002" in copy
     assert "接续 active" in copy
 
 
@@ -247,7 +247,7 @@ def test_serial_copy_single_line():
     plan = compute_serial_plan(data)
     plan["titles"] = {"t0001": "a", "t0002": "b"}
     copy = format_plan_text(plan, copy_only=True)
-    assert copy.strip() == "/task-run t0001 -> t0002"
+    assert copy.strip() == "/task-todo-run t0001 -> t0002"
 
 
 def test_serial_conflict_sort_tolerates_non_tid_keys():
@@ -434,7 +434,7 @@ def test_serial_text_shows_chain_and_base_per_member_and_merge_commands():
     assert "integrate t0002" in text
     assert "integrate-chain" not in text
     # 复制模式仍是单行队列
-    assert format_plan_text(plan, copy_only=True).strip() == "/task-run t0001 -> t0002 -> t0003"
+    assert format_plan_text(plan, copy_only=True).strip() == "/task-todo-run t0001 -> t0002 -> t0003"
 
 
 def test_compute_schedule_excludes_draft_and_parked(tmp_path, monkeypatch):
