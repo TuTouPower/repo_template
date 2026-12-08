@@ -633,6 +633,31 @@ def test_entity_storage_migration_preserves_pending_body_indentation(repo):
     assert "def foo():\n    return 42" in text
 
 
+def test_entity_storage_migration_upgrades_ac_ids_in_pending_converted_spec(repo):
+    """Pending 转 task 时三位 AC 编号必须升四位，否则迁移后永远无法收敛。
+
+    回归：转换写入发生在 task 升级之后，曾用 pending 原始正文覆盖已改写的 task.md，
+    使 fresh 计划持续报告 needs_write，entity-created-at 迁移因此拒绝执行。
+    """
+    _setup_legacy_repo(repo)
+    p1 = repo / "docs/pending/todo/p001_fix_cli.md"
+    p1.write_text(
+        "# p001 fix cli\n\n- [ ] AC-001 修复 cli 退出码\n\n## 背景\n\n- 内容：修复 cli\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "chore: pending with 3-digit AC")
+    sync = ctx.SyncContext.for_consumer(repo)
+
+    migrate_entity_storage(sync=sync, write=True)
+
+    target = repo / "docs/tasks/t0003_fix_cli/task.md"
+    text = target.read_text(encoding="utf-8")
+    assert "AC-0001" in text
+    assert "AC-001 " not in text
+    assert entity_storage_migration_status(sync=sync) == []
+
+
 def test_entity_storage_migration_cleans_template_gitkeep(repo):
     """P1-7：模板自带 .gitkeep 占位文件不得阻断清理，也不得残留。"""
     _setup_legacy_repo(repo)

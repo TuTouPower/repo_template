@@ -1327,7 +1327,7 @@ def _build_converted_pending_item(
     final_task_rel = f"{rel_dir}/task.md"
     final_prog_rel = f"{rel_dir}/{PROGRESS_FILE}"
 
-    final_task_md = update_exact_path_references(
+    final_task_md = _rewrite_task_spec_text(
         raw_task_md,
         doc_rel=cand.doc_base,
         final_doc_rel=final_task_rel,
@@ -1369,8 +1369,9 @@ def _build_converted_pending_item(
         history_lines=history_lines,
         reason=legacy_reason,
     )
-    final_prog_body = update_exact_path_references(
+    final_prog_body = _rewrite_progress_body_text(
         raw_prog_body,
+        p_to_t=p_to_t,
         doc_rel=cand.doc_base,
         final_doc_rel=final_prog_rel,
         path_mappings=path_mappings,
@@ -1429,11 +1430,37 @@ def _rewrite_progress_body_text(
     )
 
 
+def _normalize_ac_3to4(line: str) -> str:
+    return _AC_3DIGIT_RE.sub(lambda m: f"AC-{int(m.group(1)):04d}", line)
+
+
+def _upgrade_ac_ids(text: str) -> str:
+    """三位 AC 编号统一升四位（围栏内原样保留）。"""
+    return _rewrite_outside_fences(text, _normalize_ac_3to4)
+
+
+def _rewrite_task_spec_text(
+    text: str,
+    *,
+    doc_rel: str,
+    final_doc_rel: str,
+    path_mappings: list[tuple[str, str, bool]],
+    consumer: Path,
+) -> str:
+    return update_exact_path_references(
+        _upgrade_ac_ids(text),
+        doc_rel=doc_rel,
+        final_doc_rel=final_doc_rel,
+        path_mappings=path_mappings,
+        consumer=consumer,
+    )
+
+
 def _rewrite_review_report(text: str) -> str:
     def _transform_line(line: str) -> str:
         if line.lstrip().startswith("reviewed_scope:"):
             return line
-        updated = _AC_3DIGIT_RE.sub(lambda m: f"AC-{int(m.group(1)):04d}", line)
+        updated = _normalize_ac_3to4(line)
         updated = _upgrade_finding_tags(updated)
         return updated
 
@@ -1700,11 +1727,8 @@ def _upgrade_existing_task(
     spec_src = source_dir / "task.md"
     if spec_src.is_file() or spec_src in workflow_writes:
         old_spec = workflow_writes[spec_src] if spec_src in workflow_writes else spec_src.read_text(encoding="utf-8")
-        step1 = _rewrite_outside_fences(
-            old_spec, lambda ln: _AC_3DIGIT_RE.sub(lambda m: f"AC-{int(m.group(1)):04d}", ln)
-        )
-        new_spec = update_exact_path_references(
-            step1,
+        new_spec = _rewrite_task_spec_text(
+            old_spec,
             doc_rel=f"{rel_src_dir}/task.md",
             final_doc_rel=f"{rel_dst_dir}/task.md",
             path_mappings=path_mappings,

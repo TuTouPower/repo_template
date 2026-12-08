@@ -348,3 +348,66 @@ def test_v2_to_v3_overflow_archive_entity_blocks_apply_and_rolls_back(tmp_path: 
     assert (consumer / "docs/archive/tasks/t10000_overflow/progress.md").is_file()
     assert (consumer / "docs/archive/spikes/s10000_overflow/report.md").is_file()
     assert (consumer / "docs/pending/todo/p10000_overflow.md").is_file()
+
+
+def test_v2_to_v3_closed_pending_with_3digit_ac_normalizes_and_converges(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """回归：closed pending 含三位 AC 与 finding 引用时，转换后全部升四位并完成 entity-created-at 收敛。"""
+    from template_sync.entity_storage_migration import entity_storage_migration_status
+
+    install_fake_md_kx(tmp_path, monkeypatch)
+    consumer, _ = _build_v2_consumer(tmp_path)
+    _write(
+        consumer / "docs/pending/p009_telegram_live_user_session_e2e.md",
+        "---\n"
+        'pid: "p009"\n'
+        'slug: "telegram_live_user_session_e2e"\n'
+        'status: "closed"\n'
+        'resolution: "resolved"\n'
+        'reason: "已完成 E2E 验证并处理 t001_code_f001"\n'
+        "---\n\n"
+        "# p009 telegram live user session e2e\n\n"
+        "- 内容：验证 AC-001/AC-002/AC-003 与 AC-000（占位符），保留 fenced 例证；处理 t001_code_f001。\n\n"
+        "```text\n"
+        "AC-009 围栏示例原样保留\n"
+        "```\n",
+    )
+    _git(consumer, "add", "-A")
+    _git(consumer, "commit", "-m", "chore: add closed pending p009 with 3-digit ACs")
+
+    source, pin = _prepare_source_clone(tmp_path)
+    sync_cmd = [
+        sys.executable,
+        str(source / "repo/.repo_template/scripts/repo_sync.py"),
+        "--consumer", str(consumer),
+        "--source", str(source),
+        "--checkout", str(source),
+    ]
+    apply_res = _run([*sync_cmd, "apply", "--expected-commit", pin, "--skip-tests"])
+    assert apply_res.returncode == 0, apply_res.stdout + apply_res.stderr
+
+    converted_dir = consumer / "docs/tasks/t0008_telegram_live_user_session_e2e"
+    assert (converted_dir / "task.md").is_file()
+    spec_text = (converted_dir / "task.md").read_text(encoding="utf-8")
+    for expected in ("AC-0001", "AC-0002", "AC-0003", "AC-000", "AC-009 围栏示例原样保留"):
+        assert expected in spec_text
+    for stale in ("AC-001", "AC-002", "AC-003"):
+        assert stale not in spec_text
+
+    fm, prog_body = parse_front_matter(converted_dir / "progress.md")
+    assert fm["status"] == "done" and fm["delivery_mode"] == "direct"
+    assert fm["created_at"] != ""
+    assert "t0001_code_f0001" in prog_body
+    assert "t001_code_f001" not in prog_body
+
+    assert entity_storage_migration_status(sync=ctx.SyncContext.for_consumer(consumer)) == []
+
+    _git(consumer, "add", "-A")
+    _git(consumer, "commit", "--no-verify", "-m", "chore: sync and migrate closed pending")
+    monkeypatch.setattr("template_sync.transaction._run_tests", lambda _r: True)
+    assert cmd_transaction(argparse.Namespace(sync=ctx.SyncContext.for_consumer(consumer), action="accept")) == 0
+
+    second_apply = _run([*sync_cmd, "apply", "--expected-commit", pin, "--skip-tests"])
+    assert second_apply.returncode == 0, second_apply.stdout + second_apply.stderr
+    assert not _git(consumer, "status", "--porcelain").stdout.strip()
