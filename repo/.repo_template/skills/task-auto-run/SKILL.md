@@ -21,8 +21,9 @@ disable-model-invocation: true
 
 ## 候选范围
 
-- **无参数调用（全仓清盘）**：通过 `task.py list` 纳入全部 `status == draft` 与存量 `status == todo` 条目；静默跳过 `parked` 与终态。若仓内存在 `active` 条目，在 Step 0 单独列出其状态与恢复入口，默认不静默接管（避免误抢其它会话 worktree），除非用户在闸门 1 明确指示纳入。
+- **无参数调用（全仓清盘）**：通过 `task.py list --json` 纳入 `source == main` 的 `draft` 与存量 `todo`；静默跳过 `parked` 与终态。若仓内存在 `active` 条目，在 Step 0 单独列出其状态与恢复入口，默认不静默接管（避免误抢其它会话 worktree），除非用户在闸门 1 明确指示纳入。
 - **显式 `tNNNN` 列表**：执行范围严格锁定为指定条目（接受 `draft`、`todo` 及用户明确点名接续的待恢复 `active`）；若包含 `parked` 或终态，报错拒绝或报告跳过（`parked` 须先经 `task.py revive <tid>` 复活为 `draft`）。
+- 两种调用都将 `source` 为 `worktree` 或 `branch` 的旁支草稿列为待合入，报告 `read_at`，合入主干后再分流。
 
 ## 流水线
 

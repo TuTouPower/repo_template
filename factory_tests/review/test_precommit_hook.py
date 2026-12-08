@@ -217,6 +217,26 @@ def test_precommit_validates_the_staged_document_before_worktree_formatting(repo
     assert path.read_text(encoding="utf-8") == "# 项目交接记录\n"
 
 
+@pytest.mark.parametrize("rel", ["docs/handoff.md", "docs/tasks/t0001_draft/task.md"])
+def test_precommit_rejects_staged_managed_symlink(repo, tmp_path, rel):
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# Task spec\n\n## 背景\n\n原文。\n", encoding="utf-8")
+    _git(repo, "add", rel)
+    _git(repo, "commit", "-m", "test: add managed document")
+    path.unlink()
+    path.symlink_to("missing.md")
+    _git(repo, "add", rel)
+    path.unlink()
+    path.write_text("# Task spec\n\n## 背景\n\n本地修复。\n", encoding="utf-8")
+
+    result = _run_hook(repo, tmp_path)
+
+    assert result.returncode == 1
+    assert f"{rel} 不是普通文件" in result.stderr
+    assert _git(repo, "ls-files", "--stage", "--", rel).stdout.startswith("120000 ")
+
+
 def test_no_staged_md_passes_unchanged(repo, tmp_path):
     (repo / "b.py").write_text("x = 2\n", encoding="utf-8")
     _git(repo, "add", "b.py")

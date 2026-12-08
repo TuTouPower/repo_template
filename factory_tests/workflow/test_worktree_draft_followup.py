@@ -23,13 +23,17 @@ def _task_cli(cwd: Path, *args: str):
     )
 
 
-def _draft_sources(cwd: Path) -> dict[str, str]:
-    result = _task_cli(cwd, "list", "--status", "draft", "--json")
+def _listed_tasks(cwd: Path, *args: str) -> dict[str, dict]:
+    result = _task_cli(cwd, "list", "--json", *args)
     assert result.returncode == 0, result.stdout + result.stderr
     tasks = json.loads(result.stdout)["tasks"]
-    sources = {task["tid"]: task["source"] for task in tasks}
-    assert len(sources) == len(tasks)
-    return sources
+    indexed = {task["tid"]: task for task in tasks}
+    assert len(indexed) == len(tasks)
+    return indexed
+
+
+def _draft_sources(cwd: Path) -> dict[str, str]:
+    return {tid: task["source"] for tid, task in _listed_tasks(cwd, "--status", "draft").items()}
 
 
 def _fill_draft_background(task_md: Path, replacements: dict[str, str]) -> None:
@@ -86,6 +90,9 @@ def test_worktree_draft_followup_passes_gates_and_integrates(git_repo: Path) -> 
     )
     assert add_entry.returncode == 0, add_entry.stdout + add_entry.stderr
     assert _draft_sources(git_repo) == {"t0004": "worktree", "t0005": "worktree"}
+    assert _listed_tasks(git_repo)["t0004"]["read_at"] == str(wt)
+    shown = _task_cli(git_repo, "show", "t0004")
+    assert shown.returncode == 0 and str(wt / "docs/tasks/t0004_edge_null_bug/task.md") in shown.stdout
 
     t4_dir = wt / "docs/tasks/t0004_edge_null_bug"
     t5_dir = wt / "docs/tasks/t0005_later_refactor"
@@ -137,6 +144,9 @@ def test_worktree_draft_followup_passes_gates_and_integrates(git_repo: Path) -> 
     assert close_res.returncode == 0, close_res.stdout + close_res.stderr
     assert not wt.exists()
     assert _draft_sources(git_repo) == {"t0004": "branch", "t0005": "branch"}
+    assert _listed_tasks(git_repo)["t0004"]["read_at"] == "t0001_alpha"
+    shown = _task_cli(git_repo, "show", "t0004")
+    assert shown.returncode == 0 and "t0001_alpha:docs/tasks/t0004_edge_null_bug/task.md" in shown.stdout
     assert repo_cleanup.open_scratch_references(ctx.RepoContext.for_root(git_repo)) == {
         ".scratch/followup_repro.py": "t0004"
     }
@@ -314,3 +324,41 @@ def test_main_status_takes_precedence_over_inherited_draft(git_repo: Path) -> No
         assert [(task["tid"], task["source"]) for task in tasks] == [("t0004", "main")]
     finally:
         git_in(git_repo, "worktree", "remove", "--force", str(wt))
+
+
+def test_effective_views_report_corrupt_followup_without_blame_on_owner(git_repo: Path) -> None:
+    begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "worker-corrupt-followup")
+    assert begun.returncode == 0, begun.stdout + begun.stderr
+    wt = Path(json.loads(begun.stdout)["worktree"])
+    try:
+        added = _task_cli(wt, "add", "--draft", "--slug", "good_followup", "--title", "可查看草稿")
+        assert added.returncode == 0, added.stdout + added.stderr
+        bad_task = wt / "docs/tasks/t0005_bad_followup"
+        bad_task.mkdir()
+        (bad_task / "task.md").write_text("# Task spec\n\n## 背景\n\n仍有正文。\n", encoding="utf-8")
+        stale_note = wt / "docs/tasks/t0002_beta/progress.md"
+        stale_note.write_text("旧 worktree 副本损坏\n", encoding="utf-8")
+        unrelated = wt / "docs/tasks/notes"
+        unrelated.mkdir()
+        (unrelated / "README.md").touch()
+        rows = _listed_tasks(git_repo)
+        assert rows["t0001"]["status"] == "active"
+        assert rows["t0002"]["source"] == "main" and rows["t0002"]["status"] == "todo"
+        assert rows["t0004"]["status"] == "draft"
+        corrupt = _listed_tasks(git_repo, "--status", "corrupt")
+        assert list(corrupt) == ["t0005"] and corrupt["t0005"]["read_at"] == str(wt)
+        assert "progress.md" in corrupt["t0005"]["note"]
+        git_in(wt, "add", "docs/tasks")
+        git_in(wt, "commit", "-m", "test: preserve damaged followup on unmerged branch")
+    finally:
+        git_in(git_repo, "worktree", "remove", "--force", str(wt))
+
+    rows = _listed_tasks(git_repo)
+    assert rows["t0001"]["status"] == "todo" and rows["t0002"]["status"] == "todo"
+    assert rows["t0004"]["status"] == "draft" and rows["t0004"]["read_at"] == "t0001_alpha"
+    assert rows["t0005"]["status"] == "corrupt" and rows["t0005"]["read_at"] == "t0001_alpha"
+    for args in [("show", "t0004"), ("show", "t0004", "--ref", "t0001_alpha")]:
+        shown = _task_cli(git_repo, *args)
+        assert shown.returncode == 0 and "t0001_alpha:docs/tasks/t0004_good_followup/task.md" in shown.stdout
+    refused = _task_cli(git_repo, "plan")
+    assert refused.returncode != 0 and "t0005_bad_followup" in refused.stderr

@@ -190,6 +190,30 @@ def test_healthcheck_reports_damaged_managed_documents(consumer, tmp_path, monke
     assert run_healthcheck(sync) == []
 
 
+def test_healthcheck_rejects_managed_symlinks_and_reports_missing_spec(consumer, tmp_path, monkeypatch):
+    install_fake_md_kx(tmp_path, monkeypatch)
+    sync = ctx.SyncContext.for_consumer(consumer)
+    assert cmd_install_hooks(Namespace(sync=sync)) == 0
+    target = tmp_path / "outside.md"
+    target.write_text("# Task spec\n\n## 背景\n\n有效正文。\n", encoding="utf-8")
+    (consumer / "docs/handoff.md").symlink_to(tmp_path / "missing.md")
+    linked_spec = consumer / "docs/tasks/t0001_link/task.md"
+    linked_spec.parent.mkdir(parents=True)
+    linked_spec.symlink_to(target)
+    linked_dir = consumer / "docs/tasks/t0002_link"
+    linked_dir.symlink_to(tmp_path, target_is_directory=True)
+    missing_spec = consumer / "docs/tasks/t0003_missing/task.md"
+    missing_spec.parent.mkdir(parents=True)
+    (missing_spec.parent / "progress.md").touch()
+
+    assert set(run_healthcheck(sync)) == {
+        "docs/handoff.md 不是普通文件",
+        "docs/tasks/t0001_link/task.md 不是普通文件",
+        "docs/tasks/t0002_link 是软链目录，无法检查任务规格",
+        "docs/tasks/t0003_missing/task.md 缺失",
+    }
+
+
 def test_healthcheck_without_hookspath_prompts_install_hooks(consumer, tmp_path, monkeypatch):
     bin_dir = install_fake_md_kx(tmp_path)
     monkeypatch.setenv("PATH", str(bin_dir) + ":" + str(Path("/usr/bin")))

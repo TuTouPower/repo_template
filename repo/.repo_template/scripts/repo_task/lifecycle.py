@@ -51,9 +51,11 @@ from .store import (
     append_audit,
     append_note,
     discover_effective_bundle,
+    find_task,
     git_text_at_ref,
     load_task,
     load_task_at_ref,
+    load_task_document_at_ref,
     require_status,
     scan_tasks,
     scan_tasks_at_ref,
@@ -1833,28 +1835,26 @@ def cmd_list(args):
     else:
         status_filters = list(raw_status or [])
     for st in status_filters:
-        if st not in ctx.VALID_STATUSES:
-            sys.exit(f"status {st!r} 非法；可选 {ctx.VALID_STATUSES}")
+        if st not in ctx.LIST_STATUSES:
+            sys.exit(f"status {st!r} 非法；可选 {ctx.LIST_STATUSES}")
     ref_arg = getattr(args, "ref", None)
     if ref_arg:
         ref_name, ref_sha = resolve_local_branch(ref_arg, repo=repo)
         tasks = scan_tasks_at_ref(ref_sha, repo=repo)
+        for task in tasks:
+            task.update(source="branch", read_at=ref_name)
         source = f"ref={ref_name}@{ref_sha[:12]}"
     elif in_primary_worktree(repo=repo):
         tasks_map, sources = discover_effective_bundle(allow_corrupt=True, repo=repo)
         tasks = [tasks_map[tid] for tid in sorted(tasks_map, key=tid_sort_key)]
-        for t in tasks:
-            src_info = sources.get(t["tid"])
-            t["source"] = (
-                src_info.get("source", "main")
-                if isinstance(src_info, dict)
-                else (src_info or "main")
-            )
+        for task in tasks:
+            info = sources[task["tid"]]
+            task.update(source=info["source"], read_at=info["read_at"])
         source = ""
     else:
         tasks = sorted(scan_tasks(repo=repo), key=lambda t: tid_sort_key(t["tid"]))
-        for t in tasks:
-            t["source"] = "worktree"
+        for task in tasks:
+            task.update(source="worktree", read_at=str(repo.root))
         source = "worktree"
     rows = [t for t in tasks if not status_filters or t["status"] in status_filters]
     if getattr(args, "json", False):
@@ -1865,32 +1865,54 @@ def cmd_list(args):
         return
     if source:
         print(f"source: {source}")
-    print("| tid    | kind  | status   | mode/res  | lvl    | title                          | source | note |")
-    print("|--------|-------|----------|-----------|--------|--------------------------------|--------|------|")
+    print("| tid    | kind  | status   | mode/res  | lvl    | title                          | source | read_at | note |")
+    print("|--------|-------|----------|-----------|--------|--------------------------------|--------|---------|------|")
     for t in rows:
         kind_col = "-" if t.get("status") == "corrupt" and not t.get("kind") else (t.get("kind") or "entry")
         mode_res = t.get("delivery_mode") or t.get("resolution") or ""
-        src_col = "-" if ref_arg else (t.get("source") or "main")
+        read_at = (t["read_at"] or "-").replace("|", "\\|")
+        note = (t.get("note") or "").replace("|", "\\|")
         print(
             f"| {t['tid']:<6} | {kind_col:<5} | {t['status']:<8} | "
             f"{mode_res:<9} | {(t.get('review_level') or ''):<6} | "
-            f"{t['title'][:30]:<30} | {src_col:<6} | {(t.get('note') or '')[:36]} |"
+            f"{t['title'][:30]:<30} | {t['source']:<6} | {read_at} | {note} |"
         )
 
 def cmd_show(args):
     repo = args.repo
     ref_arg = args.ref
+    task = None
+    read_at = None
+    if not ref_arg and in_primary_worktree(repo=repo):
+        task = find_task(args.tid, scan_tasks(repo=repo))
+        if task is None:
+            tasks, sources = discover_effective_bundle(allow_corrupt=True, repo=repo)
+            task = tasks.get(args.tid)
+            if task is not None:
+                if task["status"] == "corrupt":
+                    raise ctx.TaskDataError(task["note"])
+                info = sources[args.tid]
+                read_at = info["read_at"]
+                if info["source"] == "branch":
+                    ref_arg = read_at
     if ref_arg:
         ref_name, ref_sha = resolve_local_branch(ref_arg, repo=repo)
-        task, fm, _ = load_task_at_ref(args.tid, ref_sha, repo=repo)
+        task, fm, _ = load_task_document_at_ref(args.tid, ref_sha, repo=repo)
         fields = dict(fm)
         fields["source_ref"] = f"{ref_name}@{ref_sha[:12]}"
         fields["dir"] = task["dir"]
         fields["progress_md"] = f"{ref_name}:{task['dir']}/{ctx.PROGRESS_FILE}"
         fields["task_md"] = f"{ref_name}:{task['dir']}/task.md"
     else:
-        task, path, fm, body = load_task(args.tid, repo=repo)
+        if task is None:
+            task, path, fm, _ = load_task(args.tid, repo=repo)
+        else:
+            root = Path(read_at) if read_at else repo.root
+            path = root / task["dir"] / ctx.PROGRESS_FILE
+            fm, _ = parse_front_matter(path)
         fields = dict(fm)
+        if read_at:
+            fields["read_at"] = read_at
         fields["dir"] = task["dir"]
         fields["progress_md"] = repo.rel(path)
         task_md = path.parent / "task.md"

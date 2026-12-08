@@ -189,6 +189,7 @@ class RepoContext:
 
 
 VALID_STATUSES = ("draft", "parked", "todo", "active", "done", "dropped")
+LIST_STATUSES = (*VALID_STATUSES, "corrupt")
 TERMINAL_STATUSES = ("done", "dropped")
 UNSCHEDULED_STATUSES = ("draft", "parked")
 # 活跃状态的前向顺序（todo → active）

@@ -14,8 +14,9 @@ disable-model-invocation: true
 
 ## 授权与队列
 
-- **显式 `tNNNN` 列表**：执行范围严格锁定为给定条目，按 `tNNNN` 升序（目标须为 `draft`，若为 `parked` / `todo` / 终态则报告并跳过或拒绝）。
-- **无参数调用**：候选为 `task.py list --status draft` 的全部条目，按 `tNNNN` 升序；`parked` 与 `todo` 均不纳入。
+- **显式 `tNNNN` 列表**：执行范围严格锁定为给定条目，按 `tNNNN` 升序。通过 `task.py list --json` 确认目标同时满足 `status == draft` 和 `source == main`。其它状态报告并跳过或拒绝。
+- **无参数调用**：从 `task.py list --status draft --json` 选取 `source == main` 的条目，按 `tNNNN` 升序。
+- `source` 为 `worktree` 或 `branch` 的旁支草稿列为待合入，报告 `read_at`，合入主干后再纳入直修。
 - **独立启动**：开始前列出队列（`tNNNN`、`kind`、`title`）并向用户确认；同意即授权队列内每条的直修与单次 `finish --direct` 提交，不逐条询问。不 push。
 - **由 `task-auto-run` 调用**：直接执行父流程已获用户授权的直修子队列，不重复确认队列；同样不 push。
 

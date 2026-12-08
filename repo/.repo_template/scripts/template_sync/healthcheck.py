@@ -4,7 +4,8 @@ import os
 import shutil
 from pathlib import Path
 
-from repo_task.documents import PROJECT_HANDOFF_PATH, TASK_SPEC_GLOB, is_managed_markdown, managed_markdown_issue
+from repo_task.context import PROGRESS_FILE
+from repo_task.documents import PROJECT_HANDOFF_PATH, is_managed_markdown, managed_markdown_issue
 from repo_task.validation import ValidationError, load_policy
 
 from . import context as ctx
@@ -88,16 +89,34 @@ def _check_hook_snippet(sync: ctx.SyncContext) -> str | None:
 
 
 def _check_managed_markdown(consumer: Path) -> list[str]:
-    paths = sorted(consumer.glob(TASK_SPEC_GLOB))
-    handoff = consumer / PROJECT_HANDOFF_PATH
-    if handoff.exists():
-        paths.append(handoff)
+    docs = consumer / "docs"
+    if docs.is_symlink():
+        return ["docs 是软链目录，无法检查受管 Markdown"]
+
     issues = []
+    paths = []
+    handoff = consumer / PROJECT_HANDOFF_PATH
+    if handoff.is_symlink() or handoff.exists():
+        paths.append(handoff)
+    tasks = docs / "tasks"
+    if tasks.is_symlink():
+        issues.append("docs/tasks 是软链目录，无法检查任务规格")
+    elif tasks.is_dir():
+        for directory in sorted(tasks.iterdir()):
+            spec = directory / "task.md"
+            rel = spec.relative_to(consumer).as_posix()
+            if not is_managed_markdown(rel):
+                continue
+            if directory.is_symlink():
+                issues.append(f"{directory.relative_to(consumer).as_posix()} 是软链目录，无法检查任务规格")
+            elif spec.is_symlink() or spec.exists():
+                paths.append(spec)
+            elif (directory / PROGRESS_FILE).is_file():
+                issues.append(f"{rel} 缺失")
+
     for path in paths:
         rel = path.relative_to(consumer).as_posix()
-        if not is_managed_markdown(rel):
-            continue
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             issues.append(f"{rel} 不是普通文件")
             continue
         try:

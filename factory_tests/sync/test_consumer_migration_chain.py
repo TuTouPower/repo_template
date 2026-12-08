@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from factory_paths import FACTORY_ROOT
+import pytest
 
 SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
 PRODUCT = FACTORY_ROOT / "repo"
@@ -28,10 +29,29 @@ from repo_task.specs import load_specs
 from template_sync import context as ctx
 from template_sync.healthcheck import run_healthcheck
 from template_sync.state_root_migration import state_root_migration_status
+from template_sync.workflow_migration import _migrate_spec_text
 
 AUDIT_TEXT = "2026-10-01 rewind t001\n2026-10-02 finish t001\n"
 UPGRADED_AUDIT_TEXT = "2026-10-01 rewind t0001\n2026-10-02 finish t0001\n"
 LEGACY_HOOK = FIXTURES / "pre_commit_988fd06"
+
+
+@pytest.mark.parametrize(("old", "expected_background"), [
+    ("# t001: alpha\r\n\r\n原文。\r\n", "t001: alpha\n\n原文。"),
+    ("# t001：alpha\n\n原文。\n", "t001：alpha\n\n原文。"),
+    ("# t0001 alpha\n\n## 背景\n\n原文。\n", "t0001 alpha\n\n原文。"),
+    ("# 功能说明\n\n## 背景\n\n## 契约区\n\n原文。\n", "功能说明\n\n## 契约区\n\n原文。"),
+    ("# Task spec\n\n原文。\n", "原文。"),
+])
+def test_migrate_legacy_spec_preserves_title_and_body(old, expected_background):
+    migrated = _migrate_spec_text(old, "")
+    assert migrated == f"# Task spec\n\n## 背景\n\n{expected_background}\n"
+    assert _migrate_spec_text(migrated, "") == migrated
+
+
+@pytest.mark.parametrize("old", ["", "\r\n", "# Task spec\n"])
+def test_migrate_spec_does_not_synthesize_lost_content(old):
+    assert _migrate_spec_text(old, "") == old
 
 
 def _run(command: list[str], *, env: dict[str, str] | None = None, timeout: int = 120) -> subprocess.CompletedProcess:

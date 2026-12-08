@@ -176,13 +176,13 @@ def main():
 
     # 3. 只读查询、规划与看板（6 个）
     listing = sub.add_parser("list", help="列出 task（默认返回有效状态；支持重复 --status）")
-    listing.add_argument("--status", action="append", choices=ctx.VALID_STATUSES,
+    listing.add_argument("--status", action="append", choices=ctx.LIST_STATUSES,
                          help="按状态过滤（可重复指定）")
     listing.add_argument("--ref", help="仅读取指定本地分支快照")
     listing.add_argument("--json", action="store_true", help="机器可读导出到 stdout（不落盘）")
     listing.set_defaults(func=cmd_list)
 
-    show = sub.add_parser("show", help="显示 task front matter")
+    show = sub.add_parser("show", help="显示 task front matter（主仓可定位旁支草稿）")
     show.add_argument("tid")
     show.add_argument("--ref")
     show.set_defaults(func=cmd_show)

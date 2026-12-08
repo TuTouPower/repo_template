@@ -9,8 +9,8 @@
 import re
 from pathlib import Path
 
-from repo_task.context import PROGRESS_FILE, PROGRESS_TITLE, TASK_BRANCH_RE
-from repo_task.documents import _markdown_headings
+from repo_task.context import DRAFT_SPEC_REQUIRED_HEADINGS, HEADING_RE, PROGRESS_FILE, PROGRESS_TITLE, TASK_BRANCH_RE
+from repo_task.documents import _missing_heading_sequence, _visible_markdown_numbered_lines
 from repo_task.git_ops import default_branch
 
 from . import context as ctx
@@ -21,7 +21,6 @@ _GUIDE_OPEN = "<!-- 规范（门禁必留，不得删除） -->"
 _GUIDE_CLOSE = "<!-- /规范 -->"
 _LEGACY_NOTE_FILE = "note.md"
 _LEGACY_NOTE_TITLE = "Task 过程总账"
-_LEGACY_SPEC_TITLE = re.compile(r" {0,3}#[ \t]+(t[0-9]{3}[ \t]+\S.*)")
 _OLD_NOTE_PREFIXES = (
     "执行期边做边写：",
     "创建期不预测实施步骤——",
@@ -146,16 +145,37 @@ def _replace_guide_blocks(text: str, current_template: str) -> str:
 
 def _migrate_spec_text(text: str, task_template: str) -> str:
     updated = _replace_guide_blocks(text, task_template)
-    first_line, _, body = updated.lstrip("\r\n").partition("\n")
-    legacy_title = _LEGACY_SPEC_TITLE.fullmatch(first_line)
-    if legacy_title is None:
+    if not updated.strip() or not _missing_heading_sequence(updated, DRAFT_SPEC_REQUIRED_HEADINGS):
         return updated
 
-    # 旧规格使用带三位 task 编号的一级标题。原题与正文一并保留。
-    prefix = "# Task spec\n\n"
-    if (2, "背景") not in _markdown_headings(body):
-        prefix += "## 背景\n\n"
-    return (prefix + f"{legacy_title[1]}\n\n" + body.lstrip("\r\n")).rstrip() + "\n"
+    lines = updated.splitlines()
+    headings = [
+        (number - 1, match[1], match[2].strip())
+        for number, line in _visible_markdown_numbered_lines(updated)
+        if (match := HEADING_RE.fullmatch(line))
+    ]
+    title = next((row for row in headings if row[1:] == ("#", "Task spec")), None)
+    if title is None and headings and headings[0][1] == "#":
+        title = headings[0]
+    background = next((index for index, level, name in headings if (level, name) == ("##", "背景")), None)
+    original_title = []
+    if title is not None:
+        title_index, _, title_text = title
+        lines.pop(title_index)
+        if title_text != "Task spec":
+            original_title = [title_text, ""]
+        if background is not None and title_index < background:
+            background -= 1
+    if not original_title and not any(line.strip() for line in lines):
+        return updated
+
+    if background is None:
+        lines = ["## 背景", "", *original_title, "\n".join(lines).lstrip("\r\n")]
+    elif original_title:
+        body_start = background + 1
+        body = "\n".join(lines[body_start:]).lstrip("\r\n")
+        lines[body_start:] = ["", *original_title, body]
+    return "# Task spec\n\n" + "\n".join(lines).strip("\r\n") + "\n"
 
 
 def _implementation_guidance(task_template: str) -> list[str]:

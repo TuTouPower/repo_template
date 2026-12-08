@@ -58,16 +58,20 @@ def _git_z(args: list[str]) -> list[str]:
 
 
 def managed_markdown_check() -> bool:
-    paths = _git_z([
-        "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", "--",
+    entries = _git_z([
+        "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "-z", "--",
         PROJECT_HANDOFF_PATH, f":(glob){TASK_SPEC_GLOB}",
     ])
     issues = []
-    for path in paths:
+    for metadata, path in zip(entries[::2], entries[1::2], strict=True):
         if not is_managed_markdown(path):
             continue
+        _, mode, _, oid, _ = metadata.split()
+        if mode not in {"100644", "100755"}:
+            issues.append(f"{path} 不是普通文件")
+            continue
         try:
-            result = _git_bytes(["cat-file", "blob", f":{path}"], repo=repo, timeout=30)
+            result = _git_bytes(["cat-file", "blob", oid], repo=repo, timeout=30)
         except (OSError, TaskDataError) as error:
             issues.append(f"无法读取暂存文档 {path}：{error}")
             continue
