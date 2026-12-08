@@ -40,6 +40,7 @@ from template_sync.shared_files import (
     merge_prettierignore,
 )
 from template_sync.skills_links import (
+    _skill_description,
     cmd_link_skills,
     opencode_commands_status,
     repair_symlinks,
@@ -77,6 +78,22 @@ from test_repo_sync import (
     _ensure_hook, _git, _install_current_workflow_templates, _old_task_documents,
     _task_branch, _write_public_registry, env,
 )
+
+
+def test_skill_description_handles_yaml_quotes_and_folded_block(tmp_path):
+    """description 走结构化 YAML 解析：带引号/折叠块归一为单行，写坏命令 frontmatter 前即修正。"""
+    skill = tmp_path / "s"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text(
+        '---\nname: s\ndescription: "带 \\"引号\\" 的描述"\n---\n',
+        encoding="utf-8",
+    )
+    assert _skill_description(skill, "s") == "带 '引号' 的描述"
+    (skill / "SKILL.md").write_text(
+        "---\nname: s\ndescription: >\n  第一行\n  第二行\n---\n",
+        encoding="utf-8",
+    )
+    assert _skill_description(skill, "s") == "第一行 第二行"
 
 
 def test_sync_opencode_commands(env):

@@ -428,26 +428,37 @@ def extract_h2_section_lines(
     """提取精确二级小节（`## ...`）正文行，围栏规则统一委托 ctx.FenceState。
 
     keep_code_and_quotes=True（提示词渲染用）：仅忽略围栏内伪 H2，保留围栏、缩进代码与引用正文；
-    keep_code_and_quotes=False（审阅证据解析用）：跳过围栏代码、缩进代码与引用块。
+    keep_code_and_quotes=False（审阅证据解析用）：跳过围栏代码、块起始的缩进代码与引用块；
+    紧跟列表项/段落的缩进行是续行，不按代码块丢弃（与 review.visible_markdown_lines 同口径）。
     """
     wanted = heading.removeprefix("## ").strip()
     section: list[str] = []
     collecting = False
     fence = ctx.FenceState()
+    at_block_start = True
     for line in text.splitlines():
         if fence.feed(line):
+            if fence.marker is None and not keep_code_and_quotes:
+                at_block_start = True
             if collecting and keep_code_and_quotes:
                 section.append(line)
             continue
-        if not keep_code_and_quotes and (
-            _INDENTED_CODE_RE.match(line) or line.lstrip().startswith(">")
-        ):
-            continue
+        if not keep_code_and_quotes:
+            indented = _INDENTED_CODE_RE.match(line) is not None
+            quoted = line.lstrip().startswith(">")
+            if indented and at_block_start:
+                continue
+            if quoted:
+                at_block_start = True
+                continue
+            at_block_start = not line.strip()
         match = H2_HEADING_RE.fullmatch(line)
         if match:
             if collecting:
                 break
             collecting = match.group(1).strip() == wanted
+            if not keep_code_and_quotes:
+                at_block_start = True
             continue
         if collecting:
             section.append(line)

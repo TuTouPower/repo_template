@@ -136,6 +136,19 @@ def test_reviewed_scope_ignores_indented_code_block(tmp_path):
     assert reviewed_scope_hint(p) is False
 
 
+def test_reviewed_scope_ignores_indented_block_after_fence_without_blank(tmp_path):
+    """闭合围栏后无空行的 4 空格行仍按块起始丢弃，不被当作续行采信。"""
+    p = tmp_path / "r.md"
+    p.write_text(
+        "段落\n```\ncode\n```\n"
+        "    reviewed_scope: ffffffffffffffff\n"
+        "verdict: PASS\n",
+        encoding="utf-8",
+    )
+    assert reviewed_scope(p) is None
+    assert reviewed_scope_hint(p) is False
+
+
 # --- regression_rounds ---
 
 def test_regression_rounds_single_pass(tmp_path):

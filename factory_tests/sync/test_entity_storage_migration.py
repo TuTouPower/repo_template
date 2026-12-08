@@ -52,6 +52,8 @@ from template_sync import context as ctx
 from template_sync.apply import cmd_apply
 from template_sync.entity_storage_migration import (
     MigrationError,
+    _upgrade_ledger_text,
+    _validate_spike_closed_evidence,
     entity_storage_migration_status,
     migrate_entity_storage,
 )
@@ -573,6 +575,22 @@ def test_entity_storage_migration_blocks_on_nonexistent_finding_ref(repo):
 
     with pytest.raises(MigrationError, match="引用的 finding d999 在 docs/findings/ 中不存在真实文件"):
         migrate_entity_storage(sync=sync, write=False)
+
+
+def test_validate_spike_findings_ref_accepts_cjk_adjacent(tmp_path):
+    """汉字紧邻 dNNN（无空格）也应被识别为 finding 引用，不误判缺少关联。"""
+    (tmp_path / "docs/findings").mkdir(parents=True)
+    (tmp_path / "docs/findings/d001_fact.md").write_text("# d001\n", encoding="utf-8")
+    _validate_spike_closed_evidence(
+        "## 结论\n已核实，参考d001。\n", "docs/spikes/s001_x/report.md", tmp_path, set()
+    )
+
+
+def test_tid_path_upgrade_protects_zero_placeholder():
+    """branch/worktree 中的 t000_ 占位不升级，t001_ 正常升四位。"""
+    out = _upgrade_ledger_text('{"branch": "t000_x", "worktree": "t001_y"}\n')
+    assert '"branch": "t000_x"' in out
+    assert '"worktree": "t0001_y"' in out
 
 
 def test_entity_storage_migration_preserves_superseded_spike_metadata(repo):

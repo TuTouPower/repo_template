@@ -120,6 +120,10 @@ _FINDING_TAG_3TO4_RE = re.compile(
 _TID_3DIGIT_RE = re.compile(r"(?<![A-Za-z0-9_])t(?!000(?![0-9]))([0-9]{3})(?![0-9])")
 _DID_3DIGIT_RE = re.compile(r"(?<![A-Za-z0-9_])d(?!000(?![0-9]))([0-9]{3})(?![0-9])")
 _PID_3OR4_RE = re.compile(r"(?<![A-Za-z0-9_])p(?!000(?![0-9])|0000(?![0-9]))([0-9]{3,4})(?![0-9])")
+# branch/worktree 等字符串内的 tNNN_ 前缀（含下划线），保护 t000_ 占位。
+_TID_PATH_3TO4_RE = re.compile(r"(?<![A-Za-z0-9_])t(?!000_|0000_)([0-9]{3})_")
+# spike 正文里的 finding 引用 dNNN/dNNNN；ASCII 边界，汉字紧邻也能命中。
+_FINDING_REF_RE = re.compile(r"(?<![A-Za-z0-9_])(d[0-9]{3,})(?![0-9])")
 _MARKDOWN_REF_DEF_RE = re.compile(r"^[ \t]*\[[^\]]+\]:[ \t]+\S")
 _PROTECTED_LINK_OR_PATH_RE = re.compile(
     r"\]\(\s*<?[^)>\s]+(?:[?#][^)>\s]*)?>?(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
@@ -820,7 +824,7 @@ def _parse_legacy_pending_content(
 def _validate_spike_findings_references(
     report_text: str, source_label: str, consumer: Path, finding_nums: set[int]
 ) -> None:
-    finding_refs = set(re.findall(r"\b(d\d{3,})\b", report_text))
+    finding_refs = set(_FINDING_REF_RE.findall(report_text))
     finding_refs.update(re.findall(r"docs/findings/(d\d{3,})_[a-z0-9_]+", report_text))
     for did in sorted(finding_refs):
         num = int(did[1:])
@@ -848,7 +852,7 @@ def _validate_spike_closed_evidence(
     )
     if not has_conclusion:
         raise MigrationError(f"{source_label}: report.md 缺少实质结论与闭环证据")
-    finding_refs = set(re.findall(r"\b(d\d{3,})\b", report_text))
+    finding_refs = set(_FINDING_REF_RE.findall(report_text))
     finding_refs.update(re.findall(r"docs/findings/(d\d{3,})_[a-z0-9_]+", report_text))
     if not finding_refs:
         raise MigrationError(
@@ -1708,7 +1712,7 @@ def _upgrade_existing_task(
         val = str(fm_old.get(str_key, ""))
         if str_key in ("branch", "worktree") and val:
             val = re.sub(
-                r"(?<![A-Za-z0-9_])t(?!000\b|0000\b)([0-9]{3})_",
+                _TID_PATH_3TO4_RE,
                 lambda m: f"t{int(m.group(1)):04d}_",
                 val,
             )
@@ -1886,7 +1890,7 @@ def _upgrade_ledger_text(raw: str) -> str:
         for key in ("branch", "worktree", "base_branch"):
             if isinstance(obj.get(key), str) and obj[key]:
                 updated = re.sub(
-                    r"(?<![A-Za-z0-9_])t(?!000\b|0000\b)([0-9]{3})_",
+                    _TID_PATH_3TO4_RE,
                     lambda m: f"t{int(m.group(1)):04d}_",
                     obj[key],
                 )

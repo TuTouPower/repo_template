@@ -9,6 +9,8 @@ from pathlib import Path
 
 from repo_task.file_transaction import FileTransaction, SYNC_TRANSACTION_DIR, state_transaction
 
+import skill_registry
+
 from . import context as ctx
 from .assets import _dir_has_diff
 from .common import _load_json_object, consumer_locked
@@ -96,21 +98,22 @@ def repair_symlinks(changed: set[Path], sync: ctx.SyncContext) -> list[str]:
 
 
 def _skill_description(skill_dir: Path, name: str) -> str:
-    """读 SKILL.md frontmatter 的 description；缺失/无意义时回退。"""
+    """读 SKILL.md frontmatter 的 description；缺失/无意义时回退。
+
+    复用 skill_registry.parse_skill_frontmatter，正确处理带引号与折叠块（`>` / `|`）
+    描述；多行描述压成单行，避免写坏 opencode 命令的双引号 frontmatter。
+    """
     desc = f"Run {name} skill"
     try:
         text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
-    except OSError:
+        frontmatter, _ = skill_registry.parse_skill_frontmatter(name, text)
+    except (OSError, ValueError):
         return desc
-    if text.startswith("---"):
-        end = text.find("---", 3)
-        if end != -1:
-            for line in text[3:end].splitlines():
-                if line.startswith("description:"):
-                    desc = line.split(":", 1)[1].strip()
-                    break
-    if not desc or desc.lower() == "none":
-        desc = f"Run {name} skill"
+    value = frontmatter.get("description")
+    if isinstance(value, str):
+        normalized = " ".join(value.split())
+        if normalized and normalized.lower() != "none":
+            desc = normalized
     return desc.replace('"', "'")
 
 

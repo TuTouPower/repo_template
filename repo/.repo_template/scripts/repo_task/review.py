@@ -68,6 +68,9 @@ def visible_markdown_lines(text: str) -> list[str]:
     at_block_start = True
     for line in text.splitlines():
         if fence.feed(line):
+            # 闭合围栏结束 fenced code 块，后续缩进行重新按块起始判定。
+            if fence.marker is None:
+                at_block_start = True
             continue
         indented = _INDENTED_CODE_RE.match(line) is not None
         quoted = line.lstrip().startswith(">")
