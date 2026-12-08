@@ -29,7 +29,7 @@
 
 7. 确认 `docs/tasks/` 与 `docs/specs/` 无伪 active 数据；task 模板在 `.repo_template/docs/task_template/`。
 
-8. 在 `testing.md` 明确项目测试与黑盒策略，把 `verification_policy` 改为 `project_configured`，在 `verification_notes` 写验证范围与不适用项理由；然后运行 `python3 .repo_template/scripts/repo_sync.py healthcheck`（只读检查软链、hooks 接入、来源登记、md_kx、验证策略与模板占位符）、`pytest .repo_template/tests -q -m contract` 和项目 test/blackbox；healthcheck 退出非零时逐条修复。全部适用检查通过才算初始化完成。
+8. 在 `testing.md` 明确项目测试与黑盒策略，把 `verification_policy` 改为 `project_configured`，在 `verification_notes` 写验证范围与不适用项理由；然后运行 `python3 .repo_template/scripts/repo_sync.py healthcheck`（只读检查软链、hooks 接入、来源登记、md_kx、验证策略、模板占位符与受管 Markdown）、`pytest .repo_template/tests -q -m contract` 和项目 test/blackbox；healthcheck 退出非零时逐条修复。全部适用检查通过才算初始化完成。
 
 最短工作路径：初始化通过 → `task-draft-create` 登记草稿/排查 bug（或直接 `task-todo-create` 建正式 `todo`）→ 统一清盘走 `/task-auto-run`（自动分流直修与重装），或按需单跑低风险草稿 `/task-draft-run tNNNN` / 标准重装 `/task-todo-run tNNNN` → 执行结束后批准 merge。依赖图、多会话并发、goal 见 usage，接管与恢复见 recovery，模板同步与升级见 sync；仅 3 个 `*-run` 执行入口须显式 `/` 触发，其余公开 skill 支持自然语言触发（但各流程内部写盘/提交/合并确认闸门仍须遵守）。复制完成后把本 README 改成项目自身介绍。
 

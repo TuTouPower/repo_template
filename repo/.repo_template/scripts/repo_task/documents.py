@@ -389,6 +389,33 @@ def _missing_heading_sequence(
             missing.append(f"{'#' * expected[0]} {expected[1]}")
     return missing
 
+
+PROJECT_HANDOFF_PATH = "docs/handoff.md"
+TASK_SPEC_GLOB = "docs/tasks/*/task.md"
+
+
+def is_managed_markdown(path: str) -> bool:
+    parts = path.split("/")
+    return path == PROJECT_HANDOFF_PATH or (
+        len(parts) == 4 and parts[:2] == ["docs", "tasks"]
+        and ctx.TASK_BRANCH_RE.fullmatch(parts[2]) is not None and parts[-1] == "task.md"
+    )
+
+
+def managed_markdown_issue(path: str, content: bytes) -> str | None:
+    """校验受管 Markdown 的基础内容，供提交门禁与健康检查共用。"""
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return f"{path} 不是有效的 UTF-8 文档"
+    if path == PROJECT_HANDOFF_PATH:
+        return None if text.strip() else f"{path} 内容为空"
+    missing = _missing_heading_sequence(text, ctx.DRAFT_SPEC_REQUIRED_HEADINGS)
+    if missing:
+        return f"{path} 缺必需标题、标题层级错误或顺序错误：" + "、".join(missing)
+    return None
+
+
 def _extract_markdown_section(text: str, level: int, title: str) -> str | None:
     """提取指定标题到下一个同级或更高层级标题之间的正文（fence 规则委托 ctx.FenceState）。"""
     lines = text.splitlines()

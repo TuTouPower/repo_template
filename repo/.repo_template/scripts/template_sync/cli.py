@@ -79,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     hooks.add_argument("--force", action="store_true", help="覆盖已有的 core.hooksPath")
     hooks.set_defaults(func=cmd_install_hooks)
-    health = sub.add_parser("healthcheck", help="只读检查安装、hooks、来源、验证策略与模板占位符")
+    health = sub.add_parser("healthcheck", help="只读检查安装、hooks、来源、验证策略与文档")
     health.set_defaults(func=cmd_healthcheck)
     return parser
 

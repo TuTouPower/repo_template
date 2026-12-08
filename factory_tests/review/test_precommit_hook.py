@@ -183,6 +183,40 @@ def test_reviewed_formatted_md_commits_unchanged(repo, tmp_path):
     assert _git(repo, 'write-tree').stdout == index
 
 
+@pytest.mark.parametrize(("rel", "content", "diagnostic"), [
+    ("docs/tasks/t0001_draft/task.md", "", "# Task spec"),
+    ("docs/tasks/t0001_draft/task.md", "# Task spec\n\n```markdown\n## 背景\n```\n", "## 背景"),
+    ("docs/handoff.md", "", "为空"),
+])
+def test_precommit_rejects_invalid_managed_document(repo, tmp_path, rel, content, diagnostic):
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    _git(repo, "add", rel)
+    index = _git(repo, "write-tree").stdout
+
+    result = _run_hook(repo, tmp_path)
+
+    assert result.returncode == 1
+    assert rel in result.stderr and diagnostic in result.stderr
+    assert _git(repo, "write-tree").stdout == index
+    assert path.read_text(encoding="utf-8") == content
+
+
+def test_precommit_validates_the_staged_document_before_worktree_formatting(repo, tmp_path):
+    path = repo / "docs/handoff.md"
+    path.write_text("", encoding="utf-8")
+    _git(repo, "add", "docs/handoff.md")
+    path.write_text("# 项目交接记录\n", encoding="utf-8")
+
+    result = _run_hook(repo, tmp_path)
+
+    assert result.returncode == 1
+    assert "docs/handoff.md" in result.stderr and "为空" in result.stderr
+    assert _git(repo, "show", ":docs/handoff.md").stdout == ""
+    assert path.read_text(encoding="utf-8") == "# 项目交接记录\n"
+
+
 def test_no_staged_md_passes_unchanged(repo, tmp_path):
     (repo / "b.py").write_text("x = 2\n", encoding="utf-8")
     _git(repo, "add", "b.py")

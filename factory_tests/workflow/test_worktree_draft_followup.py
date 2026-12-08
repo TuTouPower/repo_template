@@ -23,6 +23,15 @@ def _task_cli(cwd: Path, *args: str):
     )
 
 
+def _draft_sources(cwd: Path) -> dict[str, str]:
+    result = _task_cli(cwd, "list", "--status", "draft", "--json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    tasks = json.loads(result.stdout)["tasks"]
+    sources = {task["tid"]: task["source"] for task in tasks}
+    assert len(sources) == len(tasks)
+    return sources
+
+
 def _fill_draft_background(task_md: Path, replacements: dict[str, str]) -> None:
     text = task_md.read_text(encoding="utf-8")
     for old, new in replacements.items():
@@ -76,6 +85,7 @@ def test_worktree_draft_followup_passes_gates_and_integrates(git_repo: Path) -> 
         wt, "add", "--draft", "--kind", "entry", "--title", "后续结构重构", "--slug", "later_refactor"
     )
     assert add_entry.returncode == 0, add_entry.stdout + add_entry.stderr
+    assert _draft_sources(git_repo) == {"t0004": "worktree", "t0005": "worktree"}
 
     t4_dir = wt / "docs/tasks/t0004_edge_null_bug"
     t5_dir = wt / "docs/tasks/t0005_later_refactor"
@@ -98,6 +108,7 @@ def test_worktree_draft_followup_passes_gates_and_integrates(git_repo: Path) -> 
         encoding="utf-8",
     )
     git_in(wt, "add", "docs/tasks/t0004_edge_null_bug", "docs/tasks/t0005_later_refactor")
+    assert _draft_sources(git_repo) == {"t0004": "worktree", "t0005": "worktree"}
     fm1_after, _ = parse_front_matter(t1_prog)
     assert review_scope_fingerprint(fm1_after["diff_anchor"], "docs/tasks/t0001_alpha", repo_root=wt) == scope_before
     assert evaluate_review(t1_dir, fm1_after, scope_before)["overall"] == "PASS"
@@ -125,6 +136,7 @@ def test_worktree_draft_followup_passes_gates_and_integrates(git_repo: Path) -> 
     close_res = _task_cli(git_repo, "run-close", "t0001", "--owner-id", "worker-followup", "--result", "done")
     assert close_res.returncode == 0, close_res.stdout + close_res.stderr
     assert not wt.exists()
+    assert _draft_sources(git_repo) == {"t0004": "branch", "t0005": "branch"}
     assert repo_cleanup.open_scratch_references(ctx.RepoContext.for_root(git_repo)) == {
         ".scratch/followup_repro.py": "t0004"
     }
@@ -138,6 +150,7 @@ def test_worktree_draft_followup_passes_gates_and_integrates(git_repo: Path) -> 
     assert len(git_in(git_repo, "rev-list", "--parents", "-n", "1", "HEAD").stdout.split()) == 3
     assert git_in(git_repo, "branch", "--list", "t0001_alpha").stdout.strip() == ""
     assert git_in(git_repo, "status", "--porcelain", "--untracked-files=no").stdout.strip() == ""
+    assert _draft_sources(git_repo) == {"t0004": "main", "t0005": "main"}
 
     head_fm4, _ = parse_front_matter(git_repo / "docs/tasks/t0004_edge_null_bug/progress.md")
     head_fm5, _ = parse_front_matter(git_repo / "docs/tasks/t0005_later_refactor/progress.md")
@@ -229,8 +242,13 @@ def test_chain_tail_worktree_draft_followup_integrates(git_repo: Path) -> None:
     assert b1.returncode == 0, b1.stdout + b1.stderr
     wt1 = Path(json.loads(b1.stdout)["worktree"])
     m1 = prepare_finish(wt1, "t0001", "alpha", mutate=lambda tree: (tree / "chain1.txt").write_text("1\n", encoding="utf-8"))
+    head_draft = _task_cli(wt1, "add", "--draft", "--title", "链头遗留项", "--slug", "head_followup")
+    assert head_draft.returncode == 0, head_draft.stdout + head_draft.stderr
+    _fill_draft_background(wt1 / "docs/tasks/t0004_head_followup/task.md", {"t0000 遗留": "t0001 遗留"})
+    git_in(wt1, "add", "docs/tasks/t0004_head_followup")
     assert finish_cli(wt1, "t0001", "w1", m1).returncode == 0
     assert _task_cli(git_repo, "run-close", "t0001", "--owner-id", "w1", "--result", "done").returncode == 0
+    assert _draft_sources(git_repo) == {"t0004": "branch"}
 
     # 从链头 t0001_alpha 启动链尾 t0002
     b2 = _task_cli(git_repo, "run-begin", "t0002", "--owner-id", "w2", "--base", "t0001_alpha")
@@ -244,20 +262,22 @@ def test_chain_tail_worktree_draft_followup_integrates(git_repo: Path) -> None:
     scope2 = review_scope_fingerprint(fm2["diff_anchor"], "docs/tasks/t0002_beta", repo_root=wt2)
 
     assert _task_cli(wt2, "add", "--draft", "--kind", "entry", "--title", "链尾遗留项", "--slug", "chain_followup").returncode == 0
-    t4_dir = wt2 / "docs/tasks/t0004_chain_followup"
-    _fill_draft_background(t4_dir / "task.md", {"t0000 遗留": "t0002 遗留"})
+    assert _draft_sources(git_repo) == {"t0004": "worktree", "t0005": "worktree"}
+    t5_dir = wt2 / "docs/tasks/t0005_chain_followup"
+    _fill_draft_background(t5_dir / "task.md", {"t0000 遗留": "t0002 遗留"})
     t2_prog.write_text(
         t2_prog.read_text(encoding="utf-8").replace(
             "|t0000_code_f0000|critical/important/minor|已修/遗留/撤回|一句话|文件:行 / tNNNN|",
-            "|t0002_code_f0001|minor|遗留|链尾遗留转入草稿 t0004|t0004|",
+            "|t0002_code_f0001|minor|遗留|链尾遗留转入草稿 t0005|t0005|",
         ),
         encoding="utf-8",
     )
-    git_in(wt2, "add", "docs/tasks/t0004_chain_followup")
+    git_in(wt2, "add", "docs/tasks/t0005_chain_followup")
     fm2_after, _ = parse_front_matter(t2_prog)
     assert review_scope_fingerprint(fm2_after["diff_anchor"], "docs/tasks/t0002_beta", repo_root=wt2) == scope2
     assert finish_cli(wt2, "t0002", "w2", m2).returncode == 0
     assert _task_cli(git_repo, "run-close", "t0002", "--owner-id", "w2", "--result", "done").returncode == 0
+    assert _draft_sources(git_repo) == {"t0004": "branch", "t0005": "branch"}
 
     # 无参 integrate 折叠为链尾 t0002_beta（不单独列出链头 t0001_alpha）
     candidates = _task_cli(git_repo, "integrate")
@@ -269,7 +289,28 @@ def test_chain_tail_worktree_draft_followup_integrates(git_repo: Path) -> None:
     assert _task_cli(git_repo, "integrate", "t0002", "--continue").returncode == 0
     assert git_in(git_repo, "branch", "--list", "t0001_alpha").stdout.strip() == ""
     assert git_in(git_repo, "branch", "--list", "t0002_beta").stdout.strip() == ""
-    fm4, _ = parse_front_matter(git_repo / "docs/tasks/t0004_chain_followup/progress.md")
-    assert fm4["status"] == "draft"
+    fm5, _ = parse_front_matter(git_repo / "docs/tasks/t0005_chain_followup/progress.md")
+    assert fm5["status"] == "draft"
     h2 = json.loads(git_in(git_repo, "show", "HEAD:docs/tasks/t0002_beta/handoff.json").stdout)
-    assert h2["follow_up_tasks"] == ["t0004"]
+    assert h2["follow_up_tasks"] == ["t0005"]
+
+
+def test_main_status_takes_precedence_over_inherited_draft(git_repo: Path) -> None:
+    added = _task_cli(git_repo, "add", "--draft", "--slug", "main_draft", "--title", "主干草稿")
+    assert added.returncode == 0, added.stdout + added.stderr
+    git_in(git_repo, "add", "docs/tasks/t0004_main_draft")
+    git_in(git_repo, "commit", "-m", "docs: add draft on main")
+    begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "worker-main-status")
+    assert begun.returncode == 0, begun.stdout + begun.stderr
+    wt = Path(json.loads(begun.stdout)["worktree"])
+    try:
+        parked = _task_cli(git_repo, "park", "t0004", "--reason", "等待后续排期")
+        assert parked.returncode == 0, parked.stdout + parked.stderr
+        assert _draft_sources(wt) == {"t0004": "worktree"}
+        assert _draft_sources(git_repo) == {}
+        listed = _task_cli(git_repo, "list", "--status", "parked", "--json")
+        assert listed.returncode == 0, listed.stdout + listed.stderr
+        tasks = json.loads(listed.stdout)["tasks"]
+        assert [(task["tid"], task["source"]) for task in tasks] == [("t0004", "main")]
+    finally:
+        git_in(git_repo, "worktree", "remove", "--force", str(wt))

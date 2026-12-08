@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pre-commit hook：只读校验编号、review 保留策略与 Markdown 格式。
+"""pre-commit hook：只读校验编号、review 保留策略与 Markdown 内容、格式。
 
 提交 hooks 不改写文件或 index；格式漂移须在审阅前运行 md_format 修复。
 """
@@ -17,7 +17,9 @@ require_python()
 
 import md_format  # noqa: E402
 from _id_scan import IdScanError, validate_merge_sources, validate_snapshot_ids  # noqa: E402
-from repo_task.context import RepoContext
+from repo_task.context import RepoContext, TaskDataError
+from repo_task.documents import PROJECT_HANDOFF_PATH, TASK_SPEC_GLOB, is_managed_markdown, managed_markdown_issue
+from repo_task.git_ops import _git_bytes
 
 # git pre-commit 保证 cwd 为仓库根；用 cwd 而非 __file__ 推导，消费仓/测试仓也正确。
 repo = RepoContext.for_root(Path.cwd())
@@ -53,6 +55,31 @@ def _git_z(args: list[str]) -> list[str]:
         print(f"pre-commit: git {' '.join(args)} 失败：{result.stderr.strip()}", file=sys.stderr)
         sys.exit(1)
     return [item for item in result.stdout.split("\0") if item]
+
+
+def managed_markdown_check() -> bool:
+    paths = _git_z([
+        "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "-z", "--",
+        PROJECT_HANDOFF_PATH, f":(glob){TASK_SPEC_GLOB}",
+    ])
+    issues = []
+    for path in paths:
+        if not is_managed_markdown(path):
+            continue
+        try:
+            result = _git_bytes(["cat-file", "blob", f":{path}"], repo=repo, timeout=30)
+        except (OSError, TaskDataError) as error:
+            issues.append(f"无法读取暂存文档 {path}：{error}")
+            continue
+        if result.returncode != 0:
+            issues.append(f"无法读取暂存文档 {path}")
+            continue
+        issue = managed_markdown_issue(path, result.stdout)
+        if issue:
+            issues.append(issue)
+    for issue in issues:
+        print(f"pre-commit: {issue}", file=sys.stderr)
+    return not issues
 
 
 def _review_dirs(paths: list[str]) -> set[str]:
@@ -118,6 +145,8 @@ def main() -> int:
         print(f"pre-commit: 编号校验失败（fail-closed）：{error}", file=sys.stderr)
         return 1
     if review_retention_check():
+        return 1
+    if not managed_markdown_check():
         return 1
     rels = staged_md()
     if not rels:

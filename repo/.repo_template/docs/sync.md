@@ -52,7 +52,7 @@ python3 "$product/.repo_template/scripts/repo_sync.py" --consumer "$consumer" --
 - `state-root`：将旧 `docs/runtime/` 与 `.scratch/statusline_workdir.jsonl` 迁入 `$GIT_COMMON_DIR/repo_template/`；检查并清理已结束的 `@state/graph_transaction/`（原 `task-combine` 图事务）与 `.scratch` 历史事务目录，若遗留未结束或损坏的图事务则立即阻断，要求先在旧版本完成恢复后同步。
 - `specs-layout`：将 `docs/archive/specs/` 迁回 `docs/specs/`、补齐 front matter（并将 3 位 `tNNN` 规范为 4 位 `t0NNN`）并删除 `docs/specs_index.md`。
 - `retired-docs`：清理已下线旧模板文档 `docs/pending/README.md` 与 `docs/findings/README.md`（若包含消费仓自定义内容则阻断，须迁出后删除）。
-- `workflow-schema`：将 `spec.md + task.md` 或 `task.md + note.md` 升级为 `task.md + progress.md`（并将旧 `blocked -> active`、`backlog -> todo`）。
+- `workflow-schema`：将 `spec.md + task.md` 或 `task.md + note.md` 升级为 `task.md + progress.md`（并将旧 `blocked -> active`、`backlog -> todo`）。使用三位 task 编号作一级标题的旧规格补齐 `# Task spec` 和 `## 背景`，保留原题与正文。
 - `entity-created-at`：为存量 `task` / `finding` / `spike` 按历史首次提交回填 `created_at`（含已由 `pending` 迁入的 `task` 追溯原 `pNNN` / `docs/pending.md` 历史）。
 - `goal-snapshot`：将 `goal_queue.json` 升至 `version: 2`（补齐冻结拓扑 `edges`）。
 - `conventions` / `agents-zones` / `reviews` / `adr` / `retired-hooks`：分别负责约定词条更新、`AGENTS.md` 双区拆分、`docs/reviews/` 5 目录上限裁剪、`decisions.md` 拆为单决策文件与退役旧 `.claude/hooks/` 钩子清理。

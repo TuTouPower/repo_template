@@ -6,6 +6,7 @@ import os
 import re
 import sys
 from collections import Counter, OrderedDict
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -263,7 +264,31 @@ def _load_tasks_at_commit(
     if cached is not None:
         return cached
 
-    display_ref = ref_label or commit_sha
+    documents = _read_task_documents_at_commit(
+        commit_sha, display_ref=ref_label or commit_sha, root=root, repo=repo,
+        template_name=template_name,
+    )
+    tasks = _validate_task_records([task for task, _, _ in documents])
+    snapshot = CommitTaskSnapshot(
+        commit_sha=commit_sha,
+        tasks=tuple(tasks),
+        task_by_tid={task["tid"]: task for task in tasks},
+        document_by_tid={task["tid"]: (fm, body) for task, fm, body in documents},
+    )
+    cache_store.set_commit(repo_key, commit_sha, snapshot)
+    return snapshot
+
+
+def _read_task_documents_at_commit(
+    commit_sha: str,
+    *,
+    display_ref: str,
+    template_name: str,
+    root: Path | None = None,
+    repo: ctx.RepoContext | None = None,
+    excluded_tids: Collection[str] = (),
+) -> list[tuple[dict, dict, str]]:
+    """批量读取指定提交中的 task 状态，可略过不参与本次投影的 tid。"""
     r = _git(
         [
             "ls-tree", "-r", "-z", "--end-of-options", commit_sha, "--",
@@ -293,7 +318,7 @@ def _load_tasks_at_commit(
 
     needed_notes: list[tuple[str, str, str]] = []
     for name in sorted(discovered_dirs):
-        if name == template_name:
+        if name == template_name or name.partition("_")[0] in excluded_tids:
             continue
         directory = f"docs/tasks/{name}"
         progress_path = f"{directory}/{ctx.PROGRESS_FILE}"
@@ -305,10 +330,7 @@ def _load_tasks_at_commit(
     oids = [oid for _, _, oid in needed_notes]
     blob_map = batch_cat_file(oids, root=root, repo=repo)
 
-    tasks: list[dict] = []
-    task_by_tid: dict[str, dict] = {}
-    document_by_tid: dict[str, tuple[dict, str]] = {}
-
+    documents = []
     for directory, progress_path, oid in needed_notes:
         raw_content = blob_map.get(oid)
         if raw_content is None:
@@ -320,20 +342,8 @@ def _load_tasks_at_commit(
             directory=directory,
             source=f"{display_ref}:{progress_path}",
         )
-        tid = record["tid"]
-        tasks.append(record)
-        task_by_tid[tid] = record
-        document_by_tid[tid] = (fm, body)
-
-    validated_tasks = _validate_task_records(tasks)
-    snapshot = CommitTaskSnapshot(
-        commit_sha=commit_sha,
-        tasks=tuple(validated_tasks),
-        task_by_tid={t["tid"]: t for t in validated_tasks},
-        document_by_tid=document_by_tid,
-    )
-    cache_store.set_commit(repo_key, commit_sha, snapshot)
-    return snapshot
+        documents.append((record, fm, body))
+    return documents
 
 
 def scan_tasks_at_ref(
@@ -538,8 +548,7 @@ def discover_effective_bundle(
     """
     tasks: dict[str, dict] = {}
     sources: dict[str, dict] = {}
-    cache = CommitSnapshotCache()
-    for tid, task, source, read_at in _discover_effective_entries(repo=repo, cache=cache):
+    for tid, task, source, read_at in _discover_effective_entries(repo=repo):
         if not allow_corrupt and task.get("status") == "corrupt":
             raise ctx.TaskDataError(task.get("note") or f"{tid} 状态损坏（来源 {source}）")
         tasks[tid] = task
@@ -752,23 +761,25 @@ def load_review_templates(spec_source_sha: str, *, repo: ctx.RepoContext) -> dic
     return contents
 
 
-def _discover_effective_entries(
-    *, repo: ctx.RepoContext, cache: CommitSnapshotCache,
-) -> list[tuple[str, dict, str, str | None]]:
+def _discover_effective_entries(*, repo: ctx.RepoContext) -> list[tuple[str, dict, str, str | None]]:
     """(tid, task, source, read_at) 列表，按 worktree → 未合并分支 → main 优先级。"""
     require_primary_worktree(repo=repo)
     effective = {task["tid"]: task for task in scan_tasks(repo=repo)}
     sources: dict[str, tuple[str, str | None]] = {
         tid: ("main", None) for tid in effective
     }
+    primary_tids = set(effective)
+    branch_drafts: dict[str, tuple[dict, str, str]] = {}
 
     for branch in _unmerged_task_branches(repo=repo):
         owner_tid = ctx.TASK_BRANCH_RE.fullmatch(branch).group(1)
         try:
-            branch_task = load_owner_task_at_ref(owner_tid, branch, repo=repo, cache=cache)
-        except ctx.TaskNotFoundError:
-            # 从未合并链尾分叉出的新分支在 finish 提交前，其 git tree 尚不含主干新建的 owner_tid。
-            continue
+            sha = _resolve_commit_sha(f"refs/heads/{branch}", label=f"分支 {branch!r}", repo=repo)
+            documents = _read_task_documents_at_commit(
+                sha, display_ref=branch, repo=repo, template_name=repo.template_dir.name,
+                excluded_tids=primary_tids - {owner_tid},
+            )
+            branch_tasks = _validate_task_records([task for task, _, _ in documents])
         except ctx.TaskDataError as error:
             effective[owner_tid] = {
                 "tid": owner_tid,
@@ -778,6 +789,13 @@ def _discover_effective_entries(
                 "note": f"未合并分支 {branch} 数据损坏：{error}",
             }
             sources[owner_tid] = ("branch", branch)
+            continue
+        for draft in branch_tasks:
+            if draft["tid"] != owner_tid and draft["status"] == "draft":
+                branch_drafts.setdefault(draft["tid"], (draft, "branch", branch))
+        branch_task = find_task(owner_tid, branch_tasks)
+        if branch_task is None:
+            # 链尾从未合并分支分叉时，首次 finish 前可能还未提交自身 task。
             continue
         main_task = effective.get(owner_tid)
         # rewind 保留的分支状态过时：main 已显式回 todo 时，分支 active/dropped 不覆盖。
@@ -793,6 +811,7 @@ def _discover_effective_entries(
         sources[owner_tid] = ("branch", branch)
 
     primary = primary_worktree_path(repo=repo)
+    worktree_drafts: dict[str, tuple[dict, str, str]] = {}
     for path_text, branch in worktree_paths(repo=repo).items():
         path = Path(path_text).resolve()
         if path == primary or not path.is_dir():
@@ -828,6 +847,15 @@ def _discover_effective_entries(
             continue
         effective[owner_tid] = task
         sources[owner_tid] = ("worktree", str(path))
+        for draft in tasks:
+            if draft["tid"] not in primary_tids and draft["status"] == "draft":
+                worktree_drafts.setdefault(draft["tid"], (draft, "worktree", str(path)))
+
+    # 旁支只补主仓没有的草稿；分支绑定的自身 task 仍由上面的规则决定。
+    for tid, (draft, source, read_at) in (branch_drafts | worktree_drafts).items():
+        if tid not in effective:
+            effective[tid] = draft
+            sources[tid] = (source, read_at)
     return [(tid, task, *sources[tid]) for tid, task in effective.items()]
 
 def load_task(

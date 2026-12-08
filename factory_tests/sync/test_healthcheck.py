@@ -168,6 +168,28 @@ def test_healthcheck_passes_and_install_hooks_does_not_overwrite(consumer, tmp_p
     assert run_healthcheck(sync) == []
 
 
+def test_healthcheck_reports_damaged_managed_documents(consumer, tmp_path, monkeypatch):
+    install_fake_md_kx(tmp_path, monkeypatch)
+    sync = ctx.SyncContext.for_consumer(consumer)
+    assert cmd_install_hooks(Namespace(sync=sync)) == 0
+    spec = consumer / "docs/tasks/t0001_draft/task.md"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("# Task spec\n", encoding="utf-8")
+    handoff = consumer / "docs/handoff.md"
+    handoff.write_text("", encoding="utf-8")
+    _git(consumer, "add", "docs")
+    _git(consumer, "commit", "-m", "test: seed damaged managed documents")
+
+    issues = run_healthcheck(sync)
+
+    assert any("docs/tasks/t0001_draft/task.md" in item and "## 背景" in item for item in issues)
+    assert any("docs/handoff.md" in item and "为空" in item for item in issues)
+
+    spec.write_text("# Task spec\n\n## 背景\n\n记录需求。\n", encoding="utf-8")
+    handoff.write_text("# 项目交接记录\n", encoding="utf-8")
+    assert run_healthcheck(sync) == []
+
+
 def test_healthcheck_without_hookspath_prompts_install_hooks(consumer, tmp_path, monkeypatch):
     bin_dir = install_fake_md_kx(tmp_path)
     monkeypatch.setenv("PATH", str(bin_dir) + ":" + str(Path("/usr/bin")))

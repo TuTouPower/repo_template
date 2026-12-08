@@ -227,6 +227,12 @@ def test_consumer_migration_chain_from_988fd06_layout(tmp_path: Path, monkeypatc
         assert (state / "sync_transaction" / rel / "transaction.json").exists()
     assert (consumer / "docs/tasks/t0001_alpha/progress.md").is_file()
     assert 'status: "todo"' in (consumer / "docs/tasks/t0002_beta/progress.md").read_text(encoding="utf-8")
+    for task_dir, original_title, original_body in (
+        ("t0001_alpha", "t001 alpha", "实现 alpha。"),
+        ("t0002_beta", "t002 beta", "实现 beta。"),
+    ):
+        spec = (consumer / "docs/tasks" / task_dir / "task.md").read_text(encoding="utf-8")
+        assert spec == f"# Task spec\n\n## 背景\n\n{original_title}\n\n{original_body}\n"
     assert not (consumer / "docs/pending").exists()
     migrated_pending = consumer / "docs/tasks/t0003_fix_cli/progress.md"
     assert migrated_pending.is_file()

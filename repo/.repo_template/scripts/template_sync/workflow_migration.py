@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 from repo_task.context import PROGRESS_FILE, PROGRESS_TITLE, TASK_BRANCH_RE
+from repo_task.documents import _markdown_headings
 from repo_task.git_ops import default_branch
 
 from . import context as ctx
@@ -20,6 +21,7 @@ _GUIDE_OPEN = "<!-- 规范（门禁必留，不得删除） -->"
 _GUIDE_CLOSE = "<!-- /规范 -->"
 _LEGACY_NOTE_FILE = "note.md"
 _LEGACY_NOTE_TITLE = "Task 过程总账"
+_LEGACY_SPEC_TITLE = re.compile(r" {0,3}#[ \t]+(t[0-9]{3}[ \t]+\S.*)")
 _OLD_NOTE_PREFIXES = (
     "执行期边做边写：",
     "创建期不预测实施步骤——",
@@ -140,6 +142,20 @@ def _replace_guide_blocks(text: str, current_template: str) -> str:
         output.extend(rendered)
         index = end
     return "\n".join(output).rstrip() + "\n"
+
+
+def _migrate_spec_text(text: str, task_template: str) -> str:
+    updated = _replace_guide_blocks(text, task_template)
+    first_line, _, body = updated.lstrip("\r\n").partition("\n")
+    legacy_title = _LEGACY_SPEC_TITLE.fullmatch(first_line)
+    if legacy_title is None:
+        return updated
+
+    # 旧规格使用带三位 task 编号的一级标题。原题与正文一并保留。
+    prefix = "# Task spec\n\n"
+    if (2, "背景") not in _markdown_headings(body):
+        prefix += "## 背景\n\n"
+    return (prefix + f"{legacy_title[1]}\n\n" + body.lstrip("\r\n")).rstrip() + "\n"
 
 
 def _implementation_guidance(task_template: str) -> list[str]:
@@ -416,7 +432,7 @@ def _inspect_workflow_task_dir(
             candidates.append(sync.rel(spec_path))
             try:
                 old_spec_text = spec_path.read_text(encoding="utf-8")
-                new_task_text = _replace_guide_blocks(old_spec_text, task_template)
+                new_task_text = _migrate_spec_text(old_spec_text, task_template)
                 write_ops.append((task_path, new_task_text))
                 delete_ops.append(spec_path)
             except ctx.SyncError as error:
@@ -430,7 +446,7 @@ def _inspect_workflow_task_dir(
         if task_path.is_file():
             try:
                 before = task_path.read_text(encoding="utf-8")
-                after = _replace_guide_blocks(before, task_template)
+                after = _migrate_spec_text(before, task_template)
                 if after != before:
                     candidates.append(sync.rel(task_path))
                     write_ops.append((task_path, after))

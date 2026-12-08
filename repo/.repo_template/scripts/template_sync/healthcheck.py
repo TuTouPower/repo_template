@@ -1,9 +1,10 @@
-"""只读健康检查：安装入口、hooks、来源、验证策略与占位符。"""
+"""只读健康检查：安装入口、hooks、来源、验证策略与文档。"""
 
 import os
 import shutil
 from pathlib import Path
 
+from repo_task.documents import PROJECT_HANDOFF_PATH, TASK_SPEC_GLOB, is_managed_markdown, managed_markdown_issue
 from repo_task.validation import ValidationError, load_policy
 
 from . import context as ctx
@@ -86,6 +87,28 @@ def _check_hook_snippet(sync: ctx.SyncContext) -> str | None:
     return "hooks 未接入：缺少 " + "、".join(missing) + "；在项目 hook 中调用模板 pre-commit 与 commit-msg"
 
 
+def _check_managed_markdown(consumer: Path) -> list[str]:
+    paths = sorted(consumer.glob(TASK_SPEC_GLOB))
+    handoff = consumer / PROJECT_HANDOFF_PATH
+    if handoff.exists():
+        paths.append(handoff)
+    issues = []
+    for path in paths:
+        rel = path.relative_to(consumer).as_posix()
+        if not is_managed_markdown(rel):
+            continue
+        if not path.is_file():
+            issues.append(f"{rel} 不是普通文件")
+            continue
+        try:
+            issue = managed_markdown_issue(rel, path.read_bytes())
+        except OSError as error:
+            issue = f"无法读取 {rel}：{error}"
+        if issue:
+            issues.append(issue)
+    return issues
+
+
 def run_healthcheck(sync: ctx.SyncContext) -> list[str]:
     issues = _check_required_entries(sync)
     core = shutil.which("git")
@@ -118,4 +141,5 @@ def run_healthcheck(sync: ctx.SyncContext) -> list[str]:
     template = sync.consumer / ".repo_template/docs/task_template/task.md"
     if template.is_file() and "{spec 路径" not in template.read_text(encoding="utf-8"):
         issues.append("task 模板缺“关联 spec”行")
+    issues.extend(_check_managed_markdown(sync.consumer))
     return issues

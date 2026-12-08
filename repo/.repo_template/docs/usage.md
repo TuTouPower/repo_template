@@ -41,7 +41,7 @@
 
 ## task 状态读取与双阶段文档
 
-task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → 主干，`task.py list` 默认按此优先序只读输出**真实有效状态**与来源（`--ref` 读分支快照）。Task 终生在 `docs/tasks/tNNNN_{slug}/` 原位流转，六态为 **`draft` / `parked` / `todo` / `active` / `done` / `dropped`**，无物理搬迁归档机制：
+task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → 主干，`task.py list` 默认按此优先序只读输出**真实有效状态**与来源（`--ref` 读分支快照）。列表包含主干尚未收录的旁支草稿，每个编号显示一次。Task 终生在 `docs/tasks/tNNNN_{slug}/` 原位流转，六态为 **`draft` / `parked` / `todo` / `active` / `done` / `dropped`**，无物理搬迁归档机制：
 
 - **`task.md`**（纯业务内容，无 front matter）：采用两阶段前缀模型：
     - 草稿/直修形态（`draft` / `parked` / `done[direct]`）：仅包含 `# Task spec` + `## 背景`（普通草稿为 `- 来源` / `- 内容`，缺陷草稿 `kind: bug` 为 `- 现象` / `- 影响` / `- 根因` / `- 测试缺口` / `- 线索`）。禁止为直修条目事后伪造契约区与 AC。
@@ -68,7 +68,7 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 - 全局互斥编号：`task.py add` / `findings.py new` / `spikes.py new` 共用 `$GIT_COMMON_DIR` 的 `TASK_ID_LOCK_NAME` 排他锁，锁内扫描本地所有分支、已保存远端跟踪分支、tag、可达历史、全部登记 worktree 磁盘与 index，取该类别最大已占编号加 1；进入过历史的编号永不复用。
 - **实体身份与创建时间**：`entity_schema.json`（**version 3**）只声明 `task`、`spike`、`finding` 三类实体，task 只认 `progress.md` / `task.md`，finding 认 `{entry}.md`，spike 认 `report.md`。`handoff.json`、`review_*.md` 不定义实体身份。三类实体创建命令写入一次 `created_at`（带时区 ISO 8601），`created_at_source` 仅用于历史同步迁移回填（`git-backfill` / `ledger-backfill` / `fs-mtime`）。
 - AC 勾选与 Review 核验：`AC-NNNN` 创建时均为 `- [ ]`，验证通过后由实施 Agent 就地改为 `- [x]`，Reviewer 在「AC 复验方式」逐条判 `TICK-VALID` / `TICK-VOID`，`task.py review-status` 机械阻断未打勾或 `TICK-VOID`；`finish` / `integrate` 检查全部 AC 已勾完成。
-- Markdown 嵌套缩进 4 空格，禁止 tab；统一用 `md_kx`（`md_format.py`）+ `.md_kx.toml` 维护 `compact` 表格。`.repo_template/hooks/pre-commit` 与 `commit-msg` 只读拦截格式漂移、非法 ID 形状与无效 merge 来源；安装用 `repo_sync.py install-hooks`，只读自检用 `repo_sync.py healthcheck`。
+- Markdown 嵌套缩进 4 空格，禁止 tab；统一用 `md_kx`（`md_format.py`）+ `.md_kx.toml` 维护 `compact` 表格。`.repo_template/hooks/pre-commit` 与 `commit-msg` 只读拦截格式漂移、非法 ID 形状与无效 merge 来源，使用 `repo_sync.py install-hooks` 安装。`pre-commit` 检查暂存内容，`repo_sync.py healthcheck` 检查当前工作区。两者均要求受管 `task.md` 保留 `# Task spec` 和 `## 背景`，`docs/handoff.md` 保留非空内容。
 - `prettier` 豁免路径与 `sync.md` 一致：`/.repo_template/`、`docs/**/handoff.json`、`.opencode/package.json`、`.opencode/package-lock.json`。
 - front matter 注释独占整行；权威写入统一通过 `repo_task.documents.atomic_write_text`（tmp + fsync + `os.replace`）。
 
