@@ -65,6 +65,9 @@ from .store import (
 from .worktrees import discard_worktree, remove_worktree
 
 
+_IMPL_NOTE_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+
+
 def _append_impl_note_entry(body: str, entry: str) -> str:
     """在 progress.md 的 `## 实施笔记` 节内追加一条带时间戳记录，移除孤立占位行「无」。"""
     lines = body.splitlines()
@@ -97,6 +100,8 @@ def _append_impl_note_entry(body: str, entry: str) -> str:
     if filtered and filtered[0].strip():
         filtered.insert(0, "")
     elif not filtered:
+        filtered.append("")
+    if filtered[-1].strip() and not _IMPL_NOTE_LIST_ITEM_RE.match(filtered[-1]):
         filtered.append("")
     filtered.append(stamped)
     new_lines = head + filtered + [""] + tail
@@ -265,6 +270,9 @@ def cmd_park(args):
         sys.exit("park 必须提供非空 --reason")
     _task, path, fm, body = load_task(args.tid, repo=repo)
     require_status(fm, "draft")
+    covered = task_effective_state(args.tid, fm, repo=repo)
+    if covered:
+        sys.exit(f"{args.tid} {covered}；main 副本已滞后，拒绝 park")
     fm["status"] = "parked"
     fm["note"] = reason
     body = _append_impl_note_entry(body, f"parked: {reason}")
@@ -280,6 +288,9 @@ def cmd_revive(args):
         sys.exit(f"tid 非法：{args.tid!r}")
     _task, path, fm, body = load_task(args.tid, repo=repo)
     require_status(fm, "parked")
+    covered = task_effective_state(args.tid, fm, repo=repo)
+    if covered:
+        sys.exit(f"{args.tid} {covered}；main 副本已滞后，拒绝 revive")
     new_note = (getattr(args, "note", None) or "").strip()
     fm["status"] = "draft"
     fm["note"] = new_note
@@ -383,6 +394,12 @@ def cmd_edit(args):
         if forbidden:
             sys.exit(
                 f"{args.tid} status={status}（未晋升 todo），仅允许修改 --title / --note / --note-append"
+            )
+        covered = task_effective_state(args.tid, fm, repo=repo)
+        if covered:
+            sys.exit(
+                f"{args.tid} 在 main 中为 {status}，但{covered}；"
+                "main 副本已滞后，edit 拒绝操作过期状态"
             )
         changed = []
         if values["title"] is not None:

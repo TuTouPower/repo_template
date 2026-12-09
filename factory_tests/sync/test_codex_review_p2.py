@@ -250,20 +250,43 @@ def test_r05_pending_and_spike_bare_references_reported(tmp_path: Path) -> None:
 
 
 def test_r06_handoff_json_reported_and_never_written(tmp_path: Path) -> None:
+    """合法 v3 受保护 handoff.json 不被路径重写器改写，且其内部历史引用仍进入 reference_reports。"""
+    import json
+
     root = _init_consumer(tmp_path)
     _finding(root, "d001_a.md", "d001")
     _finding(root, "d001_b.md", "d001")
-    task_dir = root / "docs/tasks/t001_probe"
+    task_dir = root / "docs/tasks/t0001_probe"
     task_dir.mkdir(parents=True)
     (task_dir / "progress.md").write_text(
-        '---\ntid: "t001"\nslug: "probe"\ntitle: "probe"\nstatus: "done"\n---\n'
+        '---\ntid: "t0001"\nslug: "probe"\ntitle: "probe"\nkind: "entry"\n'
+        'created_at: ""\ncreated_at_source: ""\nstatus: "done"\n'
+        'delivery_mode: "direct"\nresolution: ""\nbranch: ""\nworktree: ""\n'
+        'review_level: ""\nreview_limit: "5"\nverify_limit: "5"\n'
+        'diff_anchor: ""\nspec_source_sha: ""\ndepends_on: ""\n'
+        'conflicts_with: ""\nnote: ""\n---\n'
         "## 实施笔记\n\n无\n",
         encoding="utf-8",
     )
-    (task_dir / "task.md").write_text("# t001 probe\n", encoding="utf-8")
+    (task_dir / "task.md").write_text("# t0001 probe\n", encoding="utf-8")
     handoff = task_dir / "handoff.json"
     handoff.write_text(
-        '{"findings": ["docs/findings/d001_b.md"]}\n', encoding="utf-8"
+        json.dumps(
+            {
+                "tid": "t0001",
+                "status": "done",
+                "delivery_mode": "direct",
+                "base_sha": "1" * 40,
+                "tests": "see docs/findings/d001_b.md",
+                "blackbox": "ok",
+                "review": "direct",
+                "follow_up_tasks": [],
+                "findings": [],
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
     )
     _commit_all(root, "dup + protected handoff")
     before = handoff.read_bytes()
@@ -276,7 +299,6 @@ def test_r06_handoff_json_reported_and_never_written(tmp_path: Path) -> None:
     migrate_entity_storage(_sync(root), write=True)
     migrated_handoff = root / "docs/tasks/t0001_probe/handoff.json"
     assert migrated_handoff.read_bytes() == before
-    assert not (root / "docs/tasks/t001_probe").exists()
 
 
 # ---------------------------------------------------------------------------

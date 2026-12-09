@@ -7,7 +7,7 @@
 """
 
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from repo_task.context import DRAFT_SPEC_REQUIRED_HEADINGS, HEADING_RE, PROGRESS_FILE, PROGRESS_TITLE, TASK_BRANCH_RE
 from repo_task.documents import _missing_heading_sequence, _visible_markdown_numbered_lines
@@ -215,6 +215,19 @@ def _consumer_head(sync: ctx.SyncContext) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def _is_derived_worktree(value: str, tid: str) -> bool:
+    if not value or "\\" in value:
+        return False
+    parsed = PurePosixPath(value)
+    return (
+        not parsed.is_absolute()
+        and len(parsed.parts) == 2
+        and parsed.parts[0] == ".."
+        and parsed.parts[1].endswith(f"_{tid}")
+        and parsed.parts[1] not in (".", "..")
+    )
+
+
 def _migrate_task_text(
     text: str, task_template: str, *, consumer_name: str = "", base_head: str = "",
 ) -> str:
@@ -242,7 +255,8 @@ def _migrate_task_text(
                 line = 'status: "todo"'
         migrated.append(line)
 
-    # 六态归一：blocked→active 的旧记录须补齐调度字段（调用方提供仓名与迁移前 HEAD 证据）。
+    # 六态归一：blocked→active 的旧记录须补齐缺失调度字段（调用方提供仓名与迁移前 HEAD 证据）；
+    # 已具合法值的 active 字段原样保留，确保迁移后重复检查收敛且不篡改已有锚点。
     if consumer_name and frontmatter_end:
         close = next(i for i in range(1, len(migrated)) if migrated[i].strip() == "---")
 
@@ -257,12 +271,16 @@ def _migrate_task_text(
             slug_value = _fm_val("slug")
             replacements: dict[str, str] = {}
             if tid_value and slug_value:
-                replacements["branch"] = f"{tid_value}_{slug_value}"
-            if tid_value:
+                own_branch = f"{tid_value}_{slug_value}"
+                if _fm_val("branch") != own_branch:
+                    replacements["branch"] = own_branch
+            if tid_value and not _is_derived_worktree(_fm_val("worktree"), tid_value):
                 replacements["worktree"] = f"../{consumer_name}_{tid_value}"
             if base_head:
-                replacements["diff_anchor"] = base_head
-                replacements["spec_source_sha"] = base_head
+                if not _fm_val("diff_anchor"):
+                    replacements["diff_anchor"] = base_head
+                if not _fm_val("spec_source_sha"):
+                    replacements["spec_source_sha"] = base_head
             for key, value in replacements.items():
                 for index in range(1, close):
                     if migrated[index].partition(":")[0].strip() == key:

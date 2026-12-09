@@ -20,7 +20,7 @@ disable-model-invocation: true
 - 无参数独立调用：必须先列出 `task.py plan --serial --json` 拟定执行的成员清单（仅含 `todo`/`active`，含 `tid`、title、顺序、所属链与 base）并向用户确认，取得明确同意后方可开始执行，禁止静默全量执行。
 - `draft` / `parked` / `done` / `dropped` 严禁作为新执行成员；若用户显式点名了 `draft` 或 `parked`，报错拒绝并提示先走 `task-todo-create`（或低风险直修 `/task-draft-run`、全仓自动分流 `/task-auto-run`）。
 - 队列启动后成员和顺序固定；依赖必须位于依赖者之前。队列外依赖须在 `run-begin` 前已 `done`（若未合入主干，链首 `run-begin` 可加 `--base <链尾分支>` 或在未指定 `--base` 时由脚本自动落到未合并依赖分支 tip）。
-- 队列按[执行拓扑](../../docs/architecture.md#%E6%89%A7%E8%A1%8C%E6%8B%93%E6%89%91)分链。执行前运行 `task.py plan --serial --json {队列 tid 按顺序}`（无参数调用直接用默认队列的输出），读取 `members[]` 的 `chain`、`base.tid`、`base.branch` 与 `queue_chains[]` 的 `tail`；队列启动后沿用该结果。
+- 队列按[执行拓扑](../../docs/architecture.md#%E6%89%A7%E8%A1%8C%E6%8B%93%E6%89%91%E4%B8%8E%E5%85%AD%E6%80%81%E5%88%86%E7%A6%BB)分链。执行前运行 `task.py plan --serial --json {队列 tid 按顺序}`（无参数调用直接用默认队列的输出），读取 `members[]` 的 `chain`、`base.tid`、`base.branch` 与 `queue_chains[]` 的 `tail`；队列启动后沿用该结果。
 
 ## 执行
 

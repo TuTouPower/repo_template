@@ -125,12 +125,20 @@ def _renumbered_ids(sync: ctx.SyncContext) -> dict[str, str]:
             return {}
     mapping: dict[str, str] = {}
     for finding in getattr(plan, "findings", []):
-        if finding.final_id != finding.orig_id:
-            mapping[finding.final_id] = finding.orig_id
+        parsed = re.fullmatch(r"d([0-9]+)", str(getattr(finding, "orig_id", "") or ""))
+        if parsed is not None:
+            orig = canonical_entry_id("d", int(parsed.group(1)))
+            if finding.final_id != orig:
+                mapping[finding.final_id] = orig
     for pending in getattr(plan, "pendings", []):
         if getattr(pending, "final_tid", ""):
-            orig_p = getattr(pending, "orig_pid_4d", "") or pending.pid
-            mapping[pending.final_tid] = orig_p
+            orig_p = getattr(pending, "orig_pid_4d", "")
+            if not orig_p:
+                raw_orig = str(getattr(pending, "orig_pid", "") or "")
+                parsed_p = re.fullmatch(r"p([0-9]+)", raw_orig)
+                orig_p = canonical_entry_id("p", int(parsed_p.group(1))) if parsed_p is not None else raw_orig
+            if orig_p:
+                mapping[pending.final_tid] = orig_p
     for spike in getattr(plan, "spikes", []):
         parsed = re.match(r"^s([0-9]+)_", Path(spike.source_rel).name)
         if parsed is not None:

@@ -60,7 +60,7 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 - `AGENTS.md`、`README.md` 是工具入口例外。
 - **全仓四位 ID 契约（`0001~9999`，`0000` 占位）**：
     - **Task 编号**：`t0001`~`t9999`（模板占位 `t0000`）。目录 / 分支 / finding / worktree：`docs/tasks/{tid}_{slug}/`、`{tid}_{slug}`、`{tid}_{axis}_fNNNN`（`axis` 为 `code|test|gen`）、`../{repo}_{tid}`。
-    - **Spike 编号**：`s0001`~`s0099`..`s9999`（`s0001`~`s9999`，模板占位 `s0000`）。目录 `docs/spikes/sNNNN_{slug}/`，由 `spikes.py new` 分配，终生在 `docs/spikes/` 原位表达 `active / completed / superseded`。
+    - **Spike 编号**：`s0001`~`s9999`（模板占位 `s0000`）。目录 `docs/spikes/sNNNN_{slug}/`，由 `spikes.py new` 分配，终生在 `docs/spikes/` 原位表达 `active / completed / superseded`。
     - **Finding 编号**：`d0001`~`d9999`（模板占位 `d0000`）。文件 `docs/findings/dNNNN_{slug}.md`，由 `findings.py new` 分配，递增沉淀技术事实。
     - **验收标准编号**：`AC-0001`~`AC-9999`（模板占位 `AC-0000`）。单 task 内顺序分配、唯一、删除不复用。
     - **评审发现编号**：`{tid}_{axis}_f0001`~`f9999`（模板占位 `t0000_code_f0000`）。单 task 单轴跨轮续编。

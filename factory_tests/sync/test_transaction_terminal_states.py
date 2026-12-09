@@ -163,3 +163,34 @@ def test_rollback_rejects_parent_symlink_asset(tmp_path):
 def test_fingerprint_rejects_traversal_names(tmp_path):
     with pytest.raises(ValueError, match='路径非法'):
         fingerprint(tmp_path, ['../victim.txt'], ())
+
+
+def test_begin_rejects_traversal_in_paths_and_state_paths_before_snapshot(tmp_path):
+    """审阅 #7：FileTransaction.begin 入口校验 paths 与 state_paths，拒绝穿越且不落盘快照。"""
+    root = tmp_path / 'repo'
+    root.mkdir()
+    outside = tmp_path / 'outside.txt'
+    outside.write_text('secret\n', encoding='utf-8')
+    txn = FileTransaction(root, 'txn', backup_root=tmp_path / 'backups')
+
+    with pytest.raises(ValueError, match='路径非法'):
+        txn.begin(['../outside.txt'])
+    assert not txn.backup.exists()
+
+    with pytest.raises(ValueError, match='路径非法'):
+        txn.begin(['ok.txt'], state_paths=['../outside.txt'])
+    assert not txn.backup.exists()
+
+
+def test_rollback_does_not_rmdir_symlinked_absent_parent(tmp_path):
+    """审阅 #7：rollback 清理 absent_parents 时不跟随软链删除目标空目录。"""
+    outside_empty = tmp_path / 'outside_empty'
+    outside_empty.mkdir()
+    txn, root = _make_txn(tmp_path, {
+        'version': 1, 'status': 'applying',
+        'paths': {}, 'state_paths': {}, 'absent_parents': ['ghost_dir'],
+    })
+    (root / 'ghost_dir').symlink_to(outside_empty, target_is_directory=True)
+    txn.rollback(automatic=True)
+    assert outside_empty.is_dir()
+    assert (root / 'ghost_dir').is_symlink()

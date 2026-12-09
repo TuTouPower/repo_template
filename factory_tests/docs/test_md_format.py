@@ -277,3 +277,24 @@ def test_restore_snapshots_refuses_symlink_target(tmp_path):
     assert len(failures) == 1
     assert outside.read_text(encoding="utf-8") == "outside\n"
 
+
+def test_restore_snapshots_catches_document_write_error_and_continues(tmp_path):
+    """审阅 #6：父目录变为软链触发 DocumentWriteError 时记入 failures 且继续恢复其余快照。"""
+    real_dir = tmp_path / "real_dir"
+    real_dir.mkdir()
+    (real_dir / "bad.md").write_text("mutated\n", encoding="utf-8")
+    link_dir = tmp_path / "link_dir"
+    link_dir.symlink_to(real_dir, target_is_directory=True)
+    bad_path = link_dir / "bad.md"
+
+    good_path = tmp_path / "good.md"
+    good_path.write_text("mutated\n", encoding="utf-8")
+
+    restored, failures = mdf._restore_snapshots({bad_path: b"orig-bad\n", good_path: b"orig-good\n"})
+    assert restored == 1
+    assert len(failures) == 1
+    assert failures[0][0] == bad_path
+    assert "symlink" in failures[0][1]
+    assert good_path.read_text(encoding="utf-8") == "orig-good\n"
+    assert (real_dir / "bad.md").read_text(encoding="utf-8") == "mutated\n"
+

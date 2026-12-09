@@ -599,6 +599,9 @@ def apply_delete(repo: Path, hits: list[dict], keeps: list[str] | None = None) -
             continue
         if not parent_resolved.is_relative_to(repo_resolved):
             continue
+        parent_rel = parent_resolved.relative_to(repo_resolved).as_posix()
+        if _is_protected(parent_rel):
+            continue
         if not target.exists() and not target.is_symlink():
             continue
         if not target.is_symlink():

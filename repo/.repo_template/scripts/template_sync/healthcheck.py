@@ -17,7 +17,7 @@ REQUIRED_HOOKS = ("pre-commit", "commit-msg", "pre-merge-commit")
 
 _ENTRY_REPAIR_HINT = (
     "；入口文件须从固定模板来源重新同步 .repo_template 硬同步树恢复"
-    "（repo_sync.py apply，见 sync.md「正式同步」）："
+    "（repo_sync.py apply，见 sync.md「apply 内置迁移」）："
     "补回 pre-commit / commit-msg 入口文件与 pre-merge-commit 软链；"
     "install-hooks 只设置 core.hooksPath、不复制 hook 文件，"
     "不能修复入口文件，勿用作修复手段"

@@ -398,3 +398,100 @@ def test_direct_finish_timeout_and_crash_recovery_semantics(
     fm2, _ = parse_front_matter(wt2 / "docs/tasks/t0002_beta/progress.md")
     assert fm2["diff_anchor"] == git_in(git_repo, "rev-parse", "HEAD").stdout.strip()
     assert git_in(git_repo, "merge-base", "--is-ancestor", committed_sha, fm2["diff_anchor"]).returncode == 0
+
+
+def test_impl_note_append_and_finish_direct_pass_precommit_md_format_hook(
+    git_repo: Path, tmp_path: Path,
+) -> None:
+    """审阅 #1：_append_impl_note_entry 保持列表前置空行，安装 pre-commit hook 时 finish --direct 不漂移回滚。"""
+    import md_format as mdf
+    from factory_paths import FACTORY_ROOT
+
+    if not mdf.find_md_kx():
+        pytest.skip("md_kx 不可用")
+
+    # 拷贝仓根 .md_kx.toml 并启用真实 pre-commit / commit-msg hooks
+    (git_repo / ".md_kx.toml").write_text(
+        (FACTORY_ROOT / ".md_kx.toml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    git_in(git_repo, "add", ".md_kx.toml")
+    git_in(git_repo, "commit", "-m", "chore: add .md_kx.toml")
+    git_in(git_repo, "config", "core.hooksPath", ".repo_template/hooks")
+
+    # 1. 新建 draft，仅由 park -> revive -> finish --direct 触发多次 _append_impl_note_entry
+    assert _task_cli(git_repo, "add", "--title", "直修格式检查", "--slug", "direct_fmt", "--draft").returncode == 0
+    assert _task_cli(git_repo, "park", "t0004", "--reason", "等待复现").returncode == 0
+    prog_rel = "docs/tasks/t0004_direct_fmt/progress.md"
+    assert mdf.format_paths([prog_rel], check=True, repo=ctx.RepoContext.for_root(git_repo)) == []
+
+    assert _task_cli(git_repo, "revive", "t0004").returncode == 0
+    assert mdf.format_paths([prog_rel], check=True, repo=ctx.RepoContext.for_root(git_repo)) == []
+
+    # 直接以初始模板「无」的另一个 draft 验证首次追加（finish --direct 直接写入实施笔记）
+    assert _task_cli(git_repo, "add", "--title", "首次追加笔记", "--slug", "first_note", "--draft").returncode == 0
+    git_in(git_repo, "add", "docs/tasks/t0004_direct_fmt", "docs/tasks/t0005_first_note")
+    commit_draft = git_in(git_repo, "commit", "-m", "chore: record drafts t0004 and t0005")
+    assert commit_draft.returncode == 0, commit_draft.stdout + commit_draft.stderr
+
+    (git_repo / "src").mkdir(exist_ok=True)
+    (git_repo / "src/first_note.py").write_text("OK = True\n", encoding="utf-8")
+    git_in(git_repo, "add", "src/first_note.py")
+    _prepare_direct_finish_docs(git_repo, "t0005", "first_note")
+
+    msg = tmp_path / "direct_fmt_msg.txt"
+    msg.write_text("fix(core): keep blank line before impl note list (t0005)\n", encoding="utf-8")
+    fin = _task_cli(git_repo, "finish", "t0005", "--direct", "--message-file", str(msg))
+    assert fin.returncode == 0, fin.stdout + fin.stderr
+    assert mdf.format_paths(
+        ["docs/tasks/t0005_first_note/progress.md"],
+        check=True,
+        repo=ctx.RepoContext.for_root(git_repo),
+    ) == []
+
+
+def test_park_revive_and_unscheduled_edit_reject_stale_primary_copy(git_repo: Path) -> None:
+    """审阅 #9：main 副本为 draft/parked 但被未合并分支覆盖时，park/revive/edit 均拒绝操作过期副本。"""
+    assert _task_cli(git_repo, "add", "--title", "过期草稿", "--slug", "stale_draft", "--draft").returncode == 0
+    assert _task_cli(git_repo, "add", "--title", "过期暂搁", "--slug", "stale_parked", "--draft").returncode == 0
+    assert _task_cli(git_repo, "park", "t0005", "--reason", "原暂搁理由").returncode == 0
+    git_in(git_repo, "add", "docs/tasks/t0004_stale_draft", "docs/tasks/t0005_stale_parked")
+    git_in(git_repo, "commit", "-m", "chore: seed draft t0004 and parked t0005")
+
+    # 在各自未合并分支上推进状态，使 main 副本成为过期副本
+    for tid, slug, new_status in (
+        ("t0004", "stale_draft", "done"),
+        ("t0005", "stale_parked", "done"),
+    ):
+        branch = f"{tid}_{slug}"
+        git_in(git_repo, "checkout", "-b", branch)
+        prog = git_repo / f"docs/tasks/{tid}_{slug}/progress.md"
+        text = prog.read_text(encoding="utf-8")
+        text = re.sub(r'^status:\s*".*"$', f'status: "{new_status}"', text, flags=re.M)
+        text = re.sub(r'^delivery_mode:\s*".*"$', 'delivery_mode: "direct"', text, flags=re.M)
+        text = re.sub(r'^note:\s*".*"$', 'note: ""', text, flags=re.M)
+        prog.write_text(text, encoding="utf-8")
+        git_in(git_repo, "add", str(prog))
+        git_in(git_repo, "commit", "-m", f"chore: advance {tid} on branch")
+        git_in(git_repo, "checkout", "main")
+
+    r_park = _task_cli(git_repo, "park", "t0004", "--reason", "不应成功")
+    assert r_park.returncode != 0
+    assert "滞后" in r_park.stderr or "未合并分支" in r_park.stderr
+
+    r_edit_draft = _task_cli(git_repo, "edit", "t0004", "--title", "新标题")
+    assert r_edit_draft.returncode != 0
+    assert "过期状态" in r_edit_draft.stderr or "滞后" in r_edit_draft.stderr
+
+    r_revive = _task_cli(git_repo, "revive", "t0005")
+    assert r_revive.returncode != 0
+    assert "滞后" in r_revive.stderr or "未合并分支" in r_revive.stderr
+
+    r_edit_parked = _task_cli(git_repo, "edit", "t0005", "--note", "新理由")
+    assert r_edit_parked.returncode != 0
+    assert "过期状态" in r_edit_parked.stderr or "滞后" in r_edit_parked.stderr
+
+    fm4, _ = parse_front_matter(git_repo / "docs/tasks/t0004_stale_draft/progress.md")
+    fm5, _ = parse_front_matter(git_repo / "docs/tasks/t0005_stale_parked/progress.md")
+    assert fm4["status"] == "draft" and fm4["title"] == "过期草稿"
+    assert fm5["status"] == "parked" and fm5["note"] == "原暂搁理由"

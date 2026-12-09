@@ -229,3 +229,45 @@ def test_entity_storage_preserves_existing_created_at(env):
     assert fm["created_at"] == "2026-01-02T03:04:05+08:00"
     assert fm["created_at_source"] == "git-backfill"
     assert not (consumer / "docs/pending").exists()
+
+
+def test_renumbered_three_digit_finding_preserves_git_backfill_and_pending_fallback(env):
+    """审阅 #4：三位同号重复 finding 消重改号后仍命中 git-backfill；PendingItem 回退读取 orig_pid。"""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from template_sync.entity_created_at_migration import _renumbered_ids
+    from template_sync.entity_storage_migration import build_migration_plan
+
+    consumer = _init_consumer(env)
+    findings_dir = consumer / "docs/findings"
+    findings_dir.mkdir(parents=True)
+    f_first = findings_dir / "d001_first.md"
+    f_first.write_text("# d001 first\n\n第一条事实。\n", encoding="utf-8")
+    _git(consumer, "add", "-A")
+    _git(consumer, "commit", "--date", "2026-02-01T10:00:00+08:00", "-m", "add d001 first")
+    f_second = findings_dir / "d001_second.md"
+    f_second.write_text("# d001 second\n\n第二条同号事实。\n", encoding="utf-8")
+    _git(consumer, "add", "-A")
+    _git(consumer, "commit", "--date", "2026-02-02T11:00:00+08:00", "-m", "add duplicate d001 second")
+
+    plan = build_migration_plan(sync=env["sync"])
+    from template_sync.entity_storage_migration import migrate_entity_storage
+
+    sync_with_plan = replace(env["sync"], entity_plan=plan)
+    migrate_entity_storage(sync=sync_with_plan, write=True)
+    migrate_entity_created_at(sync=sync_with_plan, write=True)
+
+    fm_first, _ = parse_front_matter(findings_dir / "d0001_first.md")
+    fm_second, _ = parse_front_matter(findings_dir / "d0002_second.md")
+    assert fm_first["created_at_source"] == "git-backfill"
+    assert fm_second["created_at_source"] == "git-backfill"
+    assert fm_second["created_at"] == "2026-02-01T10:00:00+08:00"
+
+    # 验证 _renumbered_ids 对 PendingItem 缺 orig_pid_4d 时回退使用 orig_pid（而非不存在的 pid）
+    fake_plan = SimpleNamespace(
+        findings=[SimpleNamespace(orig_id="d001", final_id="d0002")],
+        pendings=[SimpleNamespace(orig_pid="p003", orig_pid_4d="", final_tid="t0009")],
+        spikes=[],
+    )
+    fake_sync = SimpleNamespace(entity_plan=fake_plan)
+    assert _renumbered_ids(fake_sync) == {"d0002": "d0001", "t0009": "p0003"}

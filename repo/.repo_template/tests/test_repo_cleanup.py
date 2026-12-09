@@ -917,3 +917,24 @@ def test_open_scratch_references_still_rejects_feature_branch_in_primary(tmp_pat
     assert result.scratch_note is not None
     assert not result.hits
     assert (repo / ".scratch/wip.py").exists()
+
+
+def test_apply_delete_refuses_symlink_under_symlinked_protected_parent(tmp_path: Path):
+    """审阅 #7：父目录经软链落入 local/ 等受保护路径时，即使目标是软链也拒绝删除。"""
+    repo = init_repo(tmp_path / "repo")
+    local_sub = repo / "local/sub"
+    local_sub.mkdir(parents=True, exist_ok=True)
+    secret = local_sub / "secret.txt"
+    secret.write_text("private\n", encoding="utf-8")
+    inner_sym = local_sub / "inner_sym"
+    inner_sym.symlink_to(secret)
+
+    (repo / ".scratch").mkdir(exist_ok=True)
+    link_to_local = repo / ".scratch/link_to_local"
+    link_to_local.symlink_to(local_sub, target_is_directory=True)
+
+    hits = [{"path": ".scratch/link_to_local/inner_sym", "kind": "file", "category": "scratch"}]
+    deleted = rc.apply_delete(repo, hits, [])
+    assert deleted == []
+    assert inner_sym.is_symlink()
+    assert secret.read_text(encoding="utf-8") == "private\n"

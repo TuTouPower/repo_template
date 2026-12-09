@@ -728,3 +728,12 @@ def test_spikes_list_warns_on_corrupted_front_matter(tmp_path, monkeypatch, caps
     unknown_view = capsys.readouterr()
     assert "s0002_broken" in unknown_view.out
     assert "警告" in unknown_view.err
+
+
+def test_finalization_references_respect_right_ascii_word_boundary():
+    """审阅 #5：finalization._references 不把 s1000ms/d128bit 误当正式引用，汉字紧邻仍识别。"""
+    from repo_task.finalization import _references
+
+    prose = "延迟 s1000ms 与总线 d128bit，参考d0001。详见 s0002。"
+    assert _references(prose, "s") == {"s0002"}
+    assert _references(prose, "d") == {"d0001"}

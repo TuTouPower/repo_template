@@ -460,3 +460,71 @@ def test_migrate_conventions_updates_atomic_write_preserving_custom_content(env)
     # 幂等：再次执行无迁移
     assert conventions_migration_status(env["sync"]) == []
     assert migrate_conventions(set(), env["sync"]) == []
+
+
+def test_workflow_migration_preserves_active_anchors_and_converges_after_head_advance(env):
+    """审阅 #2：active 任务已有 diff_anchor/spec_source_sha 不被 HEAD 覆写；迁移提交推进 HEAD 后收敛。"""
+    from template_sync.workflow_migration import _migrate_task_text
+
+    consumer = env['consumer']
+    current_spec, current_task = _install_current_workflow_templates(consumer)
+    _install_current_workflow_templates(env['src'])
+    _commit_consumer_baseline(consumer)
+
+    # 1. 已有合法锚点的 active 任务：即使传入新 base_head 也不覆写
+    existing_active = (
+        current_task
+        .replace('tid: t0000', 'tid: "t0001"', 1)
+        .replace('slug: example_slug', 'slug: "keep_anchor"', 1)
+        .replace('status: todo', 'status: "active"', 1)
+        .replace('branch: ""', 'branch: "t0001_keep_anchor"', 1)
+        .replace('worktree: ""', f'worktree: "../{consumer.name}_t0001"', 1)
+        .replace('diff_anchor: ""', 'diff_anchor: "1111111111111111111111111111111111111111"', 1)
+        .replace('spec_source_sha: ""', 'spec_source_sha: "2222222222222222222222222222222222222222"', 1)
+    )
+    migrated = _migrate_task_text(
+        existing_active,
+        current_task,
+        consumer_name=consumer.name,
+        base_head="9999999999999999999999999999999999999999",
+    )
+    assert 'diff_anchor: "1111111111111111111111111111111111111111"' in migrated
+    assert 'spec_source_sha: "2222222222222222222222222222222222222222"' in migrated
+    assert '9999999999999999999999999999999999999999' not in migrated
+
+    # 2. 旧 blocked 任务迁为 active 并提交使 HEAD 推进后，再次检查收敛为零改动
+    task_dir = consumer / 'docs/tasks/t0002_was_blocked'
+    task_dir.mkdir(parents=True)
+    (task_dir / 'task.md').write_text(current_spec, encoding='utf-8')
+    (task_dir / 'progress.md').write_text(
+        current_task
+        .replace('tid: t0000', 'tid: "t0002"', 1)
+        .replace('slug: example_slug', 'slug: "was_blocked"', 1)
+        .replace('status: todo', 'status: "blocked"', 1),
+        encoding='utf-8',
+    )
+    _commit_consumer_baseline(consumer)
+    pre_head = subprocess.run(
+        ['git', '-C', str(consumer), 'rev-parse', 'HEAD'],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+
+    changed: set[Path] = set()
+    force_migrate_workflow_tasks(changed, sync=env['sync'])
+    migrated_prog = (task_dir / 'progress.md').read_text(encoding='utf-8')
+    assert 'status: "active"' in migrated_prog
+    assert f'diff_anchor: "{pre_head}"' in migrated_prog
+    assert f'spec_source_sha: "{pre_head}"' in migrated_prog
+
+    # 提交迁移产物，推进 HEAD
+    _commit_consumer_baseline(consumer)
+    new_head = subprocess.run(
+        ['git', '-C', str(consumer), 'rev-parse', 'HEAD'],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    assert new_head != pre_head
+
+    migrations, worktrees, errors = workflow_migration_status(env['src'], sync=env['sync'])
+    assert migrations == []
+    assert worktrees == []
+    assert errors == []

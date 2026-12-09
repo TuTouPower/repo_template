@@ -587,10 +587,22 @@ def test_validate_spike_findings_ref_accepts_cjk_adjacent(tmp_path):
 
 
 def test_tid_path_upgrade_protects_zero_placeholder():
-    """branch/worktree 中的 t000_ 占位不升级，t001_ 正常升四位。"""
-    out = _upgrade_ledger_text('{"branch": "t000_x", "worktree": "t001_y"}\n')
-    assert '"branch": "t000_x"' in out
-    assert '"worktree": "t0001_y"' in out
+    """审阅 #3：branch/base_branch 保护 t000_ 占位并升 t001_；worktree 升级真实 ../repo_t001 与 /abs/repo_t001 并保护 _t000。"""
+    raw = (
+        '{"event": "start", "tid": "t001", "branch": "t001_foo", "base_branch": "t000_base", "worktree": "../myrepo_t001"}\n'
+        '{"event": "start", "tid": "t002", "branch": "t000_x", "worktree": "/abs/path/myrepo_t002"}\n'
+        '{"event": "start", "tid": "t000", "branch": "t000_tpl", "worktree": "../myrepo_t000"}\n'
+    )
+    out = _upgrade_ledger_text(raw)
+    rows = [json.loads(line) for line in out.splitlines() if line.strip()]
+    assert rows[0]["tid"] == "t0001"
+    assert rows[0]["branch"] == "t0001_foo"
+    assert rows[0]["base_branch"] == "t000_base"
+    assert rows[0]["worktree"] == "../myrepo_t0001"
+    assert rows[1]["branch"] == "t000_x"
+    assert rows[1]["worktree"] == "/abs/path/myrepo_t0002"
+    assert rows[2]["branch"] == "t000_tpl"
+    assert rows[2]["worktree"] == "../myrepo_t000"
 
 
 def test_entity_storage_migration_preserves_superseded_spike_metadata(repo):
@@ -968,3 +980,166 @@ def test_entity_storage_reports_bare_ids_on_duplicate_free_migration(repo):
     assert "task.py specs --json" in prog_pending
     assert "task.py specs list" not in prog_pending
     assert entity_storage_migration_status(sync=sync) == []
+
+
+def test_entity_storage_upgrades_dropped_task_derived_worktree(repo):
+    """审阅 #3：带 ../<repo>_tNNN 的历史 dropped 任务迁移后 worktree 正确升为 ../<repo>_t0NNN 且不被清空。"""
+    shas = _setup_legacy_repo(repo)
+    dropped_dir = repo / "docs/archive/tasks/t009_dropped_wt"
+    dropped_dir.mkdir(parents=True)
+    (dropped_dir / "task.md").write_text("# Task spec\n\n## 背景\n已放弃任务。\n", encoding="utf-8")
+    (dropped_dir / "progress.md").write_text(
+        "---\n"
+        'tid: "t009"\n'
+        'slug: "dropped_wt"\n'
+        'title: "dropped with worktree"\n'
+        'status: "dropped"\n'
+        'resolution: "rejected"\n'
+        'branch: "t009_dropped_wt"\n'
+        f'worktree: "../{repo.name}_t009"\n'
+        'review_level: "full"\n'
+        f'diff_anchor: "{shas["base_sha"]}"\n'
+        f'spec_source_sha: "{shas["base_sha"]}"\n'
+        'note: "需求变更取消"\n'
+        "---\n\n# Task 进展\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "add dropped task with 3-digit derived worktree")
+
+    sync = ctx.SyncContext.for_consumer(repo)
+    migrate_entity_storage(sync=sync, write=True)
+    fm, _ = parse_front_matter_text(
+        (repo / "docs/tasks/t0009_dropped_wt/progress.md").read_text(encoding="utf-8"),
+        source="t0009",
+    )
+    assert fm["branch"] == "t0009_dropped_wt"
+    assert fm["worktree"] == f"../{repo.name}_t0009"
+
+
+def test_spike_body_relocates_extensionless_dir_before_id_upgrade_and_preserves_words(repo):
+    """审阅 #5：spike 正文先精确路径重定位再四位化，无扩展名归档目录不遗留死链，普通词元 t100ms/d128bit 原样保留。"""
+    _setup_legacy_repo(repo)
+    s1_rep = repo / "docs/archive/spikes/s001_kv_store/report.md"
+    s1_rep.write_text(
+        "---\n"
+        'sid: "s001"\n'
+        'slug: "kv_store"\n'
+        'status: "completed"\n'
+        "---\n"
+        "# Spike s001\n\n"
+        "## 结论\n"
+        "参考 docs/archive/tasks/t001_alpha 目录，延迟 t100ms、总线 d128bit，"
+        "实际关联 d001 与 t001。\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "update spike with extensionless dir and technical tokens")
+
+    sync = ctx.SyncContext.for_consumer(repo)
+    migrate_entity_storage(sync=sync, write=True)
+    migrated = (repo / "docs/spikes/s0001_kv_store/report.md").read_text(encoding="utf-8")
+    assert "docs/tasks/t0001_alpha" in migrated
+    assert "docs/archive/tasks/t0001_alpha" not in migrated
+    assert "docs/archive/tasks/t001_alpha" not in migrated
+    assert "t100ms" in migrated and "t0100ms" not in migrated
+    assert "d128bit" in migrated and "d0128bit" not in migrated
+    assert "实际关联 d0001 与 t0001。" in migrated
+
+
+def test_entity_storage_rejects_malformed_handoff_json(repo):
+    """审阅 #8：合法 JSON 但缺 tid/status 或非对象的损坏 handoff.json 必须抛 MigrationError，不静默放行。"""
+    _setup_legacy_repo(repo)
+    h_path = repo / "docs/archive/tasks/t001_alpha/handoff.json"
+    h_path.write_text('{"only": "broken"}\n', encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "corrupt handoff missing tid and status")
+
+    sync = ctx.SyncContext.for_consumer(repo)
+    with pytest.raises(MigrationError, match="结构损坏"):
+        migrate_entity_storage(sync=sync, write=True)
+
+
+def test_entity_storage_preserves_legacy_standard_handoff_missing_spec_source_sha(repo):
+    """审阅 #8：早期标准回执含 attempt/execution_id/branch/review_scope 但缺 spec_source_sha 时仍判 standard 并补齐。"""
+    _setup_legacy_repo(repo)
+    t5_base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    # 构造无 spec_source_sha 的旧版标准 handoff 任务，以当前 HEAD 为 base_sha 单父提交入库
+    t5_dir = repo / "docs/archive/tasks/t005_early_std"
+    t5_dir.mkdir(parents=True)
+    (t5_dir / "task.md").write_text("# Task spec\n\n## 背景\n早期标准任务。\n", encoding="utf-8")
+    (t5_dir / "progress.md").write_text(
+        "---\n"
+        'tid: "t005"\n'
+        'slug: "early_std"\n'
+        'title: "Early standard"\n'
+        'status: "done"\n'
+        'branch: "t005_early_std"\n'
+        'review_level: "full"\n'
+        f'diff_anchor: "{t5_base}"\n'
+        "---\n\n# Task 进展\n",
+        encoding="utf-8",
+    )
+    early_handoff = {
+        "tid": "t005",
+        "status": "done",
+        "attempt": 1,
+        "execution_id": "exec-early-5",
+        "branch": "t005_early_std",
+        "base_sha": t5_base,
+        "review_scope": "scope-early-5",
+        "tests": "pytest ok",
+        "blackbox": "cli ok",
+        "review": "PASS",
+        "pending": [],
+        "findings": [],
+    }
+    (t5_dir / "handoff.json").write_text(json.dumps(early_handoff, indent=2) + "\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "feat: early standard task without spec_source_sha")
+
+    sync = ctx.SyncContext.for_consumer(repo)
+    migrate_entity_storage(sync=sync, write=True)
+    upgraded_h = json.loads((repo / "docs/tasks/t0005_early_std/handoff.json").read_text(encoding="utf-8"))
+    assert upgraded_h["delivery_mode"] == "standard"
+    assert upgraded_h["attempt"] == 1
+    assert upgraded_h["execution_id"] == "exec-early-5"
+    assert upgraded_h["branch"] == "t0005_early_std"
+    assert upgraded_h["spec_source_sha"] == t5_base
+    fm5, _ = parse_front_matter_text(
+        (repo / "docs/tasks/t0005_early_std/progress.md").read_text(encoding="utf-8"),
+        source="t0005",
+    )
+    assert fm5["delivery_mode"] == "standard"
+
+
+def test_rewrite_progress_body_only_upgrades_fix_ref_in_review_disposition_table(tmp_path):
+    """审阅 #8：处置表 fix_ref 仅在 ## Review 处置内按表头定位且正确处理 `a|b` 与 \\|，不误改其它章节表格。"""
+    from template_sync.entity_storage_migration import _rewrite_progress_body_text
+
+    body = (
+        "# Task 进展\n\n"
+        "## 实施笔记\n\n"
+        "|c1|c2|c3|c4|c5|\n"
+        "|---|---|---|---|---|\n"
+        "|a|b|c|d|p001 / t002|\n\n"
+        "## Review 处置\n\n"
+        "### Round 1\n\n"
+        "|finding_id|severity|status|rationale|fix_ref|\n"
+        "|---|---|---|---|---|\n"
+        "|t001_code_f001|important|遗留|含 `a|b` 与转义 \\| 说明|p001|\n"
+        "|t001_test_f002|minor|遗留|普通说明|t002|\n"
+    )
+    rewritten = _rewrite_progress_body_text(
+        body,
+        p_to_t={"p001": "t0010", "p0001": "t0010"},
+        doc_rel="docs/tasks/t001_demo/progress.md",
+        final_doc_rel="docs/tasks/t0001_demo/progress.md",
+        path_mappings=[],
+        consumer=tmp_path,
+    )
+    # 实施笔记里的普通表格第 5 列保持原样
+    assert "|a|b|c|d|p001 / t002|" in rewritten
+    # Review 处置表正确升级 finding_id 与 fix_ref，同时保留行内代码与转义竖线
+    assert "|t0001_code_f0001|important|遗留|含 `a|b` 与转义 \\| 说明|t0010|" in rewritten
+    assert "|t0001_test_f0002|minor|遗留|普通说明|t0002|" in rewritten

@@ -589,7 +589,7 @@ def task_effective_state(
     """main 副本为 draft/parked/todo 时，探测其被 worktree/未合并分支覆盖的有效状态。
 
     返回覆盖证据描述；无覆盖返回 None。main 中 active/done/dropped 状态以自身所在
-    副本为准，同样返回 None。只读，供 edit/promote/park/drop/finish 在主仓拒绝操作过期副本。
+    副本为准，同样返回 None。只读，供 edit/promote/park/revive/drop/finish 在主仓拒绝操作过期副本。
     """
     primary_status = primary_fm.get("status")
     if primary_status not in ("draft", "parked", "todo"):

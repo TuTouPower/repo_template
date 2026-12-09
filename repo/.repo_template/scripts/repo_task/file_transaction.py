@@ -212,6 +212,10 @@ class FileTransaction:
         atomic_write_text(self.journal, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
     def begin(self, paths, *, state_paths=()):
+        validated_paths = [_validate_asset_name(name) for name in paths]
+        validated_state_paths = [
+            _validate_asset_name(name, label="state_paths") for name in state_paths
+        ]
         old = self.read()
         if old:
             _validate_journal_data(old)
@@ -230,15 +234,15 @@ class FileTransaction:
             shutil.rmtree(self.backup)
         data = {"version": 1, "status": "preparing", "paths": {}, "state_paths": {}, "absent_parents": []}
         self.save(data)
-        for name in paths:
+        for name in validated_paths:
             data["paths"][name] = _snapshot_asset(
                 self.root, name, self.backup / name, data["absent_parents"]
             )
-        if state_paths:
+        if validated_state_paths:
             from .context import common_state_dir
 
             state_base = common_state_dir(self.root)
-            for name in state_paths:
+            for name in validated_state_paths:
                 data["state_paths"][name] = _snapshot_asset(
                     state_base, name, self.backup / "__state__" / name
                 )
@@ -318,7 +322,7 @@ class FileTransaction:
                     _copy(backup, path)
             for name in sorted(data.get("absent_parents", []), key=lambda name: name.count("/"), reverse=True):
                 path = self.root / name
-                if path.is_dir() and not any(path.iterdir()):
+                if not path.is_symlink() and path.is_dir() and not any(path.iterdir()):
                     path.rmdir()
             if data.get("base_head"):
                 result = subprocess.run(["git", "-C", str(self.root), "reset", "-q", data["base_head"], "--", *data["paths"]],

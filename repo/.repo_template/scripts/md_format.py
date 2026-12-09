@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 from repo_task.context import RepoContext
-from repo_task.documents import atomic_write_text
+from repo_task.documents import DocumentWriteError, atomic_write_text
 from repo_task.git_ops import controlled_git_env
 
 # 黑名单：不格式化的已跟踪历史证据目录与草稿目录（方案 B）。判定按路径段 casefold 比较，
@@ -144,7 +144,7 @@ def _restore_snapshots(snapshots: dict[Path, bytes]) -> tuple[int, list[tuple[Pa
             if path.read_bytes() != data:
                 atomic_write_text(path, data.decode("utf-8"))
                 restored += 1
-        except (OSError, UnicodeError) as error:
+        except (OSError, UnicodeError, DocumentWriteError) as error:
             failures.append((path, str(error)))
     return restored, failures
 

@@ -31,6 +31,7 @@ from repo_task.context import (
     DELIVERY_MODES,
     DROP_RESOLUTIONS,
     FRONT_MATTER_KEYS,
+    HEADING_RE,
     FenceState,
     IMPLEMENTATION_NOTE_GUIDANCE,
     PROGRESS_FILE,
@@ -63,6 +64,7 @@ from repo_task.handoff import (
     STANDARD_EXTRA_TYPES,
     validate_handoff,
 )
+from repo_task.review import is_separator_row, table_cells
 from repo_task.specs import SPEC_FM_KEYS, build_spec, render_spec_text
 from repo_task.spikes import ENTRY_DIR_RE as SPIKE_DIR_RE, SPIKE_SID_RE, validate_spike_metadata
 from repo_task.store import scan_tasks, task_record
@@ -113,17 +115,19 @@ _STATUS_HISTORY_LINE_RE = re.compile(
 )
 _BUG_PHENOMENON_RE = re.compile(r"^[ \t]*-[ \t]*现象[ \t]*[:：]")
 _BUG_ROOT_CAUSE_RE = re.compile(r"^[ \t]*-[ \t]*根因[ \t]*[:：]")
-_AC_3DIGIT_RE = re.compile(r"(?<![A-Za-z0-9_])AC-(?!000(?![0-9]))([0-9]{3})(?![0-9])")
+_AC_3DIGIT_RE = re.compile(r"(?<![A-Za-z0-9_])AC-(?!000(?![0-9]))([0-9]{3})(?![A-Za-z0-9_])")
 _FINDING_TAG_3TO4_RE = re.compile(
-    r"(?<![A-Za-z0-9_])t(?!000_|0000_)([0-9]{3,4})_(code|test|gen)_f(?!000(?![0-9])|0000(?![0-9]))([0-9]{3,4})(?![0-9])"
+    r"(?<![A-Za-z0-9_])t(?!000_|0000_)([0-9]{3,4})_(code|test|gen)_f(?!000(?![0-9])|0000(?![0-9]))([0-9]{3,4})(?![A-Za-z0-9_])"
 )
-_TID_3DIGIT_RE = re.compile(r"(?<![A-Za-z0-9_])t(?!000(?![0-9]))([0-9]{3})(?![0-9])")
-_DID_3DIGIT_RE = re.compile(r"(?<![A-Za-z0-9_])d(?!000(?![0-9]))([0-9]{3})(?![0-9])")
-_PID_3OR4_RE = re.compile(r"(?<![A-Za-z0-9_])p(?!000(?![0-9])|0000(?![0-9]))([0-9]{3,4})(?![0-9])")
-# branch/worktree 等字符串内的 tNNN_ 前缀（含下划线），保护 t000_ 占位。
+_TID_3DIGIT_RE = re.compile(r"(?<![A-Za-z0-9_])t(?!000(?![0-9]))([0-9]{3})(?![A-Za-z0-9_])")
+_DID_3DIGIT_RE = re.compile(r"(?<![A-Za-z0-9_])d(?!000(?![0-9]))([0-9]{3})(?![A-Za-z0-9_])")
+_PID_3OR4_RE = re.compile(r"(?<![A-Za-z0-9_])p(?!000(?![0-9])|0000(?![0-9]))([0-9]{3,4})(?![A-Za-z0-9_])")
+# branch/base_branch 字符串内的 tNNN_ 前缀（含下划线），保护 t000_ 占位。
 _TID_PATH_3TO4_RE = re.compile(r"(?<![A-Za-z0-9_])t(?!000_|0000_)([0-9]{3})_")
+# worktree 路径（如 ../repo_t001 或 /abs/repo_t001）末尾或斜杠前的 _tNNN，保护 _t000 占位。
+_WORKTREE_TID_3TO4_RE = re.compile(r"_t(?!000(?![0-9]))([0-9]{3})(?=$|/)")
 # spike 正文里的 finding 引用 dNNN/dNNNN；ASCII 边界，汉字紧邻也能命中。
-_FINDING_REF_RE = re.compile(r"(?<![A-Za-z0-9_])(d[0-9]{3,})(?![0-9])")
+_FINDING_REF_RE = re.compile(r"(?<![A-Za-z0-9_])(d[0-9]{3,})(?![A-Za-z0-9_])")
 _MARKDOWN_REF_DEF_RE = re.compile(r"^[ \t]*\[[^\]]+\]:[ \t]+\S")
 _PROTECTED_LINK_OR_PATH_RE = re.compile(
     r"\]\(\s*<?[^)>\s]+(?:[?#][^)>\s]*)?>?(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
@@ -159,6 +163,17 @@ def _normalize_3to4(prefix: str, token: str) -> str:
     if 1 <= num <= 9999:
         return f"{prefix}{num:04d}"
     return token
+
+
+def _split_front_matter_prefix(text: str) -> tuple[str, str]:
+    """将带 YAML front matter 的文本无损切分为 (front matter 前缀含闭合 --- 行, 正文)。"""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return "", text
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            return "".join(lines[:idx + 1]), "".join(lines[idx + 1:])
+    return "", text
 
 
 def _rewrite_outside_fences(text: str, transform) -> str:
@@ -1429,6 +1444,42 @@ def _build_converted_pending_item(
     )
 
 
+def _table_cell_spans(line: str) -> list[tuple[int, int]] | None:
+    """与 repo_task.review.table_cells 同构的单元格切片定位，保留转义与行内反引号原样。"""
+    stripped = line.strip()
+    if not stripped.startswith("|") or not stripped.endswith("|") or len(stripped) < 2:
+        return None
+    lead = len(line) - len(line.lstrip())
+    start = lead
+    end = lead + len(stripped) - 1
+    spans: list[tuple[int, int]] = []
+    cell_start = start + 1
+    code_fence = ""
+    index = start + 1
+    while index < end:
+        char = line[index]
+        if char == "\\" and index + 1 < end:
+            index += 2
+            continue
+        if char == "`":
+            run_end = index
+            while run_end < end and line[run_end] == "`":
+                run_end += 1
+            marker = line[index:run_end]
+            if not code_fence:
+                code_fence = marker
+            elif marker == code_fence:
+                code_fence = ""
+            index = run_end
+            continue
+        if char == "|" and not code_fence:
+            spans.append((cell_start, index))
+            cell_start = index + 1
+        index += 1
+    spans.append((cell_start, end))
+    return spans
+
+
 def _rewrite_progress_body_text(
     body: str,
     *,
@@ -1450,16 +1501,59 @@ def _rewrite_progress_body_text(
         )
         return _TID_3DIGIT_RE.sub(lambda m: f"t{int(m.group(1)):04d}", seg)
 
-    def _transform_line(line: str) -> str:
-        updated = _upgrade_finding_tags(line)
-        if updated.lstrip().startswith("|") and "|" in updated:
-            cells = updated.split("|")
-            if len(cells) >= 7:
-                cells[5] = _rewrite_prose_segments(cells[5], _rewrite_fix_cell)
-                updated = "|".join(cells)
-        return updated
+    fence = FenceState()
+    in_review_disposition = False
+    fix_ref_col: int | None = None
+    pending_header_cols: int | None = None
+    pending_fix_col: int | None = None
+    out: list[str] = []
 
-    return _rewrite_outside_fences(relocated, _transform_line)
+    for line in relocated.splitlines(keepends=True):
+        stripped = line.rstrip("\r\n")
+        ending = line[len(stripped):]
+        if fence.feed(stripped):
+            out.append(line)
+            continue
+        updated = _upgrade_finding_tags(stripped)
+        heading_match = HEADING_RE.fullmatch(updated)
+        if heading_match and len(heading_match.group(1)) == 2:
+            in_review_disposition = heading_match.group(2).strip() == "Review 处置"
+            fix_ref_col = None
+            pending_header_cols = None
+            pending_fix_col = None
+            out.append(updated + ending)
+            continue
+        if in_review_disposition:
+            cells = table_cells(updated)
+            spans = _table_cell_spans(updated) if cells is not None else None
+            if cells is None or spans is None:
+                fix_ref_col = None
+                pending_header_cols = None
+                pending_fix_col = None
+            elif pending_header_cols is not None:
+                if len(cells) == pending_header_cols and is_separator_row(cells):
+                    fix_ref_col = pending_fix_col
+                    pending_header_cols = None
+                    pending_fix_col = None
+                else:
+                    pending_header_cols = None
+                    pending_fix_col = None
+                    fix_ref_col = None
+                    if "finding_id" in cells and "fix_ref" in cells:
+                        pending_header_cols = len(cells)
+                        pending_fix_col = cells.index("fix_ref")
+            elif fix_ref_col is None:
+                if "finding_id" in cells and "fix_ref" in cells:
+                    pending_header_cols = len(cells)
+                    pending_fix_col = cells.index("fix_ref")
+            else:
+                if fix_ref_col < len(spans):
+                    c_start, c_end = spans[fix_ref_col]
+                    new_cell = _rewrite_prose_segments(updated[c_start:c_end], _rewrite_fix_cell)
+                    updated = updated[:c_start] + new_cell + updated[c_end:]
+        out.append(updated + ending)
+
+    return "".join(out)
 
 
 def _normalize_ac_3to4(line: str) -> str:
@@ -1562,93 +1656,108 @@ def _upgrade_existing_task(
             loaded = json.loads(handoff_src.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise MigrationError(f"{rel_src_dir}/handoff.json 解析失败：{error}") from error
-        if isinstance(loaded, dict) and "tid" in loaded and "status" in loaded:
-            old_handoff_raw = loaded
-            if status == "done":
-                raw_mode = loaded.get("delivery_mode")
-                if raw_mode in ("standard", "direct"):
-                    inferred_delivery_mode = raw_mode
-                elif all(k in loaded for k in STANDARD_EXTRA_TYPES):
-                    inferred_delivery_mode = "standard"
-                else:
-                    inferred_delivery_mode = "direct"
-
-            if not _is_already_valid_v3_handoff(loaded, expected_tid=final_tid):
-                upgraded_h: dict[str, Any] = {}
-                upgraded_h["tid"] = final_tid
-                upgraded_h["status"] = loaded["status"]
-                mode = inferred_delivery_mode or str(loaded.get("delivery_mode") or (
-                    "standard" if all(k in loaded for k in STANDARD_EXTRA_TYPES) else "direct"
-                ))
-                upgraded_h["delivery_mode"] = mode
-                upgraded_h["base_sha"] = loaded.get("base_sha", "")
-                upgraded_h["tests"] = loaded.get("tests", "")
-                upgraded_h["blackbox"] = loaded.get("blackbox", "")
-                upgraded_h["review"] = loaded.get("review", "")
-                if mode == "standard":
-                    for k in ("attempt", "execution_id", "spec_source_sha", "review_scope"):
-                        if k in loaded:
-                            upgraded_h[k] = loaded[k]
-                    branch_val = str(loaded.get("branch", ""))
-                    if branch_val:
-                        upgraded_h["branch"] = re.sub(
-                            r"^t([0-9]{3})_", lambda m: f"t{int(m.group(1)):04d}_", branch_val
-                        )
-                raw_follow = loaded.get("follow_up_tasks")
-                if raw_follow is None:
-                    raw_follow = loaded.get("pending", [])
-                if not isinstance(raw_follow, list):
-                    raise MigrationError(f"{rel_src_dir}/handoff.json pending/follow_up_tasks 非数组")
-                mapped_follow: list[str] = []
-                for item in raw_follow:
-                    if not isinstance(item, str):
-                        raise MigrationError(f"{rel_src_dir}/handoff.json follow-up 非字符串：{item!r}")
-                    if item in p_to_t:
-                        mapped_follow.append(p_to_t[item])
-                    elif re.fullmatch(r"p[0-9]{3,4}", item):
-                        key4 = f"p{int(item[1:]):04d}"
-                        if key4 not in p_to_t:
-                            raise MigrationError(
-                                f"{rel_src_dir}/handoff.json 引用无法确定映射的 pending {item!r}"
-                            )
-                        mapped_follow.append(p_to_t[key4])
-                    elif TID_RE.fullmatch(item):
-                        mapped_follow.append(item)
-                    elif _TID_3DIGIT_RE.fullmatch(item):
-                        mapped_follow.append(f"t{int(item[1:]):04d}")
-                    else:
-                        raise MigrationError(f"{rel_src_dir}/handoff.json follow-up ID 非法：{item!r}")
-                upgraded_h["follow_up_tasks"] = sorted(set(mapped_follow), key=lambda x: int(x[1:]))
-
-                raw_findings = loaded.get("findings", [])
-                if not isinstance(raw_findings, list):
-                    raise MigrationError(f"{rel_src_dir}/handoff.json findings 非数组")
-                mapped_findings: list[str] = []
-                for item in raw_findings:
-                    if not isinstance(item, str):
-                        raise MigrationError(f"{rel_src_dir}/handoff.json finding 非字符串：{item!r}")
-                    if item in d_id_map:
-                        mapped_findings.append(d_id_map[item])
-                    elif DID_RE.fullmatch(item):
-                        mapped_findings.append(item)
-                    elif _DID_3DIGIT_RE.fullmatch(item):
-                        mapped_findings.append(f"d{int(item[1:]):04d}")
-                    else:
-                        raise MigrationError(f"{rel_src_dir}/handoff.json finding ID 非法：{item!r}")
-                upgraded_h["findings"] = sorted(set(mapped_findings), key=lambda x: int(x[1:]))
-
-                impl_sha = _resolve_legacy_impl_sha(
-                    consumer,
-                    source_dir.name,
-                    handoff_src,
-                    loaded,
-                    source_label=f"{rel_src_dir}/handoff.json",
+        if not isinstance(loaded, dict) or "tid" not in loaded or "status" not in loaded:
+            raise MigrationError(
+                f"{rel_src_dir}/handoff.json 结构损坏：须为包含 tid 与 status 的 JSON 对象"
+            )
+        old_handoff_raw = loaded
+        raw_mode = loaded.get("delivery_mode")
+        if raw_mode is not None:
+            if raw_mode not in ("standard", "direct"):
+                raise MigrationError(
+                    f"{rel_src_dir}/handoff.json delivery_mode 非法：{raw_mode!r}"
                 )
-                upgraded_h["legacy_impl_sha"] = impl_sha
+            detected_mode = raw_mode
+        elif any(k in loaded for k in STANDARD_EXTRA_TYPES):
+            detected_mode = "standard"
+        else:
+            detected_mode = "direct"
+        if status == "done":
+            inferred_delivery_mode = detected_mode
+
+        if not _is_already_valid_v3_handoff(loaded, expected_tid=final_tid):
+            upgraded_h: dict[str, Any] = {}
+            upgraded_h["tid"] = final_tid
+            upgraded_h["status"] = loaded["status"]
+            mode = inferred_delivery_mode or detected_mode
+            upgraded_h["delivery_mode"] = mode
+            upgraded_h["base_sha"] = loaded.get("base_sha", "")
+            upgraded_h["tests"] = loaded.get("tests", "")
+            upgraded_h["blackbox"] = loaded.get("blackbox", "")
+            upgraded_h["review"] = loaded.get("review", "")
+            if mode == "standard":
+                for k in ("attempt", "execution_id", "spec_source_sha", "review_scope"):
+                    if k in loaded:
+                        upgraded_h[k] = loaded[k]
+                if not str(upgraded_h.get("spec_source_sha") or "").strip():
+                    fallback_spec_sha = str(
+                        fm_old.get("spec_source_sha") or loaded.get("base_sha") or ""
+                    ).strip()
+                    if fallback_spec_sha:
+                        upgraded_h["spec_source_sha"] = fallback_spec_sha
+                branch_val = str(loaded.get("branch", ""))
+                if branch_val:
+                    upgraded_h["branch"] = re.sub(
+                        r"^t([0-9]{3})_", lambda m: f"t{int(m.group(1)):04d}_", branch_val
+                    )
+            raw_follow = loaded.get("follow_up_tasks")
+            if raw_follow is None:
+                raw_follow = loaded.get("pending", [])
+            if not isinstance(raw_follow, list):
+                raise MigrationError(f"{rel_src_dir}/handoff.json pending/follow_up_tasks 非数组")
+            mapped_follow: list[str] = []
+            for item in raw_follow:
+                if not isinstance(item, str):
+                    raise MigrationError(f"{rel_src_dir}/handoff.json follow-up 非字符串：{item!r}")
+                if item in p_to_t:
+                    mapped_follow.append(p_to_t[item])
+                elif re.fullmatch(r"p[0-9]{3,4}", item):
+                    key4 = f"p{int(item[1:]):04d}"
+                    if key4 not in p_to_t:
+                        raise MigrationError(
+                            f"{rel_src_dir}/handoff.json 引用无法确定映射的 pending {item!r}"
+                        )
+                    mapped_follow.append(p_to_t[key4])
+                elif TID_RE.fullmatch(item):
+                    mapped_follow.append(item)
+                elif _TID_3DIGIT_RE.fullmatch(item):
+                    mapped_follow.append(f"t{int(item[1:]):04d}")
+                else:
+                    raise MigrationError(f"{rel_src_dir}/handoff.json follow-up ID 非法：{item!r}")
+            upgraded_h["follow_up_tasks"] = sorted(set(mapped_follow), key=lambda x: int(x[1:]))
+
+            raw_findings = loaded.get("findings", [])
+            if not isinstance(raw_findings, list):
+                raise MigrationError(f"{rel_src_dir}/handoff.json findings 非数组")
+            mapped_findings: list[str] = []
+            for item in raw_findings:
+                if not isinstance(item, str):
+                    raise MigrationError(f"{rel_src_dir}/handoff.json finding 非字符串：{item!r}")
+                if item in d_id_map:
+                    mapped_findings.append(d_id_map[item])
+                elif DID_RE.fullmatch(item):
+                    mapped_findings.append(item)
+                elif _DID_3DIGIT_RE.fullmatch(item):
+                    mapped_findings.append(f"d{int(item[1:]):04d}")
+                else:
+                    raise MigrationError(f"{rel_src_dir}/handoff.json finding ID 非法：{item!r}")
+            upgraded_h["findings"] = sorted(set(mapped_findings), key=lambda x: int(x[1:]))
+
+            impl_sha = _resolve_legacy_impl_sha(
+                consumer,
+                source_dir.name,
+                handoff_src,
+                loaded,
+                source_label=f"{rel_src_dir}/handoff.json",
+            )
+            upgraded_h["legacy_impl_sha"] = impl_sha
+            try:
                 validate_handoff(upgraded_h, source=f"{rel_dst_dir}/handoff.json")
-                new_h_text = json.dumps(upgraded_h, ensure_ascii=False, indent=2) + "\n"
-                files_to_write[handoff_dst] = new_h_text
-                needs_write = True
+            except TaskDataError as error:
+                raise MigrationError(str(error)) from error
+            new_h_text = json.dumps(upgraded_h, ensure_ascii=False, indent=2) + "\n"
+            files_to_write[handoff_dst] = new_h_text
+            needs_write = True
     elif status == "done" and pre_sync_head:
         # 历史无 handoff.json 的归档 done 任务：合成合法 direct handoff，绑定迁移前主干 HEAD
         inferred_delivery_mode = "direct"
@@ -1684,12 +1793,7 @@ def _upgrade_existing_task(
         elif inferred_delivery_mode in ("standard", "direct"):
             mode = inferred_delivery_mode
         else:
-            # 无交付模式证据时不默认 standard：回执含标准字段或 base_sha 才认 standard。
-            handoff_raw = old_handoff_raw or {}
-            mode = "standard" if (
-                all(k in handoff_raw for k in STANDARD_EXTRA_TYPES)
-                or str(handoff_raw.get("base_sha", "") or "")
-            ) else "direct"
+            mode = "direct"
         new_fm["delivery_mode"] = mode
     else:
         new_fm["delivery_mode"] = ""
@@ -1719,12 +1823,10 @@ def _upgrade_existing_task(
 
     for str_key in ("branch", "worktree", "diff_anchor", "spec_source_sha"):
         val = str(fm_old.get(str_key, ""))
-        if str_key in ("branch", "worktree") and val:
-            val = re.sub(
-                _TID_PATH_3TO4_RE,
-                lambda m: f"t{int(m.group(1)):04d}_",
-                val,
-            )
+        if str_key == "branch" and val:
+            val = _TID_PATH_3TO4_RE.sub(lambda m: f"t{int(m.group(1)):04d}_", val)
+        elif str_key == "worktree" and val:
+            val = _WORKTREE_TID_3TO4_RE.sub(lambda m: f"_t{int(m.group(1)):04d}", val)
         new_fm[str_key] = val
 
     # 六态交叉字段归一：只用回执/迁移前版本等已有证据补齐，缺证据的调度字段清空到合法形态。
@@ -1944,16 +2046,23 @@ def _upgrade_ledger_text(raw: str) -> str:
             if isinstance(obj.get(key), str) and _TID_3DIGIT_RE.fullmatch(obj[key]):
                 obj[key] = _normalize_3to4("t", obj[key])
                 line_changed = True
-        for key in ("branch", "worktree", "base_branch"):
+        for key in ("branch", "base_branch"):
             if isinstance(obj.get(key), str) and obj[key]:
-                updated = re.sub(
-                    _TID_PATH_3TO4_RE,
+                updated = _TID_PATH_3TO4_RE.sub(
                     lambda m: f"t{int(m.group(1)):04d}_",
                     obj[key],
                 )
                 if updated != obj[key]:
                     obj[key] = updated
                     line_changed = True
+        if isinstance(obj.get("worktree"), str) and obj["worktree"]:
+            updated_wt = _WORKTREE_TID_3TO4_RE.sub(
+                lambda m: f"_t{int(m.group(1)):04d}",
+                obj["worktree"],
+            )
+            if updated_wt != obj["worktree"]:
+                obj["worktree"] = updated_wt
+                line_changed = True
         for key in ("members", "tids", "chain"):
             if isinstance(obj.get(key), list):
                 updated_list = [
@@ -2133,26 +2242,6 @@ def build_migration_plan(
         new_body = validate_and_rewrite_h1(
             data["body"], "s", dec.orig_id, dec.final_id, source_label=cand.identity_key
         )
-        def _upgrade_did_in_spike(m: re.Match[str]) -> str:
-            digits = m.group(1)
-            raw = f"d{digits}"
-            if raw in d_id_map:
-                return d_id_map[raw]
-            num = int(digits)
-            if orig_counts.get(("d", num), 0) > 1:
-                return raw
-            return f"d{num:04d}"
-
-        new_body = _rewrite_outside_fences(
-            new_body,
-            lambda ln: _rewrite_prose_segments(
-                ln,
-                lambda seg: _TID_3DIGIT_RE.sub(
-                    lambda m: f"t{int(m.group(1)):04d}",
-                    _DID_3DIGIT_RE.sub(_upgrade_did_in_spike, seg),
-                ),
-            ),
-        )
         report_content = _render_front_matter(fm, new_body)
         spikes_plan.append(SpikeItem(
             dec.orig_id, dec.final_id, cand.slug, data["path"], target_path,
@@ -2287,14 +2376,36 @@ def build_migration_plan(
         finding.content = new_text
         all_entity_texts[finding.target_path.relative_to(consumer).as_posix()] = (finding.final_id, new_text)
 
+    def _upgrade_did_in_spike(m: re.Match[str]) -> str:
+        digits = m.group(1)
+        raw = f"d{digits}"
+        if raw in d_id_map:
+            return d_id_map[raw]
+        num = int(digits)
+        if orig_counts.get(("d", num), 0) > 1:
+            return raw
+        return f"d{num:04d}"
+
     for spike in spikes_plan:
-        spike.report_content = update_exact_path_references(
+        relocated = update_exact_path_references(
             spike.report_content,
             doc_rel=spike.source_rel + "/report.md",
             final_doc_rel=spike.target_dir.relative_to(consumer).as_posix() + "/report.md",
             path_mappings=path_mappings,
             consumer=consumer,
         )
+        fm_prefix, body_text = _split_front_matter_prefix(relocated)
+        upgraded_body = _rewrite_outside_fences(
+            body_text,
+            lambda ln: _rewrite_prose_segments(
+                ln,
+                lambda seg: _TID_3DIGIT_RE.sub(
+                    lambda m: f"t{int(m.group(1)):04d}",
+                    _DID_3DIGIT_RE.sub(_upgrade_did_in_spike, seg),
+                ),
+            ),
+        )
+        spike.report_content = fm_prefix + upgraded_body
         all_entity_texts[spike.target_dir.relative_to(consumer).as_posix() + "/report.md"] = (
             spike.final_id, spike.report_content
         )

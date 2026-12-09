@@ -20,7 +20,7 @@ python3 "$product/.repo_template/scripts/repo_sync.py" --consumer "$consumer" --
 
 `legacy-state → state-root → specs-layout → retired-docs → workflow-schema → entity-storage → entity-created-at → goal-snapshot → conventions → agents-zones → reviews → adr → retired-hooks`
 
-随后同步模板树（含自动清理已下线的 `pending-*`、`bug-to-pending`、`task-schedule`、`task-combine` 宿主软链与 `.opencode/commands/` 命令）、格式化本次变更 Markdown、校验迁移收敛、spec 与实体契约、项目验证策略和模板契约测试。任一步失败整体回滚，不保留已完成迁移。同步先持控制面锁、再持公共 ID 锁。
+随后同步模板树（含自动清理已下线的 `pending-*`、`bug-to-pending`、`task-create`、`task-run`、`task-schedule`、`task-combine` 宿主软链与 `.opencode/commands/` 命令）、格式化本次变更 Markdown、校验迁移收敛、spec 与实体契约、项目验证策略和模板契约测试。任一步失败整体回滚，不保留已完成迁移。同步先持控制面锁、再持公共 ID 锁。
 
 开始前主仓工作区与暂存区必须完全干净（含未跟踪文件，忽略文件除外）；来源 clean 且 SHA 与 `plan` 一致；无登记 worktree、无未合入旧 task 分支、无未结束同步或遗留 `graph_transaction` 事务；`md_kx` 可用。
 

@@ -30,7 +30,7 @@ def _references(text, prefix):
             return content
         return ""
     text = re.sub(r"`([^`\n]+)`", inline, text)
-    identifiers = set(re.findall(rf"(?<![a-zA-Z0-9_]){prefix}{_CANONICAL_NUM_RE}(?![0-9])", text))
+    identifiers = set(re.findall(rf"(?<![a-zA-Z0-9_]){prefix}{_CANONICAL_NUM_RE}(?![a-zA-Z0-9_])", text))
     directory = "findings" if prefix == "d" else "spikes"
     identifiers.update(re.findall(rf"docs/{directory}/({prefix}{_CANONICAL_NUM_RE})_[a-z0-9_]+", text))
     return identifiers
