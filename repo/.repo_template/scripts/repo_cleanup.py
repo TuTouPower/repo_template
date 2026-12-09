@@ -42,7 +42,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from repo_task.context import PROGRESS_FILE, RepoContext, TASK_BRANCH_RE, TERMINAL_STATUSES, TaskDataError
 from repo_task.documents import parse_front_matter_text
@@ -572,34 +572,58 @@ def apply_delete(repo: Path, hits: list[dict], keeps: list[str] | None = None) -
         reverse=True,
     )
     deleted = []
+    repo_resolved = repo.resolve()
     for h in files + dirs:
-        target = repo / h["path"]
-        if not target.exists() and not target.is_symlink():
+        rel = h["path"]
+        # 候选路径须为规范相对路径：绝对路径、.. 穿越、根路径本身一律拒绝删除。
+        if not isinstance(rel, str) or not rel or "\\" in rel:
             continue
-        if _is_protected(h["path"]):
+        parsed = PurePosixPath(rel)
+        if (
+            parsed.is_absolute() or not parsed.parts
+            or any(part in ("", ".", "..") for part in parsed.parts)
+            or parsed.as_posix() != rel
+        ):
             continue
-        # 路径中任一软链把真实目标解析到受保护根（如 local/）时，字符串形态的
-        # `.scratch/...` 保护会失效；按 resolve 后的真实位置再查一次。
-        try:
-            resolved_rel = target.resolve().relative_to(repo.resolve()).as_posix()
-        except ValueError:
-            resolved_rel = None
-        if resolved_rel is not None and _is_protected(resolved_rel):
+        if _is_protected(rel):
             continue
         # 二次防线：apply 独立重查 keep（文件级与目录级），防止调用方
         # 传入未经 collect 过滤的 hits（或 scan/apply 之间 keep 变化）。
-        if _kept(h["path"], keeps):
+        if _kept(rel, keeps):
             continue
+        target = repo / rel
+        # 父目录解析后的真实位置必须仍在仓内；软链本身只删链接、不跟随目标。
+        try:
+            parent_resolved = target.parent.resolve()
+        except OSError:
+            continue
+        if not parent_resolved.is_relative_to(repo_resolved):
+            continue
+        if not target.exists() and not target.is_symlink():
+            continue
+        if not target.is_symlink():
+            # 路径中任一软链把真实目标解析到受保护根（如 local/）时，字符串形态的
+            # `.scratch/...` 保护会失效；按 resolve 后的真实位置再查一次。
+            try:
+                resolved_rel = target.resolve().relative_to(repo_resolved).as_posix()
+            except ValueError:
+                continue
+            if _is_protected(resolved_rel):
+                continue
         if h["kind"] == "dir":
-            if _dir_holds_keep(h["path"], keeps):
+            if _dir_holds_keep(rel, keeps):
                 continue
             if target.is_symlink():
                 target.unlink()
-            else:
+            elif target.is_dir():
                 shutil.rmtree(target)
+            else:
+                continue
         else:
+            if target.is_dir() and not target.is_symlink():
+                continue
             target.unlink()
-        deleted.append(h["path"])
+        deleted.append(rel)
     return deleted
 
 
@@ -763,9 +787,10 @@ def _execute(args, repo: Path, categories: list[str]) -> None:
         _print_scan(categories, result, token)
         return
     expected_token = getattr(args, "plan_token", None)
-    if expected_token is not None and token != expected_token.strip():
+    if not expected_token or token != expected_token.strip():
         raise CleanupError(
-            "确认凭证不匹配（scan 后候选清单、文件内容或类别/--keep 参数已变化）；"
+            "确认凭证不匹配（凭证缺失亦拒绝；apply 必须持 scan 输出的 --plan-token；"
+            "scan 后候选清单、文件内容或类别/--keep 参数已变化亦然）；"
             "未删除任何文件，请重新运行 scan 确认后再执行 apply"
         )
     effective_keeps = [*args.keep, *[item["path"] for item in result.protected]]

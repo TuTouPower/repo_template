@@ -7,9 +7,10 @@ consumed, and a failed restore remains visible as an unfinished transaction.
 import datetime
 import hashlib
 import json
+import re
 import shutil
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .documents import atomic_write_text
 
@@ -17,6 +18,60 @@ SYNC_TRANSACTION_DIR = "sync_transaction"
 TRANSACTION_DIRS = (SYNC_TRANSACTION_DIR,)
 OPEN_STATUSES = frozenset({"preparing", "applying", "applied", "restore_failed"})
 FINISHED_STATUSES = frozenset({"accepted", "rolled_back", "cancelled", "no_op"})
+
+
+_FULL_SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+
+def _validate_asset_name(name, *, label: str = "paths") -> str:
+    """校验 journal/事务资产路径：须为规范相对路径，拒绝越界与路径规格魔法。"""
+    if not isinstance(name, str) or not name or "\\" in name:
+        raise ValueError(f"事务 {label} 路径非法：{name!r}")
+    parsed = PurePosixPath(name)
+    if (
+        parsed.is_absolute()
+        or not parsed.parts
+        or any(part in ("", ".", "..") for part in parsed.parts)
+        or parsed.as_posix() != name
+        or name.startswith(":")
+        or ":(" in name
+    ):
+        raise ValueError(f"事务 {label} 路径非法（须为仓库内规范相对路径）：{name!r}")
+    return name
+
+
+def _validate_journal_data(data) -> dict:
+    """校验磁盘 journal 结构后才允许其驱动删除/恢复/重置（F16 回滚信任边界）。"""
+    if not isinstance(data, dict):
+        raise ValueError("文件事务 journal 损坏：顶层须为对象")
+    paths = data.get("paths")
+    if not isinstance(paths, dict):
+        raise ValueError("文件事务 journal 损坏：paths 须为对象")
+    for name, existed in paths.items():
+        _validate_asset_name(name)
+        if type(existed) is not bool:
+            raise ValueError(f"文件事务 journal 损坏：paths[{name!r}] 须为布尔值")
+    state_paths = data.get("state_paths", {})
+    if not isinstance(state_paths, dict):
+        raise ValueError("文件事务 journal 损坏：state_paths 须为对象")
+    for name, existed in state_paths.items():
+        _validate_asset_name(name, label="state_paths")
+        if type(existed) is not bool:
+            raise ValueError(f"文件事务 journal 损坏：state_paths[{name!r}] 须为布尔值")
+    data["state_paths"] = state_paths
+    absent_parents = data.get("absent_parents", [])
+    if not isinstance(absent_parents, list):
+        raise ValueError("文件事务 journal 损坏：absent_parents 须为列表")
+    for name in absent_parents:
+        _validate_asset_name(name, label="absent_parents")
+    data["absent_parents"] = absent_parents
+    base_head = data.get("base_head")
+    if base_head is not None and not (isinstance(base_head, str) and _FULL_SHA_RE.fullmatch(base_head)):
+        raise ValueError(f"文件事务 journal 损坏：base_head 非完整提交 SHA：{base_head!r}")
+    leftovers = data.get("restore_leftovers", [])
+    if not isinstance(leftovers, list) or any(not isinstance(item, str) for item in leftovers):
+        raise ValueError("文件事务 journal 损坏：restore_leftovers 须为字符串列表")
+    return data
 
 
 def open_transactions(root) -> list[tuple[str, str]]:
@@ -100,6 +155,10 @@ def _snapshot_asset(base, name, backup, absent_parents=None):
 
 
 def fingerprint(root, paths, state_paths=(), *, state_base=None):
+    for _name in paths:
+        _validate_asset_name(_name)
+    for _name in state_paths:
+        _validate_asset_name(_name, label="state_paths")
     digest = hashlib.sha256()
 
     def feed(logical, path):
@@ -154,7 +213,9 @@ class FileTransaction:
 
     def begin(self, paths, *, state_paths=()):
         old = self.read()
-        if old and old["status"] in OPEN_STATUSES:
+        if old:
+            _validate_journal_data(old)
+        if old and old.get("status") in OPEN_STATUSES:
             raise ValueError("存在未结束文件事务；先 transaction status，再 rollback 或 accept")
         if self.backup.exists():
             if not self.journal.exists():
@@ -200,6 +261,7 @@ class FileTransaction:
 
     def applied(self, *, verified=False):
         data = self.read()
+        _validate_journal_data(data)
         data["status"] = "applied"
         data["gates_verified"] = verified
         data["after"] = self.current_fingerprint(data)
@@ -208,7 +270,10 @@ class FileTransaction:
 
     def rollback(self, *, confirm_restore=False, automatic=False):
         data = self.read()
-        if not data or data["status"] not in {"preparing", "applying", "applied", "restore_failed", "rolled_back"}:
+        if not data:
+            raise ValueError("没有可恢复文件事务")
+        _validate_journal_data(data)
+        if data.get("status") not in {"preparing", "applying", "applied", "restore_failed", "rolled_back"}:
             raise ValueError("没有可恢复文件事务")
         if data.get("base_head"):
             head = subprocess.run(["git", "-C", str(self.root), "rev-parse", "HEAD"],
@@ -225,8 +290,28 @@ class FileTransaction:
         if not automatic and not confirm_restore:
             if data["status"] != "applied" or data.get("after") != self.current_fingerprint(data):
                 raise ValueError("现场发生变化或事务被中断；先备份新增改动，再用 --confirm-restore 明确恢复基线")
+        assets = list(self._assets(data))
+        if self.backup.is_symlink():
+            raise ValueError("事务备份目录是软链，拒绝回滚")
+        for base, name, backup, _existed in assets:
+            for parent in (base / name).parents:
+                if parent == base:
+                    break
+                if parent.is_symlink():
+                    raise ValueError(f"事务路径父目录是软链，拒绝回滚：{name}")
+            for parent in backup.parents:
+                if parent == self.backup:
+                    break
+                if parent.is_symlink():
+                    raise ValueError(f"事务备份父目录是软链，拒绝回滚：{name}")
+        for name in data.get("absent_parents", []):
+            for parent in (self.root / name).parents:
+                if parent == self.root:
+                    break
+                if parent.is_symlink():
+                    raise ValueError(f"事务路径父目录是软链，拒绝回滚：{name}")
         try:
-            for base, name, backup, existed in self._assets(data):
+            for base, name, backup, existed in assets:
                 path = base / name
                 _remove(path)
                 if existed:
@@ -257,8 +342,9 @@ class FileTransaction:
 
     def accept(self, *, verified=False):
         data = self.read()
-        if not data or data["status"] != "applied":
+        if not data or data.get("status") != "applied":
             raise ValueError("只有 applied 事务可以 accept")
+        _validate_journal_data(data)
         current = self.current_fingerprint(data)
         if data.get("state_after") != fingerprint(self.root, (), data.get("state_paths", {})):
             raise ValueError("apply 后 common 状态发生变化，拒绝 accept")
@@ -299,8 +385,9 @@ class FileTransaction:
 
     def cancel_post_commit(self):
         data = self.read()
-        if not data or data["status"] != "applied":
+        if not data or data.get("status") != "applied":
             raise ValueError("只有 applied 事务可以提交后取消")
+        _validate_journal_data(data)
         base_head = data.get("base_head")
         if not base_head:
             raise ValueError("事务未记录同步前 base_head；请用 transaction rollback")

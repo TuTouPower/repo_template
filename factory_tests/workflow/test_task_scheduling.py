@@ -28,13 +28,18 @@ def _write_task(
 ):
     task_dir = tasks_dir / f"{tid}_{slug}"
     task_dir.mkdir(parents=True)
+    started = status in ("active", "done")
     write_front_matter(
         task_dir / "progress.md",
         {
             "tid": tid, "slug": slug, "title": slug, "kind": kind, "status": status,
             "delivery_mode": "standard" if status == "done" else "", "resolution": "",
-            "branch": "", "worktree": "", "review_level": "full",
-            "review_limit": "5", "verify_limit": "5", "diff_anchor": "",
+            "branch": f"{tid}_{slug}" if started else "",
+            "worktree": f"../{tasks_dir.parents[1].name}_{tid}" if status == "active" else "",
+            "review_level": "full",
+            "review_limit": "5", "verify_limit": "5",
+            "diff_anchor": "abc1234" if started else "",
+            "spec_source_sha": "def5678" if started else "",
             "depends_on": depends_on, "conflicts_with": conflicts_with, "note": "",
         },
         "# task\n",

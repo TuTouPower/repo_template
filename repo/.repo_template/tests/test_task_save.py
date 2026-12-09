@@ -319,6 +319,25 @@ def test_atomic_write_rejects_symlink(tmp_path):
     assert link.is_symlink()
 
 
+def test_atomic_write_rejects_parent_symlink(tmp_path):
+    """Issue #109：父目录为软链时原子写/批量写拒绝逸出，仓外目标不被创建。"""
+    from repo_task.documents import atomic_write_text, write_front_matter_many
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "link").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="parent symlink"):
+        atomic_write_text(vault / "link" / "escaped.txt", "escaped\n")
+    assert not (outside / "escaped.txt").exists()
+
+    with pytest.raises(ValueError, match="parent symlink"):
+        write_front_matter_many([(vault / "link" / "escaped.md", {"tid": "t0001"}, "body")])
+    assert not (outside / "escaped.md").exists()
+
+
 def test_atomic_write_does_not_mutate_or_query_umask(tmp_path, monkeypatch):
     """验证写新文件时利用内核 O_CREAT 机制，绝不调用或修改全局 umask（Issue #68）。"""
     import os

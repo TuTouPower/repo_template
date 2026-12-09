@@ -174,7 +174,7 @@ def linked_spec_summary(task_dir: Path, *, repo: RepoContext) -> str:
             break
     if not linked or linked == "无":
         return ""
-    path = repo.root / linked
+    path, _rel = resolve_repo_path(Path(linked), repo=repo, label="关联 spec", require_file=True)
     try:
         spec = load_spec(path, root=repo.root)
     except TaskDataError as error:

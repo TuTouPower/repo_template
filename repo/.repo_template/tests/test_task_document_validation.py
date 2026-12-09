@@ -9,7 +9,8 @@ REPO_ROOT = SCRIPTS_DIR.parent.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from repo_task.documents import parse_front_matter, validate_task_documents
-from repo_task.context import RepoContext
+from repo_task.context import RepoContext, TaskDataError
+from repo_task.store import task_record
 from review_support import fill_spec_text
 
 pytestmark = pytest.mark.contract
@@ -279,4 +280,94 @@ def test_draft_task_documents_and_zero_placeholder_gates():
     )
     problems_ac_zero, _ = validate_task_documents(spec_with_zero, TASK_BODY_TEMPLATE, repo=REPO_CTX)
     assert any("0000" in p or "缺 AC 编号" in p for p in problems_ac_zero)
+
+
+# --- Issue #109：六态交叉字段严格校验 ---
+
+def _task_fm(**overrides):
+    fm = {
+        "tid": "t0001", "slug": "foo", "title": "Foo", "kind": "entry",
+        "created_at": "2026-01-01T00:00:00+08:00", "created_at_source": "",
+        "status": "todo", "delivery_mode": "", "resolution": "", "branch": "",
+        "worktree": "", "review_level": "full", "review_limit": "5", "verify_limit": "5",
+        "diff_anchor": "", "spec_source_sha": "", "depends_on": "", "conflicts_with": "",
+        "note": "",
+    }
+    fm.update(overrides)
+    return fm
+
+
+def _record(fm, directory="docs/tasks/t0001_foo"):
+    return task_record(fm, directory=directory, source="test")
+
+
+def test_task_record_accepts_all_legal_state_shapes():
+    legal = [
+        _task_fm(status="draft", review_level=""),
+        _task_fm(status="parked", review_level="", note="暂缓理由"),
+        _task_fm(status="todo"),
+        _task_fm(status="active", branch="t0001_foo", worktree="../repo_t0001",
+                 diff_anchor="abc1234", spec_source_sha="def5678"),
+        _task_fm(status="done", delivery_mode="standard", branch="t0001_foo",
+                 diff_anchor="abc1234", spec_source_sha="def5678"),
+        _task_fm(status="done", delivery_mode="direct", review_level=""),
+        _task_fm(status="dropped", resolution="obsolete", note="不再推进"),
+        _task_fm(status="dropped", resolution="obsolete", note="不再推进", review_level=""),
+        _task_fm(status="dropped", resolution="duplicate", note="重复",
+                 branch="t0001_foo", worktree="../repo_t0001",
+                 diff_anchor="abc1234", spec_source_sha="def5678"),
+        _task_fm(status="dropped", resolution="duplicate", note="重复",
+                 branch="t0001_foo", diff_anchor="abc1234", spec_source_sha="def5678"),
+    ]
+    for fm in legal:
+        record = _record(fm)
+        assert record["tid"] == "t0001"
+        assert record["status"] == fm["status"]
+
+
+def test_task_record_rejects_cross_field_violations():
+    illegal = [
+        # todo 不得预置调度/锚点字段
+        _task_fm(diff_anchor="abc1234"),
+        _task_fm(spec_source_sha="def5678"),
+        _task_fm(branch="t0001_foo"),
+        # active 须完整归属：自身分支、派生 worktree、双锚点
+        _task_fm(status="active"),
+        _task_fm(status="active", branch="main", worktree="../repo_t0001",
+                 diff_anchor="abc1234", spec_source_sha="def5678"),
+        _task_fm(status="active", branch="t9999_other", worktree="../repo_t0001",
+                 diff_anchor="abc1234", spec_source_sha="def5678"),
+        _task_fm(status="active", branch="t0001_foo", worktree="../../evil",
+                 diff_anchor="abc1234", spec_source_sha="def5678"),
+        _task_fm(status="active", branch="t0001_foo", worktree="/tmp/evil",
+                 diff_anchor="abc1234", spec_source_sha="def5678"),
+        _task_fm(status="active", branch="t0001_foo", worktree="../repo_t0001",
+                 diff_anchor="", spec_source_sha="def5678"),
+        _task_fm(status="active", branch="t0001_foo", worktree="../repo_t0001",
+                 diff_anchor="abc1234", spec_source_sha=""),
+        _task_fm(status="active", branch="t0001_foo", worktree="../other_t9999",
+                 diff_anchor="abc1234", spec_source_sha="def5678"),
+        # done[standard] 不得残留 worktree，锚点与分支须完整归属
+        _task_fm(status="done", delivery_mode="standard", branch="t0001_foo",
+                 worktree="../repo_t0001", diff_anchor="abc1234", spec_source_sha="def5678"),
+        _task_fm(status="done", delivery_mode="standard",
+                 diff_anchor="abc1234", spec_source_sha="def5678"),
+        _task_fm(status="done", delivery_mode="standard", branch="t0001_foo",
+                 diff_anchor="", spec_source_sha="def5678"),
+        # dropped：review_level 枚举、已启动形态完整性
+        _task_fm(status="dropped", resolution="obsolete", note="理由", review_level="bogus"),
+        _task_fm(status="dropped", resolution="obsolete", note="理由", branch="main"),
+        _task_fm(status="dropped", resolution="obsolete", note="理由", diff_anchor="abc1234"),
+        _task_fm(status="dropped", resolution="obsolete", note="理由",
+                 branch="t0001_foo", diff_anchor="", spec_source_sha="def5678"),
+        _task_fm(status="dropped", resolution="obsolete", note="理由",
+                 branch="t0001_foo", worktree="../../evil",
+                 diff_anchor="abc1234", spec_source_sha="def5678"),
+        # slug 形态
+        _task_fm(slug="foo-bar"),
+    ]
+    for fm in illegal:
+        directory = f"docs/tasks/{fm['tid']}_{fm['slug']}"
+        with pytest.raises(TaskDataError):
+            _record(fm, directory=directory)
 

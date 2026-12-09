@@ -16,7 +16,7 @@ import re
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from _id_scan import (
@@ -1678,9 +1678,18 @@ def _upgrade_existing_task(
     new_fm.setdefault("created_at", "")
     new_fm.setdefault("created_at_source", "")
     if status == "done":
-        mode = fm_old.get("delivery_mode", "") or inferred_delivery_mode or "standard"
-        if mode not in ("standard", "direct"):
-            mode = "standard"
+        declared_mode = str(fm_old.get("delivery_mode", "") or "")
+        if declared_mode in ("standard", "direct"):
+            mode = declared_mode
+        elif inferred_delivery_mode in ("standard", "direct"):
+            mode = inferred_delivery_mode
+        else:
+            # 无交付模式证据时不默认 standard：回执含标准字段或 base_sha 才认 standard。
+            handoff_raw = old_handoff_raw or {}
+            mode = "standard" if (
+                all(k in handoff_raw for k in STANDARD_EXTRA_TYPES)
+                or str(handoff_raw.get("base_sha", "") or "")
+            ) else "direct"
         new_fm["delivery_mode"] = mode
     else:
         new_fm["delivery_mode"] = ""
@@ -1718,6 +1727,51 @@ def _upgrade_existing_task(
             )
         new_fm[str_key] = val
 
+    # 六态交叉字段归一：只用回执/迁移前版本等已有证据补齐，缺证据的调度字段清空到合法形态。
+    own_branch = f"{final_tid}_{slug}"
+    derived_worktree = f"../{consumer.name}_{final_tid}"
+
+    def _is_derived_worktree(value: str) -> bool:
+        parts = PurePosixPath(value).parts if value else ()
+        return (
+            len(parts) == 2 and parts[0] == ".."
+            and parts[1].endswith(f"_{final_tid}") and "\\" not in value
+        )
+
+    if status == "todo":
+        for clear_k in ("branch", "worktree", "diff_anchor", "spec_source_sha"):
+            new_fm[clear_k] = ""
+    elif status == "active":
+        new_fm["branch"] = own_branch
+        if not _is_derived_worktree(str(new_fm.get("worktree", "") or "")):
+            new_fm["worktree"] = derived_worktree
+        if not new_fm.get("diff_anchor"):
+            new_fm["diff_anchor"] = pre_sync_head
+        if not new_fm.get("spec_source_sha"):
+            new_fm["spec_source_sha"] = pre_sync_head
+    elif status == "done" and mode == "standard":
+        if new_fm.get("branch") != own_branch:
+            new_fm["branch"] = own_branch
+        new_fm["worktree"] = ""
+        handoff_raw = old_handoff_raw or {}
+        if not new_fm.get("diff_anchor"):
+            new_fm["diff_anchor"] = str(handoff_raw.get("base_sha", "") or "")
+        if not new_fm.get("spec_source_sha"):
+            new_fm["spec_source_sha"] = str(
+                handoff_raw.get("spec_source_sha", "") or handoff_raw.get("base_sha", "") or ""
+            )
+    elif status == "dropped":
+        started_complete = (
+            new_fm.get("branch") == own_branch
+            and bool(new_fm.get("diff_anchor"))
+            and bool(new_fm.get("spec_source_sha"))
+        )
+        if not started_complete:
+            for clear_k in ("branch", "worktree", "diff_anchor", "spec_source_sha"):
+                new_fm[clear_k] = ""
+        elif not _is_derived_worktree(str(new_fm.get("worktree", "") or "")):
+            new_fm["worktree"] = ""
+
     if status in ("draft", "parked") or (status == "done" and mode == "direct"):
         for clear_k in ("branch", "worktree", "diff_anchor", "spec_source_sha", "review_level"):
             new_fm[clear_k] = ""
@@ -1726,7 +1780,10 @@ def _upgrade_existing_task(
             new_fm["conflicts_with"] = ""
     elif status == "dropped":
         rl = fm_old.get("review_level", "")
-        new_fm["review_level"] = rl if (rl == "" or rl in REVIEW_LEVELS) else DEFAULT_REVIEW_LEVEL
+        if new_fm.get("branch") and rl not in REVIEW_LEVELS:
+            new_fm["review_level"] = DEFAULT_REVIEW_LEVEL
+        else:
+            new_fm["review_level"] = rl if (rl == "" or rl in REVIEW_LEVELS) else DEFAULT_REVIEW_LEVEL
     else:
         rl = fm_old.get("review_level", "")
         new_fm["review_level"] = rl if rl in REVIEW_LEVELS else DEFAULT_REVIEW_LEVEL

@@ -44,8 +44,18 @@ def test_scratch_cleanup_fails_fast_when_control_lock_held(tmp_path):
         assert scratch_file.is_file()
         assert log.is_file()
 
+        scan = subprocess.run(
+            [sys.executable, str(CLEANUP), "scan", "logs"],
+            cwd=repo, capture_output=True, text=True, encoding="utf-8", env=_env(),
+        )
+        assert scan.returncode == 0, scan.stderr
+        token = next(
+            line.split("：", 1)[1].strip()
+            for line in scan.stdout.splitlines()
+            if line.startswith("确认凭证：")
+        )
         allowed = subprocess.run(
-            [sys.executable, str(CLEANUP), "apply", "logs"],
+            [sys.executable, str(CLEANUP), "apply", "logs", "--plan-token", token],
             cwd=repo, capture_output=True, text=True, encoding="utf-8", env=_env(),
         )
         assert allowed.returncode == 0, allowed.stderr

@@ -193,6 +193,7 @@ def test_dependency_git_failure_preserves_cause(consumer, monkeypatch):
     (task / "progress.md").write_text(dump_front_matter({
         "tid": "t0001", "slug": "alpha", "title": "alpha", "kind": "entry",
         "status": "done", "delivery_mode": "standard", "review_level": "single",
+        "branch": "t0001_alpha", "diff_anchor": base, "spec_source_sha": base,
     }))
     receipt = {
         "tid": "t0001", "attempt": 1, "execution_id": "exec-1", "status": "done",

@@ -1415,7 +1415,12 @@ def cmd_finish(args):
         return
     if not (getattr(args, "owner_id", None) or "").strip():
         sys.exit("finish=FAIL：标准通道 finish 必须传 --owner-id（主仓直修请传 --direct）")
+    _finish_standard_locked(args)
 
+
+@control_locked
+def _finish_standard_locked(args) -> None:
+    """标准通道收尾与其它控制面写命令同域互斥（控制锁外层、txn 锁内层，与 direct 同序）。"""
     from .commit_txn import (
         begin, judge, mark_phase, stage, write_file, run_git_commit,
         txn_lock_path,
@@ -1621,7 +1626,9 @@ def cmd_rewind(args):
         removed, wt_msg = discard_worktree(worktree_rel, repo=repo, tid=args.tid)
         if not removed:
             sys.exit(f"{wt_msg}\nrewind 中止：worktree 未清理时不能回到 {target}")
-        if branch and not own_commits:
+        branch_match = ctx.TASK_BRANCH_RE.fullmatch(branch) if branch else None
+        branch_ours = bool(branch_match and branch_match.group(1) == args.tid)
+        if branch and not own_commits and branch_ours:
             result = _git(["branch", "-D", branch], repo=repo)
             if result.returncode != 0:
                 print(
@@ -1629,7 +1636,11 @@ def cmd_rewind(args):
                     f"请手动执行 git branch -D {branch}", file=sys.stderr
                 )
         elif branch:
-            retained_note = f"分支 {branch!r} 含未合并提交，已保留待人工处理"
+            retained_note = (
+                f"分支 {branch!r} 不属于 {args.tid}，已保留待人工处理"
+                if not branch_ours
+                else f"分支 {branch!r} 含未合并提交，已保留待人工处理"
+            )
             print(
                 f"WARNING: {retained_note}；重新 run-begin 前需人工决定复用或删除"
                 f"（git branch -D {branch}）",

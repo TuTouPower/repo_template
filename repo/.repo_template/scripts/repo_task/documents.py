@@ -131,6 +131,23 @@ def dump_front_matter(fm: dict) -> str:
     lines.append("---")
     return "\n".join(lines) + "\n"
 
+def _reject_symlink_write_target(path: Path, *, caller: str) -> None:
+    """拒绝经软链写入：目标自身是软链，或任一现存父目录是软链（会逸出预期落点）。
+
+    绝对路径跳过根下一级系统链接（如 macOS 的 /var、/tmp），其余层级全查；
+    相对路径全查。父链不存在的层级不可能是软链，由后续 mkdir 创建。
+    """
+    if path.is_symlink():
+        raise DocumentWriteError(f"{caller} does not support writing to symlink: {path}")
+    for parent in path.parents:
+        if parent.is_symlink() and not (
+            path.is_absolute() and len(parent.parts) <= 2
+        ):
+            raise DocumentWriteError(
+                f"{caller} does not support writing through parent symlink: {parent} (target {path})"
+            )
+
+
 def _create_temporary_file(path: Path, *, encoding: str = "utf-8"):
     prefix = f".{path.name}."
     suffix = ".tmp"
@@ -156,8 +173,7 @@ def atomic_write_text(path: Path | str, content: str, *, encoding: str = "utf-8"
     写完后 os.replace 原子替换。不支持向软链路径写入。
     """
     path = Path(path)
-    if path.is_symlink():
-        raise DocumentWriteError(f"atomic_write_text does not support writing to symlink: {path}")
+    _reject_symlink_write_target(path, caller="atomic_write_text")
 
     path.parent.mkdir(parents=True, exist_ok=True)
     existing_mode = (path.stat().st_mode & 0o7777) if path.exists() else None
@@ -199,8 +215,7 @@ def write_front_matter_many(files: list[tuple[Path, dict, str]]) -> None:
     staged: list[tuple[Path, Path, int | None]] = []
 
     for path, _fm, _body in files:
-        if Path(path).is_symlink():
-            raise DocumentWriteError(f"write_front_matter_many does not support writing to symlink: {path}")
+        _reject_symlink_write_target(Path(path), caller="write_front_matter_many")
 
     try:
         for path, fm, body in files:
@@ -833,6 +848,10 @@ def validate_task_documents(
             candidate = Path(linked)
             if candidate.is_absolute() or ".." in candidate.parts or candidate.parts[:2] != ("docs", "specs"):
                 problems.append(f"关联 spec 路径必须在 docs/specs/ 下：{linked!r}")
+            elif not (repo.root / candidate).resolve().is_relative_to(
+                (repo.root / "docs" / "specs").resolve()
+            ):
+                problems.append(f"关联 spec 越出仓库边界或 docs/specs/（软链逸出）：{linked!r}")
             elif not (repo.root / candidate).is_file():
                 problems.append(f"关联 spec 不存在：{linked}")
             else:

@@ -201,7 +201,7 @@ def test_scan_tasks_at_ref_detects_duplicate_tid_across_active_and_archive(git_r
     )
     write_front_matter(
         t0001_b / "progress.md",
-        {"tid": "t0001", "slug": "other", "kind": "entry", "status": "done", "delivery_mode": "standard", "review_level": "full"},
+        {"tid": "t0001", "slug": "other", "kind": "entry", "status": "done", "delivery_mode": "standard", "review_level": "full", "branch": "t0001_other", "diff_anchor": "abc1234", "spec_source_sha": "def5678"},
         "archive t0001\n",
     )
     _git(git_repo, "add", "-A")

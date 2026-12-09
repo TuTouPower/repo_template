@@ -207,9 +207,16 @@ def test_default_categories_do_not_enter_unnamed_dirs(tmp_path):
 
 
 def test_default_scratch_is_default_cleaned(tree):
-    """L68：scratch 默认清理无主内容，目录本身保留。"""
+    """L68：scratch 默认清理无主内容，目录本身保留（scan 凭证后 apply）。"""
+    scan_res = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "scan"],
+        cwd=tree, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert scan_res.returncode == 0, scan_res.stderr
     r = subprocess.run(
-        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply"],
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply",
+         "--plan-token", _extract_plan_token(scan_res.stdout)],
         cwd=tree, capture_output=True, text=True, encoding="utf-8",
         env=get_controlled_git_env(),
     )
@@ -308,8 +315,15 @@ def test_cli_scan_is_read_only(tree):
 
 
 def test_cli_apply_default(tree):
+    scan_res = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "scan"],
+        cwd=tree, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert scan_res.returncode == 0, scan_res.stderr
     r = subprocess.run(
-        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply"],
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply",
+         "--plan-token", _extract_plan_token(scan_res.stdout)],
         cwd=tree, capture_output=True, text=True, encoding="utf-8",
         env=get_controlled_git_env(),
     )
@@ -317,6 +331,44 @@ def test_cli_apply_default(tree):
     assert "模式：apply" in r.stdout
     assert not (tree / "src/app/__pycache__").exists()
     assert (tree / "docs/guide.log").exists()
+
+
+def test_cli_apply_without_plan_token_is_rejected(tree):
+    """Issue #110：未持 scan 凭证的 apply 必须零删除拒绝。"""
+    r = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "repo_cleanup.py"), "apply"],
+        cwd=tree, capture_output=True, text=True, encoding="utf-8",
+        env=get_controlled_git_env(),
+    )
+    assert r.returncode != 0
+    assert "确认凭证不匹配" in r.stderr
+    assert (tree / "src/app/__pycache__").is_dir()
+    assert (tree / "scripts/debug.log").is_file()
+    assert (tree / ".scratch/exp/tmp.py").is_file()
+
+
+def test_apply_delete_rejects_out_of_bounds_paths(tmp_path):
+    """Issue #110：伪造越界候选（../、绝对路径、根路径本身、软链父链逸出）一律不删。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("victim\n", encoding="utf-8")
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "escaped.log"
+    outside_file.write_text("escaped\n", encoding="utf-8")
+    (repo / "linkdir").symlink_to(outside_dir, target_is_directory=True)
+
+    forged = [
+        {"path": "../victim.txt", "category": "logs", "kind": "file"},
+        {"path": str(victim), "category": "logs", "kind": "file"},
+        {"path": ".", "category": "logs", "kind": "dir"},
+        {"path": "linkdir/escaped.log", "category": "logs", "kind": "file"},
+    ]
+    assert rc.apply_delete(repo, forged) == []
+    assert victim.is_file()
+    assert outside_file.is_file()
+    assert repo.is_dir()
 
 
 def test_cli_unknown_category_rejected(tree):
@@ -379,7 +431,7 @@ def test_cleanup_does_not_follow_directory_symlink_outside_repo(tmp_path):
 
 # 原 test_cli_apply_expected_count_blocks_on_change 已随 Issue #102（#38/#83）整体移除：
 # 仅核对数量的 --expected-count 无法防御同数替换，现已彻底废除并升级为绑定分类、keep 与
-# 全部候选路径/内容摘要的 --plan-token（保留免凭证直接 apply 快捷入口）。
+# 全部候选路径/内容摘要的 --plan-token（Issue #110 起 apply 必须持凭证，免凭证直接 apply 已废除）。
 
 
 def _extract_plan_token(scan_stdout: str) -> str:
@@ -515,6 +567,12 @@ def _task_ref(repo, tid, slug, status, body, *, kind="entry", delivery_mode="", 
     tdir = repo / "docs/tasks" / f"{tid}_{slug}"
     tdir.mkdir(parents=True, exist_ok=True)
     (tdir / "task.md").write_text(f"# Task spec\n\n## 背景\n\n{body}\n", encoding="utf-8")
+    # 按六态合法形态生成调度字段（started 状态须带自身分支与双锚点）。
+    started = status == "active" or (status == "done" and delivery_mode == "standard")
+    branch_val = f"{tid}_{slug}" if started else ""
+    worktree_val = f"../{Path(repo).name}_{tid}" if status == "active" else ""
+    anchor_val = "abc1234" if started else ""
+    spec_val = "def5678" if started else ""
     (tdir / "progress.md").write_text(
         "---\n"
         f'tid: "{tid}"\n'
@@ -526,13 +584,13 @@ def _task_ref(repo, tid, slug, status, body, *, kind="entry", delivery_mode="", 
         f'status: "{status}"\n'
         f'delivery_mode: "{delivery_mode}"\n'
         f'resolution: "{resolution}"\n'
-        'branch: ""\n'
-        'worktree: ""\n'
+        f'branch: "{branch_val}"\n'
+        f'worktree: "{worktree_val}"\n'
         f'review_level: "{"full" if status in ("todo", "active") or delivery_mode == "standard" else ""}"\n'
         'review_limit: "5"\n'
         'verify_limit: "5"\n'
-        'diff_anchor: ""\n'
-        'spec_source_sha: ""\n'
+        f'diff_anchor: "{anchor_val}"\n'
+        f'spec_source_sha: "{spec_val}"\n'
         'depends_on: ""\n'
         'conflicts_with: ""\n'
         f'note: "{note}"\n'
@@ -788,7 +846,10 @@ def test_active_worktree_and_unmerged_branch_followup_draft_protects_scratch(tmp
     t1_prog.write_text(
         t1_prog.read_text(encoding="utf-8")
         .replace('status: "todo"', 'status: "active"')
-        .replace('branch: ""', 'branch: "t0001_alpha"'),
+        .replace('branch: ""', 'branch: "t0001_alpha"')
+        .replace('worktree: ""', f'worktree: "../{repo.name}_t0001"')
+        .replace('diff_anchor: ""', 'diff_anchor: "abc1234"')
+        .replace('spec_source_sha: ""', 'spec_source_sha: "def5678"'),
         encoding="utf-8",
     )
     _task_ref(wt, "t0004", "followup", "draft", "复现脚本：.scratch/followup_repro.py")

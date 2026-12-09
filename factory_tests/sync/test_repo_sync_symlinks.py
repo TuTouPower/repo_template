@@ -20,7 +20,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 from template_sync import context as ctx
 from template_sync.agents_merge import _apply_agents_sectioned, agents_section_status
-from template_sync.apply import _assert_distributable_tree, cmd_apply
+from template_sync.apply import _assert_distributable_tree, _write_sync_manifest, cmd_apply
 from template_sync.assets import retired_template_warnings, sync_dir, sync_file
 from template_sync.cli import _parse_decisions, main as repo_sync_main
 from template_sync.common import _detect_json_indent, _git as sync_git
@@ -317,3 +317,25 @@ def test_repair_symlinks_refuses_malformed_settings_before_unlink(env):
         migrate_retired_hooks(env["sync"])
     assert guard.is_symlink()
     assert settings.read_text() == '{bad'
+
+
+def test_write_sync_manifest_refuses_symlink_target(env, tmp_path):
+    """Issue #110：同步清单是嵌套软链时拒绝直写，仓外文件内容不变；正常路径原子落盘。"""
+    consumer = env["consumer"]
+    toolkit = consumer / ".repo_template"
+    toolkit.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside_manifest.json"
+    outside.write_text("outside\n", encoding="utf-8")
+    (toolkit / "sync_manifest.json").symlink_to(outside)
+
+    with pytest.raises(ValueError, match="symlink"):
+        _write_sync_manifest(
+            consumer, {"version": 1, "resolved_commit": "abc", "source_url": None}
+        )
+    assert outside.read_text(encoding="utf-8") == "outside\n"
+
+    (toolkit / "sync_manifest.json").unlink()
+    target = _write_sync_manifest(
+        consumer, {"version": 1, "resolved_commit": "abc123", "source_url": None}
+    )
+    assert json.loads(target.read_text(encoding="utf-8"))["resolved_commit"] == "abc123"

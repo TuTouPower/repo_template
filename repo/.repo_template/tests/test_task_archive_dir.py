@@ -68,13 +68,13 @@ def _make_task(tasks_dir, tid, slug, status):
         "status": status,
         "delivery_mode": "standard" if status == "done" else "",
         "resolution": "obsolete" if status == "dropped" else "",
-        "branch": "",
-        "worktree": "",
+        "branch": f"{tid}_{slug}" if status in ("active", "done") else "",
+        "worktree": f"../{tasks_dir.parents[1].name}_{tid}" if status == "active" else "",
         "review_level": "" if status in ctx.UNSCHEDULED_STATUSES else "single",
         "review_limit": 2,
         "verify_limit": 2,
-        "diff_anchor": "",
-        "spec_source_sha": "",
+        "diff_anchor": "abc1234" if status in ("active", "done") else "",
+        "spec_source_sha": "def5678" if status in ("active", "done") else "",
         "depends_on": "",
         "conflicts_with": "",
         "note": "reason" if status in ("parked", "dropped") else "",
@@ -175,6 +175,7 @@ def test_scan_detects_dup_tid(fake_repo, repo_ctx):
         {
             "tid": "t0006", "slug": "dup", "title": "dup", "kind": "entry",
             "status": "done", "delivery_mode": "standard", "review_level": "single",
+            "branch": "t0006_dup", "diff_anchor": "abc1234", "spec_source_sha": "def5678",
         },
         "x\n",
     )
@@ -265,7 +266,8 @@ def test_close_task_in_place_drop(fake_repo, repo_ctx, monkeypatch):
         {
             "tid": "t0001", "slug": "alpha", "title": "alpha", "kind": "entry",
             "status": "active", "review_level": "single",
-            "worktree": "worktrees/t0001_wt", "note": "original note",
+            "branch": "t0001_alpha", "diff_anchor": "abc1234", "spec_source_sha": "def5678",
+            "worktree": f"../{fake_repo.name}_t0001", "note": "original note",
         },
         "body\n",
     )
@@ -330,7 +332,8 @@ def test_close_task_in_place_done(fake_repo, repo_ctx, monkeypatch):
         {
             "tid": "t0001", "slug": "alpha", "title": "alpha", "kind": "entry",
             "status": "active", "review_level": "single",
-            "worktree": "worktrees/t0001_wt", "note": "base note",
+            "branch": "t0001_alpha", "diff_anchor": "abc1234", "spec_source_sha": "def5678",
+            "worktree": f"../{fake_repo.name}_t0001", "note": "base note",
         },
         "body\n",
     )

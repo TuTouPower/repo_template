@@ -275,7 +275,11 @@ def repo_with_tasks(sample_repo):
         "status: done\n"
         "delivery_mode: standard\n"
         'resolution: ""\n'
+        "branch: t0003_old\n"
+        'worktree: ""\n'
         "review_level: full\n"
+        "diff_anchor: abc1234\n"
+        "spec_source_sha: def5678\n"
         "---\n# t0003 archive body\n",
         encoding="utf-8",
     )
@@ -365,3 +369,46 @@ def test_materialize_task_dir_from_ref_batch(repo_with_tasks, tmp_path):
     mat_script = mat_dir / "run.sh"
     assert mat_script.is_file()
     assert (mat_script.stat().st_mode & 0o111) != 0  # 可执行位已正确设置
+
+
+# --- Issue #109：Git blob 内容严格解码，非法 UTF-8 显式失败 ---
+
+def _init_utf8_repo(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git_run(root, "init", "-q", "-b", "main")
+    git_run(root, "config", "user.email", "t@t")
+    git_run(root, "config", "user.name", "t")
+    git_run(root, "config", "commit.gpgsign", "false")
+    return root
+
+
+def test_resolve_baseline_spec_text_rejects_invalid_utf8(tmp_path):
+    root = _init_utf8_repo(tmp_path)
+    task_dir = root / "docs/tasks/t0001_foo"
+    task_dir.mkdir(parents=True)
+    (task_dir / "progress.md").write_text(
+        '---\ntid: "t0001"\nslug: "foo"\nstatus: "todo"\n---\nbody\n', encoding="utf-8"
+    )
+    (task_dir / "task.md").write_bytes(b"## \xff\xfe bad\n")
+    git_run(root, "add", "-A")
+    git_run(root, "commit", "-q", "-m", "init")
+    sha = git_run(root, "rev-parse", "HEAD").stdout.strip()
+    repo = ctx.RepoContext.for_root(root)
+    with pytest.raises(ctx.TaskDataError, match="UTF-8"):
+        resolve_baseline_spec_text(
+            "t0001", "docs/tasks/t0001_foo/task.md", sha, repo=repo
+        )
+
+
+def test_load_owner_task_at_ref_rejects_invalid_utf8(tmp_path):
+    root = _init_utf8_repo(tmp_path)
+    task_dir = root / "docs/tasks/t0001_foo"
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.md").write_text("# spec\n", encoding="utf-8")
+    (task_dir / "progress.md").write_bytes(b'---\ntid: "t0001"\n\xffbad\n---\nbody\n')
+    git_run(root, "add", "-A")
+    git_run(root, "commit", "-q", "-m", "init")
+    repo = ctx.RepoContext.for_root(root)
+    with pytest.raises(ctx.TaskDataError, match="UTF-8"):
+        load_owner_task_at_ref("t0001", "HEAD", repo=repo)

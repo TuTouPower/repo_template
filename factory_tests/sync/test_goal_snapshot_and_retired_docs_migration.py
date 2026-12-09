@@ -28,6 +28,7 @@ def _write_task(repo: Path, tid: str, slug: str, *, status: str = "todo", depend
     task_dir = repo / f"docs/tasks/{tid}_{slug}"
     task_dir.mkdir(parents=True, exist_ok=True)
     (task_dir / "task.md").write_text(f"# {tid} {slug}\n\n- [ ] AC-0001 行为\n", encoding="utf-8")
+    started = status in ("active", "done")
     fm = {
         "tid": tid,
         "slug": slug,
@@ -36,12 +37,13 @@ def _write_task(repo: Path, tid: str, slug: str, *, status: str = "todo", depend
         "status": status,
         "delivery_mode": "standard" if status == "done" else "",
         "resolution": "",
-        "branch": "",
-        "worktree": "",
+        "branch": f"{tid}_{slug}" if started else "",
+        "worktree": f"../{repo.name}_{tid}" if status == "active" else "",
         "review_level": "full",
         "review_limit": "5",
         "verify_limit": "5",
-        "diff_anchor": "",
+        "diff_anchor": "abc1234" if started else "",
+        "spec_source_sha": "def5678" if started else "",
         "note": "",
     }
     if depends_on:

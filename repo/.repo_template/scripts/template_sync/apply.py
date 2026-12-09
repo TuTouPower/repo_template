@@ -156,6 +156,15 @@ def _apply_sync_write(
         _apply_shared_unit(unit, decision, src, changed, sync=sync)
 
 
+def _write_sync_manifest(consumer: Path, manifest: dict) -> Path:
+    """同步清单走原子写：清单是同步豁免直写文件，软链目标一律拒绝（不覆写仓外）。"""
+    from repo_task.documents import atomic_write_text
+
+    target = consumer / ".repo_template/sync_manifest.json"
+    atomic_write_text(target, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+    return target
+
+
 def _print_changed(paths: set[Path], header: str, sync: ctx.SyncContext) -> None:
     print(header)
     for path in sorted(paths, key=str):
@@ -295,9 +304,7 @@ def _apply_body(args: argparse.Namespace) -> int:
                 if parsed.password or parsed.query or parsed.fragment:
                     remote = None
             manifest = {"version": 1, "resolved_commit": head, "source_url": remote}
-            (sync.consumer / ".repo_template/sync_manifest.json").write_text(
-                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            changed.add(sync.consumer / ".repo_template/sync_manifest.json")
+            changed.add(_write_sync_manifest(sync.consumer, manifest))
         state["last_synced_at"] = _now_iso()
         state["resolved_checkout"] = str(src)
         write_state(state, sync=sync)

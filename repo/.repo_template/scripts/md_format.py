@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 from repo_task.context import RepoContext
+from repo_task.documents import atomic_write_text
 from repo_task.git_ops import controlled_git_env
 
 # 黑名单：不格式化的已跟踪历史证据目录与草稿目录（方案 B）。判定按路径段 casefold 比较，
@@ -134,10 +135,16 @@ def _restore_snapshots(snapshots: dict[Path, bytes]) -> tuple[int, list[tuple[Pa
     failures: list[tuple[Path, str]] = []
     for path, data in snapshots.items():
         try:
-            if path.is_file() and path.read_bytes() != data:
-                path.write_bytes(data)
+            if path.is_symlink():
+                failures.append((path, "路径是软链，拒绝经软链回滚"))
+                continue
+            if not path.is_file():
+                failures.append((path, "文件缺失或已被替换为非普通文件"))
+                continue
+            if path.read_bytes() != data:
+                atomic_write_text(path, data.decode("utf-8"))
                 restored += 1
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
             failures.append((path, str(error)))
     return restored, failures
 

@@ -319,6 +319,10 @@ def _legacy_archived_history(repo):
     fm, body = parse_front_matter(note)
     fm["status"] = "done"
     fm["delivery_mode"] = "standard"
+    fm["branch"] = "t0001_alpha"
+    fm["worktree"] = ""
+    fm["diff_anchor"] = base
+    fm["spec_source_sha"] = base
     write_front_matter(note, fm, body)
     if (repo / old_path).exists():
         _git(repo, "rm", "-rf", "docs/archive")

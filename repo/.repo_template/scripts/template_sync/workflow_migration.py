@@ -210,7 +210,14 @@ def _rename_legacy_title(lines: list[str], frontmatter_end: int) -> None:
             return
 
 
-def _migrate_task_text(text: str, task_template: str) -> str:
+def _consumer_head(sync: ctx.SyncContext) -> str:
+    result = _git(sync.consumer, "rev-parse", "HEAD")
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _migrate_task_text(
+    text: str, task_template: str, *, consumer_name: str = "", base_head: str = "",
+) -> str:
     lines = text.splitlines()
     migrated = []
     has_review = False
@@ -234,6 +241,36 @@ def _migrate_task_text(text: str, task_template: str) -> str:
             elif re.match(r'^status\s*:\s*["\']?backlog["\']?(?:\s+#.*)?\s*$', line):
                 line = 'status: "todo"'
         migrated.append(line)
+
+    # 六态归一：blocked→active 的旧记录须补齐调度字段（调用方提供仓名与迁移前 HEAD 证据）。
+    if consumer_name and frontmatter_end:
+        close = next(i for i in range(1, len(migrated)) if migrated[i].strip() == "---")
+
+        def _fm_val(key: str) -> str:
+            for line in migrated[1:close]:
+                if line.partition(":")[0].strip() == key:
+                    return line.partition(":")[2].strip().strip("\"'")
+            return ""
+
+        if _fm_val("status") == "active":
+            tid_value = _fm_val("tid")
+            slug_value = _fm_val("slug")
+            replacements: dict[str, str] = {}
+            if tid_value and slug_value:
+                replacements["branch"] = f"{tid_value}_{slug_value}"
+            if tid_value:
+                replacements["worktree"] = f"../{consumer_name}_{tid_value}"
+            if base_head:
+                replacements["diff_anchor"] = base_head
+                replacements["spec_source_sha"] = base_head
+            for key, value in replacements.items():
+                for index in range(1, close):
+                    if migrated[index].partition(":")[0].strip() == key:
+                        migrated[index] = f'{key}: "{value}"'
+                        break
+                else:
+                    migrated.insert(close, f'{key}: "{value}"')
+                    close += 1
 
     guidance = _implementation_guidance(task_template)
     section_start = next(
@@ -429,7 +466,10 @@ def _inspect_workflow_task_dir(
             candidates.append(sync.rel(task_path))
             try:
                 old_note_text = task_path.read_text(encoding="utf-8")
-                new_note_text = _migrate_task_text(old_note_text, note_template)
+                new_note_text = _migrate_task_text(
+                    old_note_text, note_template,
+                    consumer_name=sync.consumer.name, base_head=_consumer_head(sync),
+                )
                 write_ops.append((note_path, new_note_text))
             except ctx.SyncError as error:
                 errors.append(f"{sync.rel(task_path)}: {error}")
@@ -438,7 +478,10 @@ def _inspect_workflow_task_dir(
         elif source_note_path.is_file():
             try:
                 old_note_text = source_note_path.read_text(encoding="utf-8")
-                new_note_text = _migrate_task_text(old_note_text, note_template)
+                new_note_text = _migrate_task_text(
+                    old_note_text, note_template,
+                    consumer_name=sync.consumer.name, base_head=_consumer_head(sync),
+                )
                 if new_note_text != old_note_text or source_note_path != note_path:
                     candidates.append(sync.rel(source_note_path))
                     write_ops.append((note_path, new_note_text))
@@ -478,7 +521,10 @@ def _inspect_workflow_task_dir(
         if source_note_path.is_file():
             try:
                 before = source_note_path.read_text(encoding="utf-8")
-                after = _migrate_task_text(before, note_template)
+                after = _migrate_task_text(
+                    before, note_template,
+                    consumer_name=sync.consumer.name, base_head=_consumer_head(sync),
+                )
                 if after != before or source_note_path != note_path:
                     candidates.append(sync.rel(source_note_path))
                     write_ops.append((note_path, after))

@@ -314,7 +314,12 @@ def main():
     _, after = tail.split(END, 1)
     expected = before + render_registry() + after
     if args.write:
-        path.write_text(expected, encoding="utf-8")
+        from repo_task.documents import atomic_write_text
+
+        try:
+            atomic_write_text(path, expected)
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"注册表写入失败：{error}\n")
     elif text != expected:
         parser.exit(1, "skill 注册表文档过时；运行 skill_registry.py --write\n")
 

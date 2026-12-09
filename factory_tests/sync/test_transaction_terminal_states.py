@@ -1,13 +1,20 @@
 """提交后取消（cancelled）与无变更（no_op）两个同步事务终态。"""
 
 import argparse
+import json
 import re
 
 import pytest
 
 from git_repo_support import install_fake_md_kx
 from repo_task.context import common_state_dir
-from repo_task.file_transaction import SYNC_TRANSACTION_DIR, open_transactions, state_transaction
+from repo_task.file_transaction import (
+    SYNC_TRANSACTION_DIR,
+    FileTransaction,
+    fingerprint,
+    open_transactions,
+    state_transaction,
+)
 from template_sync import context as ctx
 from template_sync.apply import cmd_apply
 from template_sync.transaction import cmd_transaction
@@ -98,3 +105,61 @@ def test_no_op_sync_does_not_require_commit_or_accept(env, tmp_path, monkeypatch
     assert not _git(consumer, 'status', '--porcelain').stdout.strip()
     assert open_transactions(consumer) == []
     assert cmd_apply(_apply_args(env['sync'])) == 0
+
+
+# --- Issue #109：journal 未校验不可驱动删除/重置 ---
+
+def _make_txn(tmp_path, journal):
+    root = tmp_path / 'repo'
+    root.mkdir(parents=True, exist_ok=True)
+    backup_root = tmp_path / 'backup'
+    txn_dir = backup_root / SYNC_TRANSACTION_DIR
+    txn_dir.mkdir(parents=True, exist_ok=True)
+    (txn_dir / 'transaction.json').write_text(json.dumps(journal), encoding='utf-8')
+    return FileTransaction(root, SYNC_TRANSACTION_DIR, backup_root=backup_root), root
+
+
+def test_rollback_rejects_traversal_and_absolute_journal_paths(tmp_path):
+    victim = tmp_path / 'victim.txt'
+    victim.write_text('keep\n', encoding='utf-8')
+    for bad_name in ('../victim.txt', str(victim), ':(top)victim.txt', '.'):
+        txn, _root = _make_txn(tmp_path, {
+            'version': 1, 'status': 'applying',
+            'paths': {bad_name: False}, 'state_paths': {}, 'absent_parents': [],
+        })
+        with pytest.raises(ValueError, match='路径非法'):
+            txn.rollback(automatic=True)
+        assert victim.is_file()
+        assert txn.read()['status'] == 'applying'
+
+
+def test_rollback_rejects_injected_base_head(tmp_path):
+    txn, root = _make_txn(tmp_path, {
+        'version': 1, 'status': 'applying', 'base_head': '--hard',
+        'paths': {'a.txt': False}, 'state_paths': {}, 'absent_parents': [],
+    })
+    (root / 'a.txt').write_text('keep\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='base_head'):
+        txn.rollback(automatic=True)
+    assert (root / 'a.txt').is_file()
+
+
+def test_rollback_rejects_parent_symlink_asset(tmp_path):
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    escaped = outside / 'escaped.txt'
+    escaped.write_text('keep\n', encoding='utf-8')
+    txn, root = _make_txn(tmp_path, {
+        'version': 1, 'status': 'applying',
+        'paths': {'link/escaped.txt': False}, 'state_paths': {}, 'absent_parents': [],
+    })
+    (root / 'link').symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match='软链'):
+        txn.rollback(automatic=True)
+    assert escaped.is_file()
+    assert escaped.read_text(encoding='utf-8') == 'keep\n'
+
+
+def test_fingerprint_rejects_traversal_names(tmp_path):
+    with pytest.raises(ValueError, match='路径非法'):
+        fingerprint(tmp_path, ['../victim.txt'], ())

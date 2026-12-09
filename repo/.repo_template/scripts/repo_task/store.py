@@ -9,7 +9,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import repo_task.context as ctx
 
@@ -120,6 +120,10 @@ def task_record(fm: dict, *, directory: str, source: str) -> dict:
             ctx.validate_created_at(str(created_at))
         except ValueError as error:
             raise ctx.TaskDataError(f"{source}: {error}") from error
+    if not ctx.SLUG_RE.fullmatch(str(fm.get("slug", "") or "")):
+        raise ctx.TaskDataError(
+            f"{source}: slug 非法（须匹配 {ctx.SLUG_RE.pattern}，收到 {fm.get('slug', '')!r}）"
+        )
     expected = f"{tid}_{fm.get('slug', '')}"
     if Path(directory).name != expected:
         raise ctx.TaskDataError(f"{directory}: 目录名与 front matter 不符（应为 {expected}）")
@@ -155,6 +159,28 @@ def task_record(fm: dict, *, directory: str, source: str) -> dict:
     if status in ("parked", "dropped") and not str(note).strip():
         raise ctx.TaskDataError(f"{source}: status={status} 时 note（理由）不能为空")
     review_level = fm.get("review_level", "")
+    branch = str(fm.get("branch", "") or "")
+    worktree = str(fm.get("worktree", "") or "")
+    diff_anchor = str(fm.get("diff_anchor", "") or "")
+    spec_source_sha = str(fm.get("spec_source_sha", "") or "")
+    own_branch = f"{tid}_{fm.get('slug', '')}"
+
+    def require_derived_worktree(value: str, *, allow_empty: bool = False) -> None:
+        # worktree 恒为同级派生目录 ../<主仓名>_<tid>；仓名不可知，只验单层形态与归属后缀。
+        if not value:
+            if not allow_empty:
+                raise ctx.TaskDataError(f"{source}: status={status} 时 worktree 必须为派生路径")
+            return
+        parsed = PurePosixPath(value)
+        if (
+            "\\" in value or parsed.is_absolute() or len(parsed.parts) != 2
+            or parsed.parts[0] != ".." or not parsed.parts[1].endswith(f"_{tid}")
+            or parsed.parts[1] in (".", "..")
+        ):
+            raise ctx.TaskDataError(
+                f"{source}: status={status} 时 worktree 非法（须为 ../<repo>_{tid} 派生路径，收到 {value!r}）"
+            )
+
     if status in ("draft", "parked") or (status == "done" and delivery_mode == "direct"):
         for empty_field in ("branch", "worktree", "diff_anchor", "spec_source_sha", "review_level"):
             if fm.get(empty_field, "") != "":
@@ -167,17 +193,67 @@ def task_record(fm: dict, *, directory: str, source: str) -> dict:
                     raise ctx.TaskDataError(
                         f"{source}: status={status} 时 {sched_field} 必须为空"
                     )
-    elif status in ("todo", "active") or (status == "done" and delivery_mode == "standard"):
+    elif status == "todo":
         if review_level not in ctx.REVIEW_LEVELS:
             raise ctx.TaskDataError(
                 f"{source}: status={status} 时 review_level 非法（{review_level!r}）"
             )
-        if status == "todo":
-            for empty_field in ("branch", "worktree"):
-                if fm.get(empty_field, "") != "":
-                    raise ctx.TaskDataError(
-                        f"{source}: status=todo 时 {empty_field} 必须为空"
-                    )
+        for empty_field in ("branch", "worktree", "diff_anchor", "spec_source_sha"):
+            if fm.get(empty_field, "") != "":
+                raise ctx.TaskDataError(
+                    f"{source}: status=todo 时 {empty_field} 必须为空"
+                )
+    elif status == "active":
+        if review_level not in ctx.REVIEW_LEVELS:
+            raise ctx.TaskDataError(
+                f"{source}: status={status} 时 review_level 非法（{review_level!r}）"
+            )
+        if branch != own_branch:
+            raise ctx.TaskDataError(
+                f"{source}: status=active 时 branch 必须为自身分支 {own_branch!r}（收到 {branch!r}）"
+            )
+        require_derived_worktree(worktree)
+        if not diff_anchor:
+            raise ctx.TaskDataError(f"{source}: status=active 时 diff_anchor 不能为空")
+        if not spec_source_sha:
+            raise ctx.TaskDataError(f"{source}: status=active 时 spec_source_sha 不能为空")
+    elif status == "done" and delivery_mode == "standard":
+        if review_level not in ctx.REVIEW_LEVELS:
+            raise ctx.TaskDataError(
+                f"{source}: status={status} 时 review_level 非法（{review_level!r}）"
+            )
+        if branch != own_branch:
+            raise ctx.TaskDataError(
+                f"{source}: status={status} 时 branch 必须为自身分支 {own_branch!r}（收到 {branch!r}）"
+            )
+        if worktree != "":
+            raise ctx.TaskDataError(
+                f"{source}: status=done 时 worktree 必须为空（收到 {worktree!r}）"
+            )
+        if not diff_anchor:
+            raise ctx.TaskDataError(f"{source}: status=done 时 diff_anchor 不能为空")
+        if not spec_source_sha:
+            raise ctx.TaskDataError(f"{source}: status=done 时 spec_source_sha 不能为空")
+    elif status == "dropped":
+        if review_level not in ("",) + tuple(ctx.REVIEW_LEVELS):
+            raise ctx.TaskDataError(
+                f"{source}: status={status} 时 review_level 非法（{review_level!r}）"
+            )
+        if branch or worktree or diff_anchor or spec_source_sha:
+            # 已启动形态：调度字段须完整且归属自身；未启动形态四字段须同时为空（上行已保证）。
+            if branch != own_branch:
+                raise ctx.TaskDataError(
+                    f"{source}: status=dropped 时 branch 必须为空或自身分支 {own_branch!r}（收到 {branch!r}）"
+                )
+            if not diff_anchor or not spec_source_sha:
+                raise ctx.TaskDataError(
+                    f"{source}: status=dropped 时 diff_anchor/spec_source_sha 须与 branch 同时存在"
+                )
+            if review_level not in ctx.REVIEW_LEVELS:
+                raise ctx.TaskDataError(
+                    f"{source}: status=dropped 时 review_level 非法（{review_level!r}）"
+                )
+            require_derived_worktree(worktree, allow_empty=True)
     record = {k: fm.get(k, "") for k in ctx.FRONT_MATTER_KEYS}
     record["dir"] = directory
     return record
@@ -496,7 +572,10 @@ def load_owner_task_at_ref(
     raw = batch_cat_file([oid], root=root, repo=repo).get(oid)
     if raw is None:
         raise ctx.TaskDataError(f"{ref}:{directory}: 缺 {ctx.PROGRESS_FILE}")
-    text = raw.decode("utf-8", errors="replace")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ctx.TaskDataError(f"{ref}:{note_path}: 不是有效的 UTF-8 文档") from error
     fm, body = parse_front_matter_text(text, source=f"{ref}:{note_path}")
     record = task_record(fm, directory=directory, source=f"{ref}:{note_path}")
     if commit_sha is not None:
@@ -1055,7 +1134,10 @@ def resolve_baseline_spec_text(
     if prog_bytes is None:
         raise ctx.TaskNotFoundError(f"{source_sha[:12]}:{progress_path} 不存在或无法读取")
 
-    source_text = prog_bytes.decode("utf-8", errors="replace")
+    try:
+        source_text = prog_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ctx.TaskDataError(f"{source_sha}:{progress_path}: 不是有效的 UTF-8 文档") from error
     source_fm, _ = parse_front_matter_text(source_text, source=f"{source_sha}:{progress_path}")
     if source_fm.get("status") != "todo":
         raise ctx.TaskDataError(
@@ -1068,7 +1150,11 @@ def resolve_baseline_spec_text(
     if spec_bytes is None:
         raise ctx.TaskNotFoundError(f"{source_sha[:12]}:{spec_rel} 不存在或无法读取")
 
-    return spec_bytes.decode("utf-8", errors="replace"), source_sha
+    try:
+        spec_text = spec_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ctx.TaskDataError(f"{source_sha}:{spec_rel}: 不是有效的 UTF-8 文档") from error
+    return spec_text, source_sha
 
 def require_status(fm: dict, *allowed: str) -> None:
     if fm["status"] not in allowed:

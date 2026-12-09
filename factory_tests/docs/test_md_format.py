@@ -240,14 +240,14 @@ def test_format_reports_all_restore_failures(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(mdf, "find_md_kx", lambda: str(exe))
     (repo / "b.md").write_text("|x|y|\n|------|------|\n|1|2|\n", encoding="utf-8")
 
-    real_write_bytes = Path.write_bytes
+    real_atomic = mdf.atomic_write_text
 
-    def flaky_write_bytes(self, data):
-        if self.name == "a.md":
+    def flaky_atomic(path, content, **kwargs):
+        if Path(path).name == "a.md":
             raise OSError("simulated restore failure")
-        return real_write_bytes(self, data)
+        return real_atomic(path, content, **kwargs)
 
-    monkeypatch.setattr(Path, "write_bytes", flaky_write_bytes)
+    monkeypatch.setattr(mdf, "atomic_write_text", flaky_atomic)
 
     with pytest.raises(mdf.MdFormatError) as exc:
         mdf.format_paths(["a.md", "b.md"], repo=RepoContext.for_root(repo))
@@ -256,4 +256,24 @@ def test_format_reports_all_restore_failures(repo, tmp_path, monkeypatch):
     assert "a.md" in message
     assert "simulated restore failure" in message
     assert "已回滚本次已格式化" not in message
+
+
+def test_restore_snapshots_reports_missing_file(tmp_path):
+    """Issue #110：格式化期间文件被删除时回滚必须显式失败，不得静默跳过。"""
+    restored, failures = mdf._restore_snapshots({tmp_path / "gone.md": b"orig\n"})
+    assert restored == 0
+    assert len(failures) == 1
+    assert "缺失" in failures[0][1]
+
+
+def test_restore_snapshots_refuses_symlink_target(tmp_path):
+    """Issue #110：快照路径被替换为软链时回滚拒绝跟随，仓外目标内容不变。"""
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside\n", encoding="utf-8")
+    link = tmp_path / "link.md"
+    link.symlink_to(outside)
+    restored, failures = mdf._restore_snapshots({link: b"orig\n"})
+    assert restored == 0
+    assert len(failures) == 1
+    assert outside.read_text(encoding="utf-8") == "outside\n"
 
