@@ -20,7 +20,7 @@ from .documents import (
     parse_front_matter_text,
     validate_draft_task_documents,
 )
-from .git_ops import _git, _git_bytes, has_unmerged_commits, worktree_paths
+from .git_ops import _git, _git_bytes, default_branch, has_unmerged_commits, is_ancestor, worktree_paths
 from .store import _task_branch_names, git_text_at_ref, load_task_at_ref, task_record
 
 
@@ -308,8 +308,16 @@ def validate_legacy_disposition_refs(
     return sorted(validated, key=lambda item: int(item[1:]))
 
 
-def implementation_commit(ref: str, base_sha: str, *, repo) -> str:
-    """校验执行分支形状：base_sha..ref 恰好一个非 merge 实现 commit，first parent 等于 base_sha。"""
+def resolve_implementation_commit(ref: str, base_sha: str, *, repo) -> tuple[str, str]:
+    """解析唯一实现 commit 及其有效基点 (impl_sha, effective_base)。
+
+    正常形状 effective_base == 记录 base_sha。执行期主干新增提交并已合入主干时
+    （finish 后把实现提交 rebase/cherry-pick 到新主干），first parent 可为
+    记录 base_sha 的后继基点：此时要求记录 base_sha 为 effective_base 的祖先，
+    且 effective_base 已在默认主干历史中——base..effective 的提交全部已合主干，
+    实现提交仍是分支上唯一的未合入提交；分支私有额外提交不在主干历史中，拒绝。
+    """
+    shape = "执行分支必须恰好一个实现 commit"
     resolved = []
     for name, value in (("ref", ref), ("base", base_sha)):
         result = _git(["rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"], repo=repo)
@@ -317,20 +325,43 @@ def implementation_commit(ref: str, base_sha: str, *, repo) -> str:
             raise ctx.TaskDataError(f"{name} {value!r} 无法解析为 commit")
         resolved.append(result.stdout.strip())
     tip, base = resolved
-    listing = _git(["rev-list", "--parents", f"{base}..{tip}"], repo=repo)
-    if listing.returncode != 0:
-        raise ctx.TaskDataError(f"无法列出 {base[:12]}..{tip[:12]} 的提交：{listing.stderr.strip()}")
-    commits = [line.split() for line in listing.stdout.splitlines() if line.strip()]
-    if len(commits) != 1:
+    parents_result = _git(["rev-parse", f"{tip}^@"], repo=repo)
+    if parents_result.returncode != 0:
+        raise ctx.TaskDataError(f"{shape}：无法读取 {tip[:12]} 的 parent：{parents_result.stderr.strip()}")
+    parents = [line.strip() for line in parents_result.stdout.splitlines() if line.strip()]
+    if len(parents) != 1:
         raise ctx.TaskDataError(
-            f"执行分支必须恰好一个实现 commit：{base[:12]}..{tip[:12]} 有 {len(commits)} 个 commit"
+            f"{shape}：{tip[:12]} 必须是单 parent 实现 commit（有 {len(parents)} 个 parent）"
         )
-    sha, parents = commits[0][0], commits[0][1:]
-    if len(parents) != 1 or parents[0] != base:
+    effective_base = parents[0]
+    if effective_base == base:
+        return tip, effective_base
+    count_result = _git(["rev-list", "--count", f"{base}..{tip}"], repo=repo)
+    count = count_result.stdout.strip() if count_result.returncode == 0 else "?"
+    if not is_ancestor(base, effective_base, repo=repo):
         raise ctx.TaskDataError(
-            f"执行分支必须恰好一个实现 commit：{sha[:12]} 必须是单 parent 且 first parent 等于 {base[:12]}"
+            f"{shape}：{base[:12]}..{tip[:12]} 有 {count} 个 commit"
+            f"且 first parent {effective_base[:12]} 不在记录 base_sha 之后"
         )
-    return sha
+    try:
+        main_branch = default_branch(repo=repo)
+    except ctx.TaskDataError as error:
+        raise ctx.TaskDataError(
+            f"{shape}：{base[:12]}..{tip[:12]} 有 {count} 个 commit；"
+            f"first parent 已前移但无法确定主干以核验多出提交已合入：{error}"
+        ) from error
+    main_result = _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{main_branch}^{{commit}}"], repo=repo)
+    if main_result.returncode != 0 or not main_result.stdout.strip():
+        raise ctx.TaskDataError(
+            f"{shape}：{base[:12]}..{tip[:12]} 有 {count} 个 commit；主干 {main_branch!r} tip 无法解析"
+        )
+    main_sha = main_result.stdout.strip()
+    if not is_ancestor(effective_base, main_sha, repo=repo):
+        raise ctx.TaskDataError(
+            f"{shape}：{base[:12]}..{tip[:12]} 有 {count} 个 commit；"
+            f"多出提交未合入主干 {main_branch!r}（first parent {effective_base[:12]} 不在主干历史中）"
+        )
+    return tip, effective_base
 
 
 # 仓库级 review 门禁指纹排除（非 task 目录路径）。
@@ -837,13 +868,13 @@ def verify_integrate_ready(
         )
     shape = "执行分支必须恰好一个实现 commit"
     try:
-        impl_sha = implementation_commit(tip, base, repo=repo)
+        impl_sha, effective_base = resolve_implementation_commit(tip, base, repo=repo)
     except ctx.TaskDataError as error:
         return "contract", "provenance", (
             f"{handoff_path} base_sha={handoff['base_sha']!r} 与分支 {branch!r} tip 不符：{error}；{shape}"
         )
     try:
-        before_entries = git_tree_entries(base, repo=repo)
+        before_entries = git_tree_entries(effective_base, repo=repo)
         after_entries = git_tree_entries(impl_sha, repo=repo)
         validate_task_core_asset_changes(
             before_entries,
@@ -856,10 +887,10 @@ def verify_integrate_ready(
     if handoff["base_sha"] != base or diff_anchor != base:
         return "contract", "provenance", (
             f"{handoff_path} base_sha={handoff['base_sha']!r}、task diff_anchor="
-            f"{diff_anchor!r} 与实现 commit 的 first parent {base!r} 不一致；{shape}"
+            f"{diff_anchor!r} 与记录 base_sha {base!r} 不一致；{shape}"
         )
     try:
-        scope = review_scope_fingerprint(base, task["dir"], ref=tip, repo=repo)
+        scope = review_scope_fingerprint(effective_base, task["dir"], ref=tip, repo=repo)
     except ctx.TaskDataError as error:
         return "contract", "provenance", (
             f"无法计算分支 {branch!r} tip 的 review scope：{error}；{shape}"
@@ -894,7 +925,7 @@ def verify_integrate_ready(
                         blob_reader=lambda path, _oid: git_text_at_ref(impl_sha, path, repo=repo),
                     )
                     allowed_draft_tids = {name.split("_", 1)[0] for name in allowed_drafts}
-                    base_tasks = {t["tid"]: t for t in scan_tasks_at_ref(base, repo=repo)}
+                    base_tasks = {t["tid"]: t for t in scan_tasks_at_ref(effective_base, repo=repo)}
                     primary_tasks = {
                         t["tid"]: t
                         for t in scan_tasks(repo=ctx.RepoContext.for_root(repo.primary_root))

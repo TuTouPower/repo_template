@@ -437,6 +437,32 @@ def test_entity_storage_migration_blocks_on_corrupted_handoff_base_sha(repo):
     assert not (repo / "docs/tasks/t0001_alpha").exists()
 
 
+def test_resolve_legacy_impl_sha_accepts_main_intervening_parent(repo):
+    """#111：历史实现提交 parent 为记录 base 的后继（已合主干）时仍能唯一解析。"""
+    from template_sync.entity_storage_migration import _resolve_legacy_impl_sha
+
+    base_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    guide = repo / "docs" / "guide.md"
+    guide.write_text("# guide\n\nmain advances\n", encoding="utf-8")
+    _git(repo, "add", "docs/guide.md")
+    _git(repo, "commit", "-m", "docs: intervening main commit")
+    b_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+    handoff_path = repo / "docs/archive/tasks/t001_alpha/handoff.json"
+    handoff_path.parent.mkdir(parents=True)
+    handoff = {"tid": "t001", "status": "done", "base_sha": base_sha}
+    handoff_path.write_text(json.dumps(handoff, indent=2) + "\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "feat(t001): implement alpha on advanced main")
+    impl_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert _git(repo, "rev-parse", f"{impl_sha}^1").stdout.strip() == b_sha
+
+    result = _resolve_legacy_impl_sha(
+        repo, "t001_alpha", handoff_path, handoff, source_label="test legacy"
+    )
+    assert result == impl_sha
+
+
 def test_entity_storage_migration_blocks_on_spike_missing_findings_ref(repo):
     """严格校验 spike 报告必须包含有效 findings 关联（如 dNNN 引用）。"""
     _setup_legacy_repo(repo)

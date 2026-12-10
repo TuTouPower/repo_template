@@ -2,11 +2,13 @@
 
 真实 Git 仓库，触达 verify_integrate_ready / cmd_integrate / integrate-chain 生产链路。
 """
+import json
+
 import pytest
 
 from test_dispatch_integration import (
     git_repo, _git, _task_cli, _prepare_done, _cleanup, _identity_args,
-    _read_ledger,
+    _read_ledger, _verify,
 )
 from repo_task import integration
 from repo_task.context import RepoContext, TaskDataError
@@ -126,3 +128,134 @@ def test_native_merge_conflict_is_reported_as_conflict(git_repo):
     assert "解决冲突并 git add" in prepared.stderr
     assert ACTIVE + "/task.md" in prepared.stderr
     _git(git_repo, "merge", "--abort", check=False)
+
+
+# --------------------------------------------------------------------------
+# Issue #111：记录 base_sha 与实现提交之间插入已合入主干的提交
+# --------------------------------------------------------------------------
+
+def _main_docs_commit(repo):
+    """主干在执行期新增 docs 提交 B（改另一 task 的 spec），返回 B 的 SHA。"""
+    spec = repo / "docs/tasks/t0002_beta/task.md"
+    spec.write_text(spec.read_text("utf-8") + "\n主干 docs 补充说明\n", encoding="utf-8")
+    _git(repo, "add", "docs/tasks/t0002_beta/task.md")
+    _git(repo, "commit", "-m", "docs: main advances during execution")
+    return _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def _replant_tip(repo, branch, tip, new_parent):
+    """把实现提交 cherry-pick 到 new_parent 上并更新分支，返回新 tip。"""
+    _git(repo, "switch", "--detach", new_parent)
+    picked = _git(repo, "cherry-pick", tip)
+    assert picked.returncode == 0, picked.stderr
+    new_tip = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert _git(repo, "rev-parse", f"{new_tip}^1").stdout.strip() == new_parent
+    _git(repo, "branch", "-f", branch, new_tip)
+    _git(repo, "switch", "main")
+    return new_tip
+
+
+def test_chain_first_member_with_main_intervening_commit_integrates(git_repo):
+    """#111 正例：首成员实现提交 parent 为已合主干的 B、记录 base 为 B 的祖先时整链可合。
+
+    B 改 t0002 的 spec（成员核心资产兼 scope 路径），证明核心资产与指纹校验以
+    first parent 为基点，而不是误把 B 的变更归因给首成员实现提交。
+    """
+    first, branch, head1 = _prepare_done(git_repo, "t0001", "alpha")
+    base_a = _git(git_repo, "rev-parse", f"{head1}^1").stdout.strip()
+    _cleanup(git_repo, "t0001", first)
+    b_sha = _main_docs_commit(git_repo)
+    rebased = _replant_tip(git_repo, branch, head1, b_sha)
+
+    second, _, _ = _prepare_done(git_repo, "t0002", "beta", base=branch)
+    _cleanup(git_repo, "t0002", second)
+
+    assert _verify(git_repo, "t0001", first["attempt"], first["execution_id"])[0] == "ready"
+    assert _verify(git_repo, "t0002", second["attempt"], second["execution_id"])[0] == "ready"
+
+    assert _task_cli(git_repo, "integrate", "t0002").returncode == 0
+    finished = _task_cli(git_repo, "integrate", "t0002", "--continue")
+    assert finished.returncode == 0, finished.stderr
+
+    assert _git(git_repo, "merge-base", "--is-ancestor", b_sha, "HEAD", check=False).returncode == 0
+    assert "主干 docs 补充说明" in (
+        git_repo / "docs/tasks/t0002_beta/task.md"
+    ).read_text("utf-8")
+    integrated = [e for e in _read_ledger(git_repo) if e["event"] == "integrated"]
+    assert {e["tid"] for e in integrated} == {"t0001", "t0002"}
+    assert _git(git_repo, "branch", "--list", branch).stdout.strip() == ""
+    # 分支清理后依赖解析仍能从主干历史定位首成员实现（parent 为 B 而非记录 base）。
+    assert integration._dependency_implementations(
+        "t0001", repo=RepoContext.for_root(git_repo)
+    ) == [rebased]
+    payload = json.loads((git_repo / ACTIVE / "handoff.json").read_text("utf-8"))
+    assert payload["base_sha"] == base_a
+
+
+def test_single_with_main_intervening_commit_integrates(git_repo):
+    """#111 单体同形：记录 base 与实现提交之间多出已合主干提交时可整合。"""
+    identity, branch, head1 = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", identity)
+    b_sha = _main_docs_commit(git_repo)
+    rebased = _replant_tip(git_repo, branch, head1, b_sha)
+
+    assert _verify(git_repo, "t0001", identity["attempt"], identity["execution_id"])[0] == "ready"
+    prepared = _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity))
+    assert prepared.returncode == 0, prepared.stderr
+    finished = _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity), "--continue")
+    assert finished.returncode == 0, finished.stderr
+    assert _git(git_repo, "merge-base", "--is-ancestor", rebased, "HEAD", check=False).returncode == 0
+    assert len([e for e in _read_ledger(git_repo) if e["event"] == "integrated"]) == 1
+
+
+def test_branch_only_intervening_commit_still_rejected(git_repo):
+    """#111 负例：多出提交只在执行分支、未合入主干，仍机械拦截且零 merge。"""
+    identity, branch, head1 = _prepare_done(git_repo, "t0001", "alpha")
+    base_a = _git(git_repo, "rev-parse", f"{head1}^1").stdout.strip()
+    _cleanup(git_repo, "t0001", identity)
+    _git(git_repo, "switch", "--detach", base_a)
+    _git(git_repo, "commit", "--allow-empty", "-m", "private branch only commit")
+    private_sha = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
+    _git(git_repo, "cherry-pick", head1)
+    private_tip = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
+    _git(git_repo, "branch", "-f", branch, private_tip)
+    _git(git_repo, "switch", "main")
+
+    verdict, kind, detail = _verify(
+        git_repo, "t0001", identity["attempt"], identity["execution_id"]
+    )
+    assert verdict == "contract" and kind == "provenance"
+    assert "执行分支必须恰好一个实现 commit" in detail
+    assert "未合入主干" in detail
+    before = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
+    result = _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity))
+    assert result.returncode != 0
+    assert "未合入主干" in result.stderr
+    assert _git(git_repo, "rev-parse", "HEAD").stdout.strip() == before
+    assert not [e for e in _read_ledger(git_repo) if e["event"] == "integrated"]
+    assert _git(git_repo, "merge-base", "--is-ancestor", private_sha, "HEAD", check=False).returncode != 0
+
+
+def test_tamper_after_replant_still_rejected_by_review_scope(git_repo):
+    """#111 负例：rebase 后改动实现内容，scope 按有效基点重算仍拦截，不因放宽而绕过。"""
+    identity, branch, head1 = _prepare_done(git_repo, "t0001", "alpha")
+    _cleanup(git_repo, "t0001", identity)
+    b_sha = _main_docs_commit(git_repo)
+    rebased = _replant_tip(git_repo, branch, head1, b_sha)
+
+    _git(git_repo, "switch", "--detach", rebased)
+    (git_repo / "README.md").write_text("tampered after replant\n", encoding="utf-8")
+    _git(git_repo, "add", "README.md")
+    _git(git_repo, "commit", "--amend", "--no-edit")
+    tampered = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
+    _git(git_repo, "branch", "-f", branch, tampered)
+    _git(git_repo, "switch", "main")
+
+    verdict, kind, detail = _verify(
+        git_repo, "t0001", identity["attempt"], identity["execution_id"]
+    )
+    assert verdict == "contract" and kind == "review_scope_mismatch", detail
+    result = _task_cli(git_repo, "integrate", "t0001", *_identity_args(identity))
+    assert result.returncode != 0
+    assert "review_scope" in result.stderr
+    assert not [e for e in _read_ledger(git_repo) if e["event"] == "integrated"]

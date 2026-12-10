@@ -442,7 +442,21 @@ def _resolve_legacy_impl_sha(
         if not sha:
             continue
         parents_res = _git(consumer, "rev-parse", f"{sha}^@")
-        if parents_res.returncode != 0 or parents_res.stdout.splitlines() != [base_sha]:
+        parents = parents_res.stdout.splitlines() if parents_res.returncode == 0 else []
+        # 实现提交须单 parent；parent 可为记录 base_sha 的后继基点（多出提交已在
+        # HEAD 历史中），但记录 base_sha 必须是该 parent 的祖先（含相等）。
+        # base..parent 内不得触碰本 task 的 handoff 路径：归档后编辑/迁移提交同理
+        # 满足祖先关系，必须排除在候选外，否则会冒充原实现提交。
+        if len(parents) != 1:
+            continue
+        if _git(consumer, "merge-base", "--is-ancestor", base_sha, parents[0]).returncode != 0:
+            continue
+        touched_res = _git(
+            consumer, "log", "--format=%H", f"{base_sha}..{parents[0]}", "--",
+            f"docs/tasks/{orig_dir_name}/handoff.json",
+            f"docs/archive/tasks/{orig_dir_name}/handoff.json",
+        )
+        if touched_res.returncode != 0 or touched_res.stdout.strip():
             continue
         tree_res = _git(
             consumer,

@@ -158,7 +158,17 @@ def _dependency_implementations(dep: str, *, repo: ctx.RepoContext) -> list[str]
     matches = []
     for sha in candidates:
         parents = required(["rev-parse", f"{sha}^@"]).splitlines()
-        if parents != [base]:
+        # 实现提交须单 parent；parent 可为记录 base_sha 的后继基点（多出提交已合主干
+        # 并随候选进入主干历史），但记录 base_sha 必须是该 parent 的祖先（含相等）。
+        # base..parent 内不得触碰本 task 的 handoff 路径：归档后编辑/路径迁移提交同理
+        # 满足祖先关系，必须排除在候选外，否则会冒充或与原实现构成歧义。
+        if len(parents) != 1 or not is_ancestor(base, parents[0], repo=repo):
+            continue
+        touched = required([
+            "log", "--format=%H", f"{base}..{parents[0]}", "--",
+            path, f"docs/archive/tasks/{Path(task['dir']).name}/handoff.json",
+        ])
+        if touched.strip():
             continue
         entries = git_tree_entries(sha, repo=repo)
         if any(mode in {"100644", "100755"} and blob == oid for mode, blob in entries.values()):

@@ -498,6 +498,52 @@ def test_review_scope_mismatch_recovers_via_finish_unwind(git_repo):
     assert _recovery(git_repo)["phase"] == "closed"
 
 
+def test_rebased_review_scope_mismatch_recovers_via_finish_unwind(git_repo):
+    """#111：实现提交已 replant 到已合主干的 B 上时，unwind 退回 B 并同步 diff_anchor。"""
+    identity, _, _ = _prepare_done(git_repo, "t0001", "alpha", terminal=False)
+    worktree = _worktree(git_repo, "t0001")
+    anchor = _git(worktree, "rev-parse", "HEAD^1").stdout.strip()
+    assert anchor != "0" * 40
+
+    spec2 = git_repo / "docs/tasks/t0002_beta/task.md"
+    spec2.write_text(spec2.read_text("utf-8") + "\n主干 docs 补充说明\n", encoding="utf-8")
+    _git(git_repo, "add", "docs/tasks/t0002_beta/task.md")
+    _git(git_repo, "commit", "-m", "docs: main advances during execution")
+    b_sha = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
+
+    _git(worktree, "rebase", b_sha)
+    assert _git(worktree, "rev-parse", "HEAD^1").stdout.strip() == b_sha
+    (worktree / "README.md").write_text("changed after replant\n", encoding="utf-8")
+    _amend(worktree)
+    assert _git(worktree, "rev-parse", "HEAD^1").stdout.strip() == b_sha
+
+    state = _recovery(git_repo)
+    assert state["phase"] == "review_mismatch", state
+    assert "recovery unwind" in state["action"]
+
+    attempts.claim_execution(
+        "t0001", identity["attempt"], identity["execution_id"], OWNER,
+        repo=RepoContext.for_root(git_repo),
+    )
+    unwound = _task_cli(
+        git_repo, "recovery", "unwind", "t0001", "--reason", "test rebased unwind", *_identity_args(identity),
+    )
+    assert unwound.returncode == 0, unwound.stderr
+    assert _git(worktree, "rev-parse", "HEAD").stdout.strip() == b_sha
+    fm, _ = parse_front_matter(worktree / REL / "progress.md")
+    assert fm["status"] == "active"
+    assert fm["diff_anchor"] == b_sha
+    assert fm["worktree"], "unwind 后 worktree 归属必须恢复，否则后续 finish 认不出自身 worktree"
+
+    message = prepare_finish(worktree, "t0001", "alpha")
+    finished = finish_cli(worktree, "t0001", OWNER, message)
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    assert "finish=OK" in finished.stdout
+    again = _task_cli(git_repo, "run-close", "t0001", "--owner-id", OWNER, "--result", "done")
+    assert again.returncode == 0, again.stderr
+    assert _recovery(git_repo)["phase"] == "closed"
+
+
 def test_finish_unwind_refuses_with_successor(git_repo):
     identity, _, _ = _prepare_done(git_repo, "t0001", "alpha", terminal=False)
     worktree = _worktree(git_repo, "t0001")

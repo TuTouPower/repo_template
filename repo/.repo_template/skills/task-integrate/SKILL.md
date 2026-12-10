@@ -15,7 +15,7 @@ description: 合并已完成的分支态 standard done 单 task 分支或线性�
 
 - 当前在主仓默认分支，且没有其它 merge 或已跟踪脏改动。
 - 待合成员均为 `delivery_mode == "standard"` 的 `done` task，worktree 已 exact cleanup。
-- current attempt、terminal completed、report done、handoff identity、恰好一个实现 commit 且交付指纹与 `handoff.json` 一致、`task.md` `AC-NNNN` 全勾和最终 review PASS/scope 全部有效；若交付含旁支新建 `follow_up_tasks`，只允许纯新增 `draft` `docs/tasks/tNNNN_{slug}/{task.md, progress.md}`。
+- current attempt、terminal completed、report done、handoff identity、恰好一个实现 commit 且交付指纹与 `handoff.json` 一致、`task.md` `AC-NNNN` 全勾和最终 review PASS/scope 全部有效；若交付含旁支新建 `follow_up_tasks`，只允许纯新增 `draft` `docs/tasks/tNNNN_{slug}/{task.md, progress.md}`。实现 commit 的 first parent 可为记录 `base_sha` 的后继基点，但记录基点到该基点之间的提交必须全部已合入主干；交付指纹与核心资产校验以该 first parent 为基点。
 - 链式成员沿 first parent 线性连续，链尾包含全部成员。
 
 脚本负责机械校验；skill 不复制 `handoff.json` schema 内部细节。

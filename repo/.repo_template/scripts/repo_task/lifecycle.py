@@ -1729,7 +1729,7 @@ def cmd_rewind(args):
 @control_locked
 def cmd_finish_unwind(args):
     repo = args.repo
-    """撤销与 review 内容不一致的实现 commit：分支退回 diff_anchor，progress 还原 active。
+    """撤销与 review 内容不一致的实现 commit：分支退回实现基点，progress 还原 active。
 
     只处理 recovery `review_mismatch` 现场：attempt 为 running、恰好一个实现 commit、
     tip 重算指纹与 handoff.review_scope 不一致、无后继分支、report 未写入 done、
@@ -1737,7 +1737,7 @@ def cmd_finish_unwind(args):
     """
     from .attempts import current_attempt_record, resolve_identity
     from .ledger import ledger_read
-    from .monitoring import implementation_commit, verify_integrate_ready
+    from .monitoring import resolve_implementation_commit, verify_integrate_ready
     from .store import discover_effective_tasks
     require_primary_worktree(repo=repo)
     tid = args.tid
@@ -1787,7 +1787,7 @@ def cmd_finish_unwind(args):
         if tip_sha == diff_anchor:
             sys.exit(f"{tid} 分支 tip 已在 diff_anchor，无实现 commit 可撤销；按 recovery 判定处理")
         try:
-            implementation_commit(tip_sha, diff_anchor, repo=repo)
+            _, effective_base = resolve_implementation_commit(tip_sha, diff_anchor, repo=repo)
         except ctx.TaskDataError as error:
             sys.exit(f"{tid} 分支形状不符（{error}）；只有恰好一个实现 commit 时可撤销")
         try:
@@ -1819,11 +1819,14 @@ def cmd_finish_unwind(args):
         dirty = porcelain_entries(worktree, repo=repo)
         if dirty:
             sys.exit(f"worktree 有 {len(dirty)} 项未提交改动：{', '.join(dirty[:5])}；先恢复干净再撤销")
-        reset = _git(["reset", "--soft", diff_anchor], root=worktree)
+        reset = _git(["reset", "--soft", effective_base], root=worktree)
         if reset.returncode != 0:
             sys.exit(f"{tid} git reset --soft 失败（{reset.stderr.strip()}）；分支未动，人工核查后重试")
         wt_fm = dict(wt_fm)
         wt_fm["status"] = "active"
+        # 实现基点已前移（多出提交已合主干）时同步 diff_anchor，保证重做 finish 的
+        # HEAD==diff_anchor 与新 handoff.base_sha 以有效基点为准；正常形状下相等。
+        wt_fm["diff_anchor"] = effective_base
         # _close_task 在 done 写入时清空了 worktree 归属并写入 delivery_mode；
         # 撤销后必须恢复 worktree 归属并清空 delivery_mode，否则 active 状态校验或 finish 拒绝。
         wt_fm["worktree"] = repo.worktree_rel(tid)
@@ -1836,7 +1839,7 @@ def cmd_finish_unwind(args):
             write_front_matter(task_dir / ctx.PROGRESS_FILE, wt_fm, wt_body)
         except (OSError, ctx.TaskDataError) as error:
             sys.exit(
-                f"{tid} 分支已退回 {diff_anchor[:12]}，但 {ctx.PROGRESS_FILE} 写回 active 失败（{error}）；"
+                f"{tid} 分支已退回 {effective_base[:12]}，但 {ctx.PROGRESS_FILE} 写回 active 失败（{error}）；"
                 "手动把 status 改回 active 后重新 review 再 finish"
             )
         try:
@@ -1849,7 +1852,7 @@ def cmd_finish_unwind(args):
         if transaction is not None:
             finalize_finish_txn(worktree)
         print(
-            f"{tid} 已撤销实现 commit {tip_sha[:12]}：分支退回 {diff_anchor[:12]}，进展回到 active。"
+            f"{tid} 已撤销实现 commit {tip_sha[:12]}：分支退回 {effective_base[:12]}，进展回到 active。"
             "旧 handoff.json 仍暂存于 worktree，finish 会重新生成，无需手动处理。"
             "后续：重新 review（报告须对应当前内容），再跑 finish；禁止 amend 旧 commit。"
         )

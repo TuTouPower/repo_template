@@ -8,7 +8,7 @@ from .documents import parse_front_matter
 from .git_ops import _git, is_ancestor, require_primary_worktree, worktree_paths
 from .ledger import ledger_read
 from .locks import control_locked
-from .monitoring import implementation_commit, verify_integrate_ready
+from .monitoring import resolve_implementation_commit, verify_integrate_ready
 from .store import discover_effective_tasks, git_text_at_ref, load_task_at_ref
 
 
@@ -174,7 +174,7 @@ def recovery_state(tid: str, *, repo) -> dict:
             if record["state"] == "running":
                 return phase("finished_uncommitted", "finish 在提交前被中断：核验 handoff、review 和全部 diff 后暂存并提交实现 commit（沿用原 message）；不重复 finish、不 reserve")
             raise ValueError("未提交实现 commit 却已关闭 attempt")
-        implementation_commit(head.stdout.strip(), fm["diff_anchor"], repo=repo)
+        resolve_implementation_commit(head.stdout.strip(), fm["diff_anchor"], repo=repo)
         _, committed_fm, _ = load_task_at_ref(tid, head.stdout.strip(), repo=repo)
         committed = json.loads(
             git_text_at_ref(head.stdout.strip(), f"{task['dir']}/handoff.json", repo=repo)
@@ -226,7 +226,7 @@ def recovery_state(tid: str, *, repo) -> dict:
                 "review_mismatch",
                 f"实现 commit 内容偏离 review 内容（{gate_detail}）。"
                 f"无后继分支、report 未写入 done，可执行撤销：运行 "
-                f"`task.py recovery unwind {tid} --reason <原因>` 把分支退回 diff_anchor、"
+                f"`task.py recovery unwind {tid} --reason <原因>` 把分支退回实现基点、"
                 "把 progress 还原为 active，然后重新 review 再 finish；"
                 "禁止 rewind、reserve、amend 修复。",
             )
