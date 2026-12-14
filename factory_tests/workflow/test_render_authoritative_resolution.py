@@ -48,10 +48,21 @@ def _render_cli(repo, tid, *extra, cwd=None):
     )
 
 
+def _tick_ac(worktree, tid="t0001", slug="alpha"):
+    spec = worktree / "docs/tasks" / f"{tid}_{slug}" / "task.md"
+    spec.write_text(spec.read_text(encoding="utf-8").replace("- [ ] AC-0001", "- [x] AC-0001"), encoding="utf-8")
+
+
+def _start_ready(repo, tid="t0001", slug="alpha"):
+    _start(repo, tid)
+    wt = _worktree_path(repo, tid)
+    _tick_ac(wt, tid, slug)
+    return wt
+
+
 def test_render_cli_resolves_active_task_from_main_cwd(render_repo):
     """主仓 cwd + --tid：解析到 worktree 的权威 progress.md，输出落在 worktree。"""
-    _start(render_repo, "t0001")
-    worktree = _worktree_path(render_repo, "t0001")
+    worktree = _start_ready(render_repo, "t0001")
 
     result = _render_cli(render_repo, "t0001", "--out-dir", ".scratch/review_prompts")
     assert result.returncode == 0, result.stderr
@@ -83,8 +94,7 @@ def test_render_cli_allows_done_task_for_review_repair(render_repo):
     """review_repair：done + 登记 worktree 仍可重新渲染补审。"""
     from repo_task.documents import parse_front_matter, write_front_matter
 
-    _start(render_repo, "t0001")
-    worktree = _worktree_path(render_repo, "t0001")
+    worktree = _start_ready(render_repo, "t0001")
     progress = worktree / "docs/tasks/t0001_alpha/progress.md"
     fm, body = parse_front_matter(progress)
     fm["status"] = "done"
@@ -97,7 +107,7 @@ def test_render_cli_allows_done_task_for_review_repair(render_repo):
 
 def test_unrelated_corrupt_task_does_not_block_render(render_repo):
     """仅校验目标 task：邻 task progress.md 损坏不影响渲染。"""
-    _start(render_repo, "t0001")
+    _start_ready(render_repo, "t0001")
     (render_repo / "docs/tasks/t0002_beta/progress.md").write_text(
         "损坏的 front matter\n", encoding="utf-8"
     )
@@ -107,7 +117,7 @@ def test_unrelated_corrupt_task_does_not_block_render(render_repo):
 
 def test_render_from_non_default_main_branch(render_repo):
     """主仓临时切到非主干分支：单 task 定位不要求主仓处于主干。"""
-    _start(render_repo, "t0001")
+    _start_ready(render_repo, "t0001")
     _git(render_repo, "checkout", "-b", "temporary-main-branch")
 
     result = _render_cli(render_repo, "t0001")
@@ -116,8 +126,7 @@ def test_render_from_non_default_main_branch(render_repo):
 
 def test_templates_pinned_to_locked_source(render_repo):
     """规则锁定在 spec_source_sha：主仓模板更新后跨调用位置渲染结果一致。"""
-    _start(render_repo, "t0001")
-    worktree = _worktree_path(render_repo, "t0001")
+    worktree = _start_ready(render_repo, "t0001")
 
     (render_repo / TEMPLATE_REL).write_text(
         "[code]\nLATEST RULE\n{contract_section}\n", encoding="utf-8"
@@ -135,7 +144,7 @@ def test_templates_pinned_to_locked_source(render_repo):
 
 def test_detached_duplicate_worktree_not_ambiguous(render_repo):
     """detached 副本含同一 progress.md，不得被误认为第二个任务 worktree。"""
-    _start(render_repo, "t0001")
+    _start_ready(render_repo, "t0001")
     duplicate = render_repo.parent / "detached_duplicate"
     _git(render_repo, "worktree", "add", "--detach", str(duplicate), "HEAD")
 
@@ -156,7 +165,7 @@ def test_task_worktree_detached_is_not_recognized(render_repo):
 
 def test_main_copy_corruption_does_not_block_worktree_render(render_repo):
     """主仓副本损坏时，健康任务 worktree 的权威内容仍可渲染。"""
-    _start(render_repo, "t0001")
+    _start_ready(render_repo, "t0001")
     (render_repo / "docs/tasks/t0001_alpha/progress.md").write_text(
         "损坏的主仓副本\n", encoding="utf-8"
     )
@@ -167,7 +176,7 @@ def test_main_copy_corruption_does_not_block_worktree_render(render_repo):
 
 def test_main_branch_without_task_does_not_block_render(render_repo):
     """主仓切到不含该 task 的分支时，登记 worktree 仍可被解析。"""
-    _start(render_repo, "t0001")
+    _start_ready(render_repo, "t0001")
     _git(render_repo, "checkout", "-b", "old-branch-without-task")
     _git(render_repo, "rm", "-r", "docs/tasks/t0001_alpha")
     _git(render_repo, "commit", "-m", "remove task from main branch")
@@ -183,7 +192,7 @@ def test_invalid_utf8_template_fails_closed(render_repo):
     _git(render_repo, "commit", "-m", "corrupt review template")
     corrupt_sha = _git(render_repo, "rev-parse", "HEAD").stdout.strip()
 
-    _start(render_repo, "t0001")
+    _start_ready(render_repo, "t0001")
     result = _render_cli(render_repo, "t0001")
     assert result.returncode != 0
     assert "UTF-8 解码失败" in result.stderr

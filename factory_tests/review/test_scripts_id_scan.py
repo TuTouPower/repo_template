@@ -29,8 +29,6 @@ from _id_scan import (  # noqa: E402
 from git_repo_support import get_controlled_git_env  # noqa: E402
 from git_repo_support import entity_schema_text
 
-from template_sync.legacy_ledgers import legacy_ledger_entries
-
 SPIKE_DIRS = ("docs/spikes",)
 
 
@@ -267,36 +265,6 @@ def test_worktree_and_branch_dir_scan_agree_on_nesting(tmp_path: Path):
     (repo / "docs/spikes/misc/s0005_fixture").mkdir(parents=True)
     (repo / "docs/spikes/misc/s0005_fixture/report.md").write_text("# s0005\n", encoding="utf-8")
     assert scan_max_id(repo, "s") == 0
-
-
-def test_legacy_ledger_entries_accept_all_heading_levels():
-    text = "\n".join(
-        [
-            "# d001 一级标题",
-            "正文一",
-            "### p047 三级标题（2026-07-01 发现）",
-            "正文二",
-            "###### d006 六级标题",
-            "正文三",
-        ]
-    )
-    parsed = legacy_ledger_entries(text, "d")
-    assert [number for number, _, _ in parsed] == [1, 6]
-    assert parsed[0][1] == "一级标题"
-    assert legacy_ledger_entries(text, "p")[0][0] == 47
-
-
-def test_legacy_ledger_entries_abort_when_heading_unparsed(monkeypatch):
-    """候选标题数与解析数不一致即中止，杜绝 git rm 旧总账后条目静默丢失。"""
-    from template_sync import legacy_ledgers
-
-    original = legacy_ledgers._LEGACY_HEADING_RE
-    monkeypatch.setattr(legacy_ledgers, "_LEGACY_HEADING_RE", re.compile(r"^(?!x)x"))
-    try:
-        with pytest.raises(IdScanError, match="标题解析不完整"):
-            legacy_ledgers.legacy_ledger_entries("## d012 uv lock\n\n- 现状：有效\n", "d")
-    finally:
-        monkeypatch.setattr(legacy_ledgers, "_LEGACY_HEADING_RE", original)
 
 
 def test_canonical_padding_helpers():

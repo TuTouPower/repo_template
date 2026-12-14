@@ -114,8 +114,8 @@ def test_out_dir_scratch_and_stdout_default_allowed(fake_root):
     assert rrp.resolve_out_dir(".scratch/review_prompts", repo=_repo(fake_root)) == (
         fake_root / ".scratch" / "review_prompts"
     ).resolve()
-    assert rrp.resolve_out_dir("docs/archive/reviews", repo=_repo(fake_root)) == (
-        fake_root / "docs" / "archive" / "reviews"
+    assert rrp.resolve_out_dir("docs/reviews", repo=_repo(fake_root)) == (
+        fake_root / "docs" / "reviews"
     ).resolve()
 
 
@@ -130,14 +130,13 @@ def test_git_env_support_module_is_single_source():
 
 
 def test_production_controlled_git_env_single_source(monkeypatch):
-    """#66/#67/#68：_id_scan / md_format / repo_cleanup / repo_state 统一复用 git_ops.controlled_git_env。"""
+    """#66/#67/#68：_id_scan / md_format / repo_cleanup 统一复用 git_ops.controlled_git_env。"""
     import _id_scan
     import md_format
     import repo_cleanup
-    import repo_state
     from repo_task import git_ops
 
-    for mod in (_id_scan, md_format, repo_cleanup, repo_state):
+    for mod in (_id_scan, md_format, repo_cleanup):
         assert not hasattr(mod, "_GIT_REDIRECT_VARS"), f"{mod.__name__} 仍维护独立 _GIT_REDIRECT_VARS"
         assert getattr(mod, "controlled_git_env", None) is git_ops.controlled_git_env
 

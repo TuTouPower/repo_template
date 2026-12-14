@@ -15,9 +15,6 @@ from git_repo_support import (
     install_fake_md_kx,
 )
 from git_repo_support import entity_schema_text
-from repo_task.specs import render_spec_text
-from template_sync import context as sync_context
-from template_sync.specs_migration import migrate_specs_layout
 
 HOOK = FACTORY_ROOT / "repo/.repo_template/hooks/pre-commit"
 
@@ -120,23 +117,3 @@ def test_merge_head_in_linked_worktree_skips_review_retention(review_repo: Path,
         assert "超过 5 个" in result.stderr
     finally:
         git_run(review_repo, "worktree", "remove", "--force", str(linked), check=False)
-
-
-def test_specs_migration_blocks_on_same_name_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    for key in list(os.environ):
-        if key.startswith("GIT_"):
-            monkeypatch.delenv(key, raising=False)
-    root = tmp_path / "consumer"
-    (root / "docs/specs").mkdir(parents=True)
-    (root / "docs/archive/specs").mkdir(parents=True)
-    git_run(root, "init", "-b", "main")
-    active_text = render_spec_text("feature", "active", ["baseline"], "\n# Feature\n")
-    (root / "docs/specs/feature.md").write_text(active_text, encoding="utf-8")
-    (root / "docs/archive/specs/feature.md").write_text("# Archived\n", encoding="utf-8")
-
-    with pytest.raises(sync_context.SyncError, match="同名 spec 冲突"):
-        migrate_specs_layout(sync_context.SyncContext.for_consumer(root), write=True)
-
-    assert (root / "docs/specs/feature.md").is_file()
-    archived = root / "docs/archive/specs/feature.md"
-    assert archived.read_text(encoding="utf-8") == "# Archived\n"

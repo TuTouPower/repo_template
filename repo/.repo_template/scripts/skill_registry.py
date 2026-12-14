@@ -268,6 +268,18 @@ def validate_skill_entry(
         raise ValueError(f"公开 skill 不得设置 user-invocable: false：{name}")
 
     _validate_codex_policy(skill_dir, name, model_invocable=model_invocable)
+    if not model_invocable:
+        desc = str(fm.get("description") or "")
+        if role == "public":
+            if not any(token in desc for token in ("仅用户显式", "仅在用户显式", "仅限用户", "禁止自然语言")):
+                raise ValueError(
+                    f"model_invocable=false 的公开 skill 须在 description 声明显式调用守卫（防 Antigravity 等宿主隐式触发）：{name}"
+                )
+        elif role == "internal":
+            if not any(token in desc for token in ("仅父流程读取", "禁止模型自动触发", "禁止自然语言")):
+                raise ValueError(
+                    f"internal skill 须在 description 声明内部读取与禁止自动触发守卫：{name}"
+                )
     return fm, body
 
 

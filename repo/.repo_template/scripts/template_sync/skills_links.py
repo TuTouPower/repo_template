@@ -56,7 +56,7 @@ def _ensure_symlink(
 
 
 def repair_symlinks(changed: set[Path], sync: ctx.SyncContext) -> list[str]:
-    """建/修宿主软链，指向 .repo_template/。清理已删除 skill 的残留软链。非本机制链接报告不碰。"""
+    """建/修 .agents/skills 软链，指向 .repo_template/skills/；清理已删除 skill 的残留软链及已退役 .claude/skills 受管软链。"""
     reports: list[str] = []
     valid_names = set()
     if sync.skills_src.exists():
@@ -66,19 +66,12 @@ def repair_symlinks(changed: set[Path], sync: ctx.SyncContext) -> list[str]:
             valid_names.add(entry.name)
             expected = entry.resolve()
             _ensure_symlink(
-                sync.skills_claude / entry.name,
-                os.path.join("..", "..", ".repo_template", "skills", entry.name),
-                expected, changed, reports, sync,
-            )
-            _ensure_symlink(
                 sync.skills_agents / entry.name,
                 os.path.join("..", "..", ".repo_template", "skills", entry.name),
                 expected, changed, reports, sync,
             )
-    for host_dir in (sync.skills_claude, sync.skills_agents):
-        if not host_dir.exists():
-            continue
-        for item in sorted(host_dir.iterdir()):
+    if sync.skills_agents.exists():
+        for item in sorted(sync.skills_agents.iterdir()):
             if not item.is_symlink() or item.name in valid_names:
                 continue
             try:
@@ -94,6 +87,27 @@ def repair_symlinks(changed: set[Path], sync: ctx.SyncContext) -> list[str]:
                 item.unlink()
                 changed.add(item)
                 reports.append(f"{sync.rel(item)} 已清理（对应 skill 已删除）")
+    # 清理已退役的 .claude/skills 受管软链（拒绝跟随软链化的 .claude 或 .claude/skills）
+    claude_root = sync.consumer / ".claude"
+    if claude_root.is_symlink() or sync.skills_claude.is_symlink():
+        reports.append(".claude 或 .claude/skills 为软链，跳过清理（拒绝跟随仓外目录）")
+    elif sync.skills_claude.exists() and sync.skills_claude.is_dir():
+        skills_src_resolved = sync.skills_src.resolve()
+        for item in sorted(sync.skills_claude.iterdir()):
+            if not item.is_symlink():
+                continue
+            try:
+                target_resolved = item.resolve(strict=False)
+                is_managed = (
+                    target_resolved != skills_src_resolved
+                    and target_resolved.is_relative_to(skills_src_resolved)
+                )
+            except (OSError, ValueError):
+                is_managed = False
+            if is_managed:
+                item.unlink()
+                changed.add(item)
+                reports.append(f"{sync.rel(item)} 已清理（.claude/skills 已退役）")
     return reports
 
 
@@ -310,27 +324,22 @@ def skill_status(src: Path, sync: ctx.SyncContext) -> list[dict]:
 def symlink_status(sync: ctx.SyncContext) -> list[dict]:
     out: list[dict] = []
     valid_names = set()
-    hosts = (
-        (sync.skills_claude, ".claude/skills"),
-        (sync.skills_agents, ".agents/skills"),
-    )
+    host = sync.skills_agents
+    host_rel = ".agents/skills"
     if sync.skills_src.exists():
         for entry in sync.skills_src.iterdir():
             if not entry.is_dir():
                 continue
             valid_names.add(entry.name)
-            for host, host_rel in hosts:
-                link = host / entry.name
-                rel = f"{host_rel}/{entry.name}"
-                if link.is_symlink() and link.resolve() == entry.resolve():
-                    out.append({"name": entry.name, "rel": rel, "state": "ok"})
-                elif link.exists() and not link.is_symlink():
-                    out.append({"name": entry.name, "rel": rel, "state": "convert"})
-                else:
-                    out.append({"name": entry.name, "rel": rel, "state": "repair"})
-    for host, host_rel in hosts:
-        if not host.exists():
-            continue
+            link = host / entry.name
+            rel = f"{host_rel}/{entry.name}"
+            if link.is_symlink() and link.resolve() == entry.resolve():
+                out.append({"name": entry.name, "rel": rel, "state": "ok"})
+            elif link.exists() and not link.is_symlink():
+                out.append({"name": entry.name, "rel": rel, "state": "convert"})
+            else:
+                out.append({"name": entry.name, "rel": rel, "state": "repair"})
+    if host.exists():
         for entry in sorted(host.iterdir()):
             if not entry.is_symlink() or entry.name in valid_names:
                 continue
@@ -347,6 +356,31 @@ def symlink_status(sync: ctx.SyncContext) -> list[dict]:
                 out.append({
                     "name": entry.name,
                     "rel": f"{host_rel}/{entry.name}",
+                    "state": "cleanup",
+                })
+    claude_root = sync.consumer / ".claude"
+    if (
+        not claude_root.is_symlink()
+        and not sync.skills_claude.is_symlink()
+        and sync.skills_claude.exists()
+        and sync.skills_claude.is_dir()
+    ):
+        skills_src_resolved = sync.skills_src.resolve()
+        for entry in sorted(sync.skills_claude.iterdir()):
+            if not entry.is_symlink():
+                continue
+            try:
+                target_resolved = entry.resolve(strict=False)
+                is_managed = (
+                    target_resolved != skills_src_resolved
+                    and target_resolved.is_relative_to(skills_src_resolved)
+                )
+            except (OSError, ValueError):
+                is_managed = False
+            if is_managed:
+                out.append({
+                    "name": entry.name,
+                    "rel": f".claude/skills/{entry.name}",
                     "state": "cleanup",
                 })
     return out

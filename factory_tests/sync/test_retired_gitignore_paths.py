@@ -24,10 +24,6 @@ sys.path.insert(0, str(SCRIPTS))
 from git_repo_support import entity_schema_text
 
 from template_sync import context as ctx
-from template_sync.entity_storage_migration import (
-    entity_storage_migration_status,
-    migrate_entity_storage,
-)
 from template_sync.reviews_migration import migrate_reviews, reviews_migration_status
 
 
@@ -79,26 +75,6 @@ def _untracked_meta(root: Path) -> list[str]:
         check=True,
     )
     return [line for line in result.stdout.splitlines() if "_meta" in line]
-
-
-def test_entity_storage_migration_removes_both_stale_derived_indexes(tmp_path: Path) -> None:
-    root = _init_consumer(tmp_path)
-    for rel in ("docs/tasks_index.json", "docs/archive/tasks_index.json"):
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("[]\n", encoding="utf-8")
-    _commit(root, "chore: stale derived indexes")
-    sync = ctx.SyncContext.for_consumer(root)
-
-    status = entity_storage_migration_status(sync=sync)
-    assert any("docs/tasks_index.json" in item for item in status)
-    assert any("docs/archive/tasks_index.json" in item for item in status)
-
-    migrate_entity_storage(sync=sync, write=True)
-
-    assert not (root / "docs/tasks_index.json").exists()
-    assert not (root / "docs/archive/tasks_index.json").exists()
-    assert entity_storage_migration_status(sync=sync) == []
 
 
 def test_reviews_migration_deletes_referenced_archive_review_with_meta(tmp_path: Path) -> None:

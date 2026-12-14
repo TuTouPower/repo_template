@@ -47,7 +47,7 @@ def exercise_migrations(args):
     from template_sync.apply import _transaction_roots
     transaction = state_transaction(sync.consumer, SYNC_TRANSACTION_DIR)
     transaction.begin(_transaction_roots([path for item in active for path in item.ROOTS]),
-                      state_paths=sorted({path for item in active for path in item.STATE_ROOTS}))
+                      state_paths=sorted({path for item in active for path in item.state_roots(sync)}))
     from repo_task.context import common_state_dir
     state_root = common_state_dir(sync.consumer)
     outside = _outside_snapshot(sync.consumer, transaction.read()['paths'])
@@ -55,10 +55,11 @@ def exercise_migrations(args):
         reports = []
         for item in active:
             before = _outside_snapshot(sync.consumer, item.ROOTS)
-            common_before = _outside_snapshot(state_root, (*item.STATE_ROOTS, SYNC_TRANSACTION_DIR))
+            item_state_roots = item.state_roots(sync)
+            common_before = _outside_snapshot(state_root, (*item_state_roots, SYNC_TRANSACTION_DIR))
             reports.extend(item.execute(sync, src))
             assert _outside_snapshot(sync.consumer, item.ROOTS) == before, item.kind
-            assert _outside_snapshot(state_root, (*item.STATE_ROOTS, SYNC_TRANSACTION_DIR)) == common_before, item.kind
+            assert _outside_snapshot(state_root, (*item_state_roots, SYNC_TRANSACTION_DIR)) == common_before, item.kind
         assert _outside_snapshot(sync.consumer, transaction.read()['paths']) == outside
         transaction.applied()
     except Exception:

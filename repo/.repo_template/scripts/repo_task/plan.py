@@ -1,12 +1,11 @@
 """本波并发链规划：确定性、只读、不落盘。
 
-算法权威在本模块 compute_batch_plan（CLI plan 与 view --serve 看板共用）。
+算法权威在本模块 compute_batch_plan（供 CLI plan 与 task-auto-run 调度共用）。
 链首 = active/runnable（runnable = compute_schedule 的 selected），冲突裁决
 最大化并行链数，向下游延伸直至汇流点或冲突边界。状态变化后重新调用即得下一批。
-看板 JS 只做展示，不复刻本算法。
 
 串行队列（plan --serial）另按队列内关系分链：group_queue / compute_queue_topology
-是 base 选择的唯一权威，plan 输出与 goal-check 共用。
+是 base 选择的唯一权威。
 """
 
 import json
@@ -796,7 +795,7 @@ def format_plan_text(plan: dict, *, copy_only: bool = False) -> str:
         lines.append("")
 
     if mode == "batch":
-        lines.append("状态变化后重跑 task.py plan 得下一批；看板：task.py view --serve")
+        lines.append("状态变化后重跑 task.py plan 得下一批；全景：task.py view")
     return "\n".join(lines).rstrip() + "\n"
 
 

@@ -24,7 +24,6 @@ from template_sync.apply import _assert_distributable_tree, cmd_apply
 from template_sync.assets import retired_template_warnings, sync_dir, sync_file
 from template_sync.cli import _parse_decisions, main as repo_sync_main
 from template_sync.common import _detect_json_indent, _git as sync_git
-from template_sync.conventions_migration import conventions_migration_status, migrate_conventions
 from template_sync.gates import _run_tests
 from template_sync.hooks import (
     _RETIRED_MERGE_GUARD_COMMAND,
@@ -57,17 +56,6 @@ from template_sync.state import (
     write_state,
 )
 from template_sync.status_plan import cmd_plan, cmd_status
-from template_sync.workflow_migration import (
-    _GUIDE_CLOSE,
-    _GUIDE_OPEN,
-    _guide_blocks_by_heading,
-    _implementation_guidance,
-    _migrate_task_text,
-    _rename_legacy_title,
-    _replace_guide_blocks,
-    force_migrate_workflow_tasks,
-    workflow_migration_status,
-)
 from export_template import export_template
 from review_support import configure_project_verification
 

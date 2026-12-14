@@ -211,7 +211,7 @@ def _make_prompts_dir(tmp_path):
     return d
 
 
-def _make_task_dir(tmp_path, level="full", contract="AC1", context="策略"):
+def _make_task_dir(tmp_path, level="full", contract="### 验收标准\n\n- [x] AC-0001：AC1", context="策略"):
     task_dir = tmp_path / "t0001_foo"
     task_dir.mkdir()
     (task_dir / "progress.md").write_text(
@@ -219,7 +219,7 @@ def _make_task_dir(tmp_path, level="full", contract="AC1", context="策略"):
         encoding="utf-8",
     )
     (task_dir / "task.md").write_text(
-        f"# Spec\n## 契约区\n\n{contract}\n\n## 上下文区\n\n{context}\n",
+        f"# Spec\n\n## 契约区\n\n{contract}\n\n## 上下文区\n\n{context}\n",
         encoding="utf-8",
     )
     return task_dir
@@ -365,7 +365,7 @@ def _git(repo, *args):
     )
 
 
-def _init_repo_with_task(tmp_path, monkeypatch, contract="AC1"):
+def _init_repo_with_task(tmp_path, monkeypatch, contract="### 验收标准\n\n- [x] AC-0001：AC1"):
     """真实 git 仓库：prompts 模板 + t0001_foo task（spec 已提交），返回 task_dir。"""
     _set_templates(_make_prompts_dir(tmp_path))
     task_dir = _make_task_dir(tmp_path, contract=contract)
@@ -404,20 +404,20 @@ def test_validate_diff_anchor_rejects_unknown_revision(tmp_path, monkeypatch):
 def test_drift_notice_appended_when_contract_changed(tmp_path, monkeypatch):
     task_dir = _init_repo_with_task(tmp_path, monkeypatch)
     (task_dir / "task.md").write_text(
-        "# Spec\n## 契约区\n\nAC1 改宽\n\n## 上下文区\n\n策略\n",
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：AC1 改宽\n\n## 上下文区\n\n策略\n",
         encoding="utf-8",
     )
     out = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
     for content in out.values():
         assert "契约区 drift 警告" in content
         assert "AC1 改宽" in content
-        assert "\n-AC1\n" in content  # unified diff 的删除行
+        assert "\n-- [x] AC-0001：AC1\n" in content  # unified diff 的删除行
 
 
 def test_no_drift_notice_when_only_context_changed(tmp_path, monkeypatch):
     task_dir = _init_repo_with_task(tmp_path, monkeypatch)
     (task_dir / "task.md").write_text(
-        "# Spec\n## 契约区\n\nAC1\n\n## 上下文区\n\n策略 v2\n",
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：AC1\n\n## 上下文区\n\n策略 v2\n",
         encoding="utf-8",
     )
     out = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
@@ -427,10 +427,10 @@ def test_no_drift_notice_when_only_context_changed(tmp_path, monkeypatch):
 
 def test_no_drift_notice_when_only_ac_checkbox_checked(tmp_path, monkeypatch):
     task_dir = _init_repo_with_task(
-        tmp_path, monkeypatch, contract="- [ ] AC-0001: 可独立验证行为"
+        tmp_path, monkeypatch, contract="### 验收标准\n\n- [ ] AC-0001：可独立验证行为"
     )
     (task_dir / "task.md").write_text(
-        "# Spec\n## 契约区\n\n- [x] AC-0001: 可独立验证行为\n\n## 上下文区\n\n策略\n",
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：可独立验证行为\n\n## 上下文区\n\n策略\n",
         encoding="utf-8",
     )
     out = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
@@ -484,7 +484,7 @@ def test_drift_baseline_uses_non_main_default_branch_and_rejects_body_spoofing(
         encoding="utf-8",
     )
     (task_dir / "task.md").write_text(
-        "# Spec\n## 契约区\n\n- [ ] AC-0001: 初始契约\n\n## 上下文区\n\n策略\n",
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n- [ ] AC-0001：初始契约\n\n## 上下文区\n\n策略\n",
         encoding="utf-8",
     )
     _git(tmp_path, "add", "-A")
@@ -501,7 +501,7 @@ def test_drift_baseline_uses_non_main_default_branch_and_rejects_body_spoofing(
     )
     # 契约未改（仅勾选 AC）时无 drift
     (task_dir / "task.md").write_text(
-        "# Spec\n## 契约区\n\n- [x] AC-0001: 初始契约\n\n## 上下文区\n\n策略\n",
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：初始契约\n\n## 上下文区\n\n策略\n",
         encoding="utf-8",
     )
     out = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
@@ -509,7 +509,7 @@ def test_drift_baseline_uses_non_main_default_branch_and_rejects_body_spoofing(
 
     # 实施期篡改契约文本时，相对非 main 主干基线检出 drift
     (task_dir / "task.md").write_text(
-        "# Spec\n## 契约区\n\n- [x] AC-0001: 被篡改契约\n\n## 上下文区\n\n策略\n",
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：被篡改契约\n\n## 上下文区\n\n策略\n",
         encoding="utf-8",
     )
     out_drifted = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
@@ -638,3 +638,172 @@ def test_render_rejects_template_with_absolute_path_in_output_format(
     task_dir = _make_task_dir(tmp_path)
     with pytest.raises(SystemExit, match="输出格式.*不得引用本机绝对路径占位符"):
         render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
+
+
+def test_review_freeze_gate_blocks_unchecked_ac_drift_untracked_and_bad_side_draft(tmp_path, monkeypatch):
+    """v4 派审前冻结门禁：未勾 AC、Markdown 漂移、未分类 ?? 文件、带占位旁支 draft 均阻断。"""
+    task_dir = _init_repo_with_task(tmp_path, monkeypatch, contract="### 验收标准\n\n- [ ] AC-0001：验证行为")
+    root = task_dir.parent
+
+    # 1. 未勾选 AC 阻断
+    with pytest.raises(SystemExit, match="仍有未勾选 AC"):
+        render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+
+    # 勾选 AC 但故意制造 Markdown 漂移（标题后缺空行）-> 阻断
+    (task_dir / "task.md").write_text(
+        "# Spec\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：验证行为\n\n## 上下文区\n\n策略\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match="Markdown 格式漂移"):
+        render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+
+    # 消除格式漂移
+    (task_dir / "task.md").write_text(
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：验证行为\n\n## 上下文区\n\n策略\n",
+        encoding="utf-8",
+    )
+
+    # 2. 未分类 ?? 交付文件阻断；git add -N 后放行
+    extra = root / "new_impl.py"
+    extra.write_text("X = 1\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="未分类未跟踪文件"):
+        render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+    _git(root, "add", "-N", "new_impl.py")
+
+    # 3. 旁支 draft 残留模板占位符阻断；清占位后放行
+    side_dir = root / "docs/tasks/t0009_side"
+    side_dir.mkdir(parents=True)
+    (side_dir / "task.md").write_text("# Task spec\n\n## 背景\n\n- 来源：{待填写}\n", encoding="utf-8")
+    tpl_progress = (FACTORY_ROOT / "repo/.repo_template/docs/task_template/progress.md").read_text(encoding="utf-8")
+    _, tpl_body = rrp._parse_front_matter(FACTORY_ROOT / "repo/.repo_template/docs/task_template/progress.md", repo=_repo(root))
+    (side_dir / "progress.md").write_text(
+        '---\ntid: "t0009"\nslug: "side"\ntitle: "side"\nkind: "entry"\n'
+        'created_at: "2026-01-01T00:00:00+08:00"\nstatus: "draft"\ndelivery_mode: ""\n'
+        'resolution: ""\nbranch: ""\nworktree: ""\nreview_level: ""\n'
+        'review_limit: 5\nverify_limit: 5\ndiff_anchor: ""\nspec_source_sha: ""\n'
+        'depends_on: ""\nconflicts_with: ""\nspec: ""\nnote: ""\n---\n\n' + tpl_body.lstrip("\n"),
+        encoding="utf-8",
+    )
+    import md_format
+    md_format.format_file(side_dir / "progress.md")
+    _git(root, "add", "-N", "docs/tasks/t0009_side/task.md", "docs/tasks/t0009_side/progress.md")
+    with pytest.raises(SystemExit, match="旁支草稿.*占位符"):
+        render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+
+    (side_dir / "task.md").write_text("# Task spec\n\n## 背景\n\n- 来源：t0001\n- 内容：真实跟进事项\n", encoding="utf-8")
+    out = render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+    assert out
+
+
+def test_freeze_gate_rejects_zero_or_duplicate_acs_git_diff_error_existing_side_dir_and_retired_spec(
+    tmp_path, monkeypatch,
+):
+    """#27/#38/#39/#40：0 条 AC、重复 AC、git diff 失败、改存量任务/嵌套文件、active 引用 retired spec 均拦截。"""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _set_templates(_make_prompts_dir(tmp_path))
+    _git(root, "init", "-b", "main")
+    _git(root, "config", "user.email", "test@example.com")
+    _git(root, "config", "user.name", "test")
+    (root / ".md_kx.toml").write_text('table_mode = "compact"\n', encoding="utf-8")
+
+    task_dir = root / "docs/tasks/t0001_alpha"
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.md").write_text(
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：验证行为\n\n## 上下文区\n\n策略\n",
+        encoding="utf-8",
+    )
+    (task_dir / "progress.md").write_text(
+        '---\ntid: "t0001"\nslug: "alpha"\nstatus: "todo"\nreview_level: "single"\n---\nbody\n',
+        encoding="utf-8",
+    )
+    existing_other = root / "docs/tasks/t0002_existing"
+    existing_other.mkdir(parents=True)
+    (existing_other / "task.md").write_text("# Task spec\n\n## 背景\n\n- 来源：main\n", encoding="utf-8")
+    (existing_other / "progress.md").write_text(
+        '---\ntid: "t0002"\nslug: "existing"\nstatus: "draft"\n---\nbody\n',
+        encoding="utf-8",
+    )
+    (root / "docs/specs").mkdir(parents=True)
+    (root / "docs/specs/old_spec.md").write_text(
+        "---\nslug: old_spec\nstatus: retired\n---\n\n# Old\n", encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-m", "init")
+    sha = _git(root, "rev-parse", "HEAD").stdout.strip()
+    (task_dir / "progress.md").write_text(
+        f'---\ntid: "t0001"\nslug: "alpha"\nstatus: "active"\ndiff_anchor: "{sha}"\n'
+        f'spec_source_sha: "{sha}"\nreview_level: "single"\nspec: ""\n---\nbody\n',
+        encoding="utf-8",
+    )
+
+    # #38a：0 条 AC 阻断
+    (task_dir / "task.md").write_text(
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n无 AC\n\n## 上下文区\n\n策略\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match="未定义任何合法 AC"):
+        render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+
+    # #38b：重复 AC 阻断
+    (task_dir / "task.md").write_text(
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：行为 A\n- [x] AC-0001：行为 B\n\n## 上下文区\n\n策略\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match="重复 AC"):
+        render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+
+    # 恢复合法 AC
+    (task_dir / "task.md").write_text(
+        "# Spec\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：验证行为\n\n## 上下文区\n\n策略\n",
+        encoding="utf-8",
+    )
+
+    # #40a：向基线已存在的 t0002 目录添加文件 -> 拒绝旁支豁免
+    (existing_other / "extra.md").write_text("bad\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="基线 HEAD 已存在"):
+        render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+    (existing_other / "extra.md").unlink()
+
+    # #40b：纯新增旁支目录含嵌套子目录文件 -> 拒绝
+    nested_side = root / "docs/tasks/t0010_nested"
+    (nested_side / "sub").mkdir(parents=True)
+    (nested_side / "sub/task.md").write_text("# nested\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="非草稿/嵌套/软链"):
+        render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+    import shutil
+    shutil.rmtree(nested_side)
+
+    # #27：active 任务关联 retired spec 阻断；done 任务允许（供补审）
+    (task_dir / "progress.md").write_text(
+        f'---\ntid: "t0001"\nslug: "alpha"\nstatus: "active"\ndiff_anchor: "{sha}"\n'
+        f'spec_source_sha: "{sha}"\nreview_level: "single"\nspec: "old_spec"\n---\nbody\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match="仅允许关联 active spec"):
+        render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+
+    (task_dir / "progress.md").write_text(
+        f'---\ntid: "t0001"\nslug: "alpha"\nstatus: "done"\ndiff_anchor: "{sha}"\n'
+        f'spec_source_sha: "{sha}"\nreview_level: "single"\nspec: "old_spec"\n---\nbody\n',
+        encoding="utf-8",
+    )
+    assert render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+
+    # #39：git diff 返回非零时 fail-closed
+    (task_dir / "progress.md").write_text(
+        f'---\ntid: "t0001"\nslug: "alpha"\nstatus: "active"\ndiff_anchor: "{sha}"\n'
+        f'spec_source_sha: "{sha}"\nreview_level: "single"\nspec: ""\n---\nbody\n',
+        encoding="utf-8",
+    )
+    real_git = rrp._git
+
+    def fail_diff(args_list, **kwargs):
+        if args_list[:2] == ["diff", "--name-only"]:
+            return subprocess.CompletedProcess(args_list, 128, "", "simulated git diff failure")
+        return real_git(args_list, **kwargs)
+
+    monkeypatch.setattr(rrp, "_git", fail_diff)
+    with pytest.raises(SystemExit, match="git diff HEAD -- docs/tasks 失败"):
+        render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
+

@@ -24,7 +24,6 @@ from template_sync.apply import _assert_distributable_tree, cmd_apply
 from template_sync.assets import retired_template_warnings, sync_dir, sync_file
 from template_sync.cli import _parse_decisions, main as repo_sync_main
 from template_sync.common import _detect_json_indent, _git as sync_git
-from template_sync.conventions_migration import conventions_migration_status, migrate_conventions
 from template_sync.gates import _run_tests
 from template_sync.hooks import (
     _RETIRED_MERGE_GUARD_COMMAND,
@@ -57,17 +56,6 @@ from template_sync.state import (
     write_state,
 )
 from template_sync.status_plan import cmd_plan, cmd_status
-from template_sync.workflow_migration import (
-    _GUIDE_CLOSE,
-    _GUIDE_OPEN,
-    _guide_blocks_by_heading,
-    _implementation_guidance,
-    _migrate_task_text,
-    _rename_legacy_title,
-    _replace_guide_blocks,
-    force_migrate_workflow_tasks,
-    workflow_migration_status,
-)
 from export_template import export_template
 from review_support import configure_project_verification
 
@@ -110,89 +98,6 @@ def test_init_refuses_legacy_state_and_requires_explicit_migration(env):
         cmd_init(Namespace(sync=env["sync"], source=str(env["src"])))
     assert legacy.is_file()
     assert not env["state_file"].exists()
-
-def test_migrate_legacy_state_preserves_provenance_and_prompts(env):
-    """A11：apply 内置 legacy-state 保留来源、同步记录与 prompts，并删除旧文件。"""
-    consumer = env["consumer"]
-    legacy = consumer / ".agents/skills/repo-template-sync/sync_state.json"
-    legacy.parent.mkdir(parents=True)
-    legacy.write_text(json.dumps({
-        "template_source": {"kind": "path", "value": str(env["src"])},
-        "last_synced_commit": "abc123",
-        "last_synced_at": "2026-01-01T00:00:00+08:00",
-        "user_prompts": [{"at": "2026-01-01T00:00:00+08:00", "text": "旧规则", "tags": []}],
-    }), encoding="utf-8")
-    env["state_file"].unlink()
-
-    from migration_support import exercise_migrations
-
-    # dry-run
-    assert exercise_migrations(Namespace(sync=env["sync"], kind="legacy-state", write=False)) is not None
-    assert legacy.exists()
-    assert not env["state_file"].exists()
-
-    # write
-    assert exercise_migrations(Namespace(sync=env["sync"], kind="legacy-state", write=True)) is not None
-    assert not legacy.exists()
-    data = json.loads(env["state_file"].read_text(encoding="utf-8"))
-    assert data["last_synced_commit"] == "abc123"
-    assert data["template_source"]["value"] == str(env["src"])
-    assert any(p["text"] == "旧规则" for p in data["user_prompts"])
-
-def test_migrate_legacy_state_rollback_after_write_is_byte_identical(env, monkeypatch):
-    """写入后、删除旧文件前失败：事务回滚，新旧 state 均恢复原字节。"""
-    consumer = env["consumer"]
-    legacy = consumer / ".agents/skills/repo-template-sync/sync_state.json"
-    legacy.parent.mkdir(parents=True)
-    legacy.write_text(json.dumps({
-        "template_source": {"kind": "path", "value": str(env["src"])},
-        "last_synced_commit": "abc123",
-        "last_synced_at": "2026-01-01T00:00:00+08:00",
-        "user_prompts": [{"at": "2026-01-01T00:00:00+08:00", "text": "旧规则", "tags": []}],
-    }, indent=2), encoding="utf-8")
-    state_before = env["state_file"].read_bytes()
-    legacy_before = legacy.read_bytes()
-
-    from template_sync import state as state_module
-    from migration_support import exercise_migrations
-
-    real_write = state_module.write_state
-
-    def write_then_fail(data, sync):
-        real_write(data, sync)
-        raise OSError("injected failure before legacy unlink")
-
-    monkeypatch.setattr(state_module, "write_state", write_then_fail)
-    with pytest.raises(OSError, match="injected failure"):
-        exercise_migrations(Namespace(sync=env["sync"], kind="legacy-state", write=True))
-
-    assert env["state_file"].read_bytes() == state_before
-    assert legacy.read_bytes() == legacy_before
-
-def test_migrate_legacy_state_success_readback_matches_merged_state(env):
-    """迁移成功后回读新 state 与合并预期逐字段一致，事务接受且备份保留。"""
-    consumer = env["consumer"]
-    legacy = consumer / ".agents/skills/repo-template-sync/sync_state.json"
-    legacy.parent.mkdir(parents=True)
-    prompt = {"at": "2026-01-01T00:00:00+08:00", "text": "旧规则", "tags": ["lang"]}
-    legacy.write_text(json.dumps({
-        "template_source": {"kind": "path", "value": "/legacy/source"},
-        "last_synced_commit": "abc123",
-        "last_synced_at": "2026-01-01T00:00:00+08:00",
-        "user_prompts": [prompt],
-    }, indent=2), encoding="utf-8")
-
-    from migration_support import exercise_migrations
-
-    assert exercise_migrations(Namespace(sync=env["sync"], kind="legacy-state", write=True)) is not None
-    assert not legacy.exists()
-    data = json.loads(env["state_file"].read_text(encoding="utf-8"))
-    assert data == {
-        "template_source": {"kind": "path", "value": str(env["src"])},
-        "last_synced_commit": "abc123",
-        "last_synced_at": "2026-01-01T00:00:00+08:00",
-        "user_prompts": [prompt],
-    }
 
 def test_file_transaction_refuses_orphan_backup_without_journal(env):
     """缺少 journal 的非空事务目录不得被下一次 begin 直接删除。"""

@@ -164,6 +164,7 @@ def test_issue_90_main_progression_does_not_drift_active_task_review_baseline(gi
         for name in ("code", "test", "general", "share")
     }
     wt_repo = ctx.RepoContext.for_root(wt)
+    _check_ac(wt, "t0001", "alpha")
     prompts = rrp.render_review_prompts(wt / "docs/tasks/t0001_alpha", repo=wt_repo, templates=templates)
     assert "契约区 drift 警告" not in prompts["code_review_prompt.md"]
 

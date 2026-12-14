@@ -88,14 +88,6 @@ def test_active_review_upgrade_invalidates_old_scope_and_forbids_downgrade(git_r
     assert _task_cli(w, "edit", "t0001", "--review-level", "single", "--reason", "downgrade").returncode != 0
 
 
-def test_default_goal_uses_dependency_order_even_with_reverse_conflict(git_repo):
-    _edit(git_repo, "t0001", depends_on="t0002", conflicts_with="t0002")
-    result = _task_cli(git_repo, "goal")
-    assert result.returncode == 0, result.stderr
-    queue = json.loads((state_file(git_repo, "goal_queue.json")).read_text())["queue"]
-    assert queue.index("t0002") < queue.index("t0001")
-
-
 def test_lost_ledger_import_validates_final_git_evidence_then_allows_cleanup(git_repo):
     identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
     ledger = state_file(git_repo, "ledger.jsonl")
@@ -132,17 +124,6 @@ def test_active_missing_ledger_is_not_mistaken_for_start_without_reservation(git
     assert json.loads(state.stdout)["phase"] == "runtime_missing"
     with pytest.raises(task_ctx.TaskDataError, match="ledger 缺失|无法读取"):
         _reserve(git_repo, "t0001")
-
-
-def test_goal_reports_execution_complete_separately_from_delivery(git_repo):
-    assert _task_cli(git_repo, "goal", "t0001").returncode == 0
-    identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
-    _cleanup(git_repo, "t0001", identity)
-    result = _task_cli(git_repo, "goal", "--check")
-    assert result.returncode == 0, result.stderr
-    assert "GOAL_QUEUE_COMPLETE" in result.stdout
-    assert "execution_complete=true integrated=0/1" in result.stdout
-    assert "awaiting_merge=1 tids=t0001" in result.stdout
 
 
 def test_unconfigured_business_verification_blocks_execution_but_not_creation(git_repo):
@@ -345,22 +326,29 @@ def test_registry_has_complete_roles_and_real_composition_edges():
     assert result.returncode == 0, result.stderr
 
 
-def test_finish_requires_spec_index_update_or_explicit_exemption(git_repo):
+def test_finish_validates_declared_spec_ref(git_repo):
+    from repo_task.documents import parse_front_matter, write_front_matter
+
     begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "owner-a")
     assert begun.returncode == 0, begun.stderr
     w = _worktree(git_repo, "t0001")
-    task = w / "docs/tasks/t0001_alpha/progress.md"
-    task.write_text("\n".join(line for line in task.read_text().splitlines()
-                              if not line.startswith("- specs_index: not_applicable:")) + "\n")
+    # edit 阶段本身即拒绝不存在的 spec
+    assert _task_cli(w, "edit", "t0001", "--spec", "feature").returncode != 0
+    # 即使绕过 edit 直接写入无效 spec，finish 仍须强校验阻断
+    prog = w / "docs/tasks/t0001_alpha/progress.md"
+    fm, body = parse_front_matter(prog)
+    fm["spec"] = "feature"
+    write_front_matter(prog, fm, body)
     message = prepare_finish(w, "t0001", "alpha")
     result = finish_cli(w, "t0001", "owner-a", message)
-    assert result.returncode != 0 and "active spec" in result.stderr
+    assert result.returncode != 0 and "feature" in (result.stdout + result.stderr)
     assert not (w / "docs/archive/tasks/t0001_alpha").exists()
 
     def add_spec(root):
-        (root / "docs/specs").mkdir()
+        (root / "docs/specs").mkdir(exist_ok=True)
         (root / "docs/specs/feature.md").write_text(
-            "---\nslug: feature\nstatus: active\ntasks: [t0001]\n---\n\n# feature\n"
+            "---\nslug: feature\nstatus: active\n---\n\n# feature\n",
+            encoding="utf-8",
         )
 
     message = prepare_finish(w, "t0001", "alpha", mutate=add_spec)
@@ -408,8 +396,8 @@ def test_actual_product_export_is_clean_and_passes_contract(tmp_path, configured
         configure_project_verification(target)
         assert not (target / ".repo_template/sync_state.json").exists()
     assert not (target / ".env").exists()
-    for host in (".claude/skills", ".agents/skills"):
-        assert all(path.is_symlink() and path.exists() for path in (target / host).iterdir())
+    assert not (target / ".claude").exists()
+    assert all(path.is_symlink() and path.exists() for path in (target / ".agents/skills").iterdir())
     target_status = opencode_commands_status(sync=ctx.SyncContext.for_consumer(target))
     assert target_status and all(item["state"] == "same" for item in target_status)
     result = subprocess.run([sys.executable, "-m", "pytest", ".repo_template/tests", "-q", "-m", "contract"],

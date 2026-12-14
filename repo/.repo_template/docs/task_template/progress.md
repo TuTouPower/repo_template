@@ -16,6 +16,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: ""
 ---
 
@@ -49,8 +50,8 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 - task：[`task.md`](task.md)
 - 结果：全部满足 / 未满足
-- 测试：待执行时填写
-- 黑盒：待执行时填写
+- 测试：待执行时填写（靶向单测与关联静态检查命令及结果）
+- 黑盒：待执行时填写（真实运行载体 + 端到端操作步骤 + 观测结果 + 实景证据目录；纯文档写「无运行时变更（纯文档）」）
 - review：待执行时填写
 - AC 判定：见 `task.md` 行内打勾
 
@@ -60,4 +61,4 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 ### 长期文档闭环
 
-在 active spec 的 front matter `tasks` 清单中登记当前 tid（`task.py specs --json`）；无长期 spec 变更时写 `- specs_index: not_applicable: 具体原因`。正式 spike 须有 report、现存 finding、采纳结论、后续 tid 或无需后续理由；finish 会检查这些引用。
+涉及长期需求规格时，在 front matter `spec` 字段填写对应 active spec 的 `<slug>`（多个以逗号分隔，见 `task.py specs --json`）并按需更新对应 spec 正文；不触及长期规格的修复或重构留空 `spec: ""` 即可。正式 spike 须有 report、现存 finding、采纳结论、后续 tid 或无需后续理由；finish 会检查这些引用。

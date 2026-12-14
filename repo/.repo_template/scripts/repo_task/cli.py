@@ -11,7 +11,6 @@ from .control import (
     cmd_run_close,
     cmd_view,
 )
-from .goal import cmd_goal
 from .integration import cmd_integrate
 from .lifecycle import (
     cmd_add,
@@ -22,6 +21,7 @@ from .lifecycle import (
     cmd_park,
     cmd_preflight,
     cmd_promote,
+    cmd_rebase,
     cmd_revive,
     cmd_rewind,
     cmd_show,
@@ -57,20 +57,25 @@ def main():
     add.add_argument("--draft", action="store_true", help="创建 draft 轻量草稿（仅写 ## 背景）")
     add.add_argument("--kind", choices=ctx.TASK_KINDS, default=ctx.DEFAULT_TASK_KIND,
                      help="task 类型：entry（需求/待办）或 bug（缺陷根因）")
+    add.add_argument("--spec", default="", help="可选关联的 active spec slug（多个用逗号分隔）")
     add.add_argument("--note", default="")
     add.add_argument("--review-level", choices=ctx.REVIEW_LEVELS, default=None,
                      help="仅 todo 使用；默认 full，--draft 时不得传")
     add.set_defaults(func=cmd_add)
 
-    edit = sub.add_parser("edit", help="修改 task 元数据、调度边，或 active 执行期单调升级/调增上限")
-    edit.add_argument("tid")
+    edit = sub.add_parser(
+        "edit",
+        help="修改 task 元数据、调度边，或调增轮次上限/升级 review_level（多 tid 批量仅支持主仓 todo；active 仅支持自身 worktree 单任务）",
+    )
+    edit.add_argument("tids", nargs="+", help="单个 tid，或仅调增主仓 todo 的 review/verify 上限时传多个 tid")
     edit.add_argument("--title")
+    edit.add_argument("--spec", help="设置关联的 active spec slug（多个用逗号分隔；传空串清空）")
     edit.add_argument("--note")
     edit.add_argument("--note-append")
     edit.add_argument("--review-level", choices=ctx.REVIEW_LEVELS)
-    edit.add_argument("--review-limit", type=int, help="active 自身 worktree 内调增 review 轮次上限（须 > 当前值且配 --reason）")
-    edit.add_argument("--verify-limit", type=int, help="active 自身 worktree 内调增 verify 轮次上限（须 > 当前值且配 --reason）")
-    edit.add_argument("--reason", help="active 状态调增上限或升级 review_level 时必填")
+    edit.add_argument("--review-limit", type=int, help="调增 review 轮次上限（须 > 当前值且配 --reason；主仓 todo 支持多 tid 批量，active 仅自身 worktree 单任务）")
+    edit.add_argument("--verify-limit", type=int, help="调增 verify 轮次上限（须 > 当前值且配 --reason；主仓 todo 支持多 tid 批量，active 仅自身 worktree 单任务）")
+    edit.add_argument("--reason", help="调增上限或 active 升级 review_level 时必填")
     edit.add_argument("--depends-on")
     edit.add_argument("--depends-append")
     edit.add_argument("--depends-remove")
@@ -111,7 +116,7 @@ def main():
     rewind.add_argument("--reason", required=True)
     rewind.set_defaults(func=cmd_rewind)
 
-    # 2. 执行、门禁与合并（6 个）
+    # 2. 执行、门禁与合并（7 个）
     preflight = sub.add_parser("preflight", help="开干前门禁（只检查 todo / active）")
     preflight.add_argument("tid")
     preflight.add_argument("--allow-todo", action="store_true")
@@ -129,10 +134,19 @@ def main():
     run_begin.add_argument("--owner-id", required=True, help="当前会话唯一标识，写入 ledger claim")
     run_begin.add_argument(
         "--session-id",
-        help="可选宿主真实 session ID（未传时自动读取宿主环境变量或宿主 PID 映射）；启用状态行绑定",
+        help="可选宿主真实 session ID（未传时自动读取宿主环境变量）；启用状态行绑定",
     )
     run_begin.add_argument("--base", help="可选上一已完成 task 分支")
     run_begin.set_defaults(func=cmd_run_begin)
+
+    rebase = sub.add_parser(
+        "rebase",
+        help="活跃 worktree 原生重定基：安全前移至目标基线并原子更新 diff_anchor",
+    )
+    rebase.add_argument("tid")
+    rebase.add_argument("--onto", help="目标基线 ref/SHA（默认主仓默认分支最新 HEAD）")
+    rebase.add_argument("--owner-id", required=True, help="当前会话执行权，须与 ledger claim 一致")
+    rebase.set_defaults(func=cmd_rebase)
 
     review_status = sub.add_parser(
         "review-status",
@@ -159,7 +173,7 @@ def main():
     run_close.add_argument("--owner-id", required=True, help="须与 ledger claim 一致")
     run_close.add_argument(
         "--session-id",
-        help="可选宿主真实 session ID（未传时自动读取宿主环境变量或宿主 PID 映射）；解除该会话状态行绑定",
+        help="可选宿主真实 session ID（未传时自动读取宿主环境变量）；解除该会话状态行绑定",
     )
     run_close.add_argument("--result", required=True, choices=("done", "blocked", "failed"))
     run_close.add_argument("--class", dest="fail_class", choices=ctx.LEDGER_FAIL_CLASSES,
@@ -170,11 +184,22 @@ def main():
     integrate = sub.add_parser("integrate", help="合并单体分支或线性 task 链尾；无 tid 只列候选")
     integrate.add_argument("tid", nargs="?")
     _add_identity(integrate)
+    integrate.add_argument(
+        "--verify",
+        action="store_true",
+        help="在 pending merge 状态下执行 testing.md 的 full_gate_cmd 并写入绑定当前 staged tree 的验证凭证",
+    )
     integrate.add_argument("--continue", dest="continue_merge", action="store_true")
+    integrate.add_argument(
+        "--skip-gate",
+        action="store_true",
+        help="仅配合 --continue 与 --reason：用户明确批准跳过本次 full_gate_cmd 时使用",
+    )
+    integrate.add_argument("--reason", help="配合 --skip-gate 填写跳过全量回归门禁的明确理由")
     integrate.add_argument("--keep-branch", action="store_true", help="仅在 --continue 收尾或幂等重入时保留已合入分支")
     integrate.set_defaults(func=cmd_integrate)
 
-    # 3. 只读查询、规划与看板（6 个）
+    # 3. 只读查询、规划与视图（5 个）
     listing = sub.add_parser("list", help="列出 task（默认返回有效状态；支持重复 --status）")
     listing.add_argument("--status", action="append", choices=ctx.LIST_STATUSES,
                          help="按状态过滤（可重复指定）")
@@ -217,46 +242,10 @@ def main():
     plan.add_argument("--json", action="store_true", help="JSON 输出")
     plan.set_defaults(func=cmd_plan)
 
-    view = sub.add_parser("view", help="task 调度全景与草稿/暂搁/归档视图")
-    view.add_argument("--serve", action="store_true", help="启动本地只读看板服务并打开浏览器")
-    view.add_argument("--host", default="127.0.0.1")
-    view.add_argument("--port", type=int, default=0)
-    view.add_argument("--allow-non-loopback", action="store_true",
-                      help="允许绑定非 loopback 主机（默认拒绝，防暴露 task 文档）")
+    view = sub.add_parser("view", help="task 调度全景与六态分箱终端视图")
     view.set_defaults(func=cmd_view)
 
-    goal = sub.add_parser(
-        "goal",
-        help="查看/冻结 goal 模式队列，或 --check 只读判定队列终态 marker",
-    )
-    goal.add_argument(
-        "tids",
-        nargs="*",
-        help="显式队列（严格按输入顺序）；与 --reset / --clear / --check 互斥",
-    )
-    goal.add_argument(
-        "--reset",
-        action="store_true",
-        help="按依赖拓扑重建 todo ∪ active 默认队列并覆盖已有快照（与显式 tid / --clear / --check 互斥）",
-    )
-    goal.add_argument(
-        "--clear",
-        action="store_true",
-        help="清除当前队列快照（不重建默认队列；与 --reset / 显式 tid / --check 互斥）",
-    )
-    goal.add_argument(
-        "--yes",
-        action="store_true",
-        help="显式 tid 覆盖已有快照且顺序不一致时跳过确认（--reset 本身已免确认）",
-    )
-    goal.add_argument(
-        "--check",
-        action="store_true",
-        help="只读判定已冻结 goal 队列终态（GOAL_QUEUE_COMPLETE / INCOMPLETE / STOPPED）",
-    )
-    goal.set_defaults(func=cmd_goal)
-
-    specs = sub.add_parser("specs", help="列出长期 spec 清单（默认仅 active）")
+    specs = sub.add_parser("specs", help="列出长期 spec 清单（默认仅 active；动态聚合关联 task）")
     specs.add_argument("--all", action="store_true", help="包含 retired")
     specs.add_argument("--json", action="store_true", help="JSON 输出")
     specs.set_defaults(func=cmd_specs_list)

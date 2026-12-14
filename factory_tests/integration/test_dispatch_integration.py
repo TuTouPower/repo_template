@@ -821,8 +821,6 @@ def test_run_begin_binds_and_run_close_done_unbinds_statusline(git_repo):
     [
         "ANTIGRAVITY_CONVERSATION_ID",
         "OPENCODE_SESSION_ID",
-        "CLAUDE_CODE_SESSION_ID",
-        "KIMI_SESSION_ID",
     ],
 )
 def test_run_begin_and_close_auto_bind_from_host_env(git_repo, tmp_path, env_key):
@@ -830,14 +828,11 @@ def test_run_begin_and_close_auto_bind_from_host_env(git_repo, tmp_path, env_key
     from test_run_commands import OWNER
     from task_flow_support import finish_cli, prepare_finish
 
-    empty_kimi_dir = tmp_path / "empty_kimi_sessions"
-    empty_kimi_dir.mkdir()
     env = {
         key: value
         for key, value in os.environ.items()
         if key not in control._HOST_SESSION_ENV_KEYS
     }
-    env["KIMI_HOST_SESSIONS_DIR"] = str(empty_kimi_dir)
     session = f"env-session-{env_key.lower()}"
     env[env_key] = session
 
@@ -864,61 +859,6 @@ def test_run_begin_and_close_auto_bind_from_host_env(git_repo, tmp_path, env_key
     message = prepare_finish(worktree, "t0001", "alpha")
     assert finish_cli(worktree, "t0001", OWNER, message).returncode == 0
     closed = run_cli("run-close", "t0001", "--owner-id", OWNER, "--result", "done")
-    assert closed.returncode == 0, closed.stderr
-    last = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
-    assert last["session"] == session and last["worktree"] == ""
-
-
-def test_run_begin_and_close_auto_bind_from_kimi_pid_map(git_repo, tmp_path):
-    """未传 --session-id 且无宿主环境变量时，沿祖先 PID 读取 Kimi 会话映射并完成绑定与解绑。"""
-    from test_run_commands import OWNER
-    from task_flow_support import finish_cli, prepare_finish
-
-    host_pid = os.getpid()
-    ps_info = control._ps_ppid_and_stamp(host_pid)
-    assert ps_info is not None
-    _, host_stamp = ps_info
-
-    kimi_dir = tmp_path / "kimi_sessions"
-    kimi_dir.mkdir()
-    session = "session_kimi_pid_test"
-    (kimi_dir / f"{host_pid}_{host_stamp}.json").write_text(
-        json.dumps({"pid": host_pid, "stamp": host_stamp, "session_id": session}),
-        encoding="utf-8",
-    )
-
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in control._HOST_SESSION_ENV_KEYS
-    }
-    env["KIMI_HOST_SESSIONS_DIR"] = str(kimi_dir)
-    task_script = str(git_repo / ".repo_template" / "scripts" / "task.py")
-
-    def run_via_shell(*args):
-        cmd = " ".join([shlex.quote(sys.executable), shlex.quote(task_script), *(shlex.quote(a) for a in args)])
-        return subprocess.run(
-            ["sh", "-c", f"{cmd}; rc=$?; exit $rc"],
-            cwd=git_repo,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
-            timeout=120,
-        )
-
-    begun = run_via_shell("run-begin", "t0001", "--owner-id", OWNER)
-    assert begun.returncode == 0, begun.stderr
-    mapping = state_file(git_repo, "statusline_workdir.jsonl")
-    record = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
-    assert record["session"] == session and record["tid"] == "t0001"
-    assert record["worktree"] == str(_worktree(git_repo, "t0001").resolve())
-
-    worktree = _worktree(git_repo, "t0001")
-    message = prepare_finish(worktree, "t0001", "alpha")
-    assert finish_cli(worktree, "t0001", OWNER, message).returncode == 0
-    closed = run_via_shell("run-close", "t0001", "--owner-id", OWNER, "--result", "done")
     assert closed.returncode == 0, closed.stderr
     last = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
     assert last["session"] == session and last["worktree"] == ""
@@ -1089,12 +1029,3 @@ def test_chain_locked_uses_shared_file_lock(tmp_path, monkeypatch):
     assert my_action(21, repo=ctx.RepoContext.for_root(tmp_path)) == 42
     assert len(lock_calls) == 1
     assert lock_calls[0] == tmp_path / "integrate.lock"
-
-
-def test_session_discovery_failure_degrades_without_masking(monkeypatch, capsys):
-    """宿主会话目录不可展开时返回空串并诊断，不得抛异常掩盖已完成的写入。"""
-    for key in control._HOST_SESSION_ENV_KEYS:
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("KIMI_HOST_SESSIONS_DIR", "~definitely_missing_user/sessions")
-    assert control._resolve_session_id(None) == ""
-    assert "宿主会话发现失败" in capsys.readouterr().err

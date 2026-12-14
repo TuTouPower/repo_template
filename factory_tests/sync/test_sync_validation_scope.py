@@ -44,16 +44,15 @@ def _set_business_policy(consumer, state):
     if state == "unconfigured":
         text = text.replace("project_configured", "template_default")
     elif state == "malformed":
-        start = text.index("## test_cmd")
-        end = text.index("## blackbox_verify", start)
-        text = text[:start] + "## test_cmd\n\npytest -q\n\n" + text[end:]
+        start = text.index("## full_gate_cmd")
+        end = text.index("## live_verify_guide", start)
+        text = text[:start] + "## full_gate_cmd\n\npytest -q\n\n" + text[end:]
     else:
         assert state == "failing_commands"
-        for name in ("doctor_cmd", "test_cmd", "blackbox_verify"):
-            text = text.replace(
-                f"## {name}\n\n无",
-                f"## {name}\n\n```bash\necho {name} >> business_gate_ran\nexit 7\n```",
-            )
+        text = text.replace(
+            "## full_gate_cmd\n\n无",
+            "## full_gate_cmd\n\n```bash\necho full_gate_cmd >> business_gate_ran\nexit 7\n```",
+        )
     policy.write_text(text, encoding="utf-8")
     return policy.read_bytes()
 
@@ -150,7 +149,7 @@ def test_accept_revalidates_policy_without_managed_asset_changes(env, policy_sta
     _set_business_policy(consumer, policy_state)
     assert _transaction(consumer).current_fingerprint(data) == data["after"]
 
-    with pytest.raises(ctx.SyncError, match="缺 docs/blueprint/testing.md|项目验证策略尚未确认|test_cmd 必须有"):
+    with pytest.raises(ctx.SyncError, match="缺 docs/blueprint/testing.md|项目验证策略尚未确认|full_gate_cmd 必须包含"):
         cmd_transaction(Namespace(sync=env["sync"], action="accept"))
 
     runs = consumer / "contract_gate_runs"

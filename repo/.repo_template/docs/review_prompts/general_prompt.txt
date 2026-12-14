@@ -21,7 +21,7 @@ spec 正文已随本 prompt 注入（见「spec 契约区」「spec 上下文区
 - **性能与资源**：循环内查库（N+1）、缺索引/分页、同步 IO 阻塞 async、缺 timeout、可并行却串行、缺缓存或大包整体 import
 - **架构与可维护性（启发式）**：薄包装/转发型 helper、逻辑错层、隐藏耦合/循环依赖、同形逻辑散落、死代码/未用导出；量化仍以 code prompt 的文件过大与复杂度阈值为准
 - **健壮性与可观测**：空 catch/泛 catch/吞错、缺重试/超时/幂等、失败未回滚、日志缺上下文或含敏感信息
-- **测试可信与覆盖**：断言是否触达可观察行为而非 mock/内部状态；AC 是否每条有测试；危险模式（恒真断言、删 expect、`.skip`、mock 误用等）最低 important
+- **测试可信与端到端实景黑盒核查（必查）**：断言是否触达可观察行为而非 mock/内部状态；AC 是否每条有测试；危险模式（恒真断言、删 expect、`.skip`、mock 误用等）最低 important；核查 `{task_dir}/progress.md` 的 `- 黑盒：` 与 `.scratch/e2e_{tid}/` 实测证据，凡触及运行时代码/UI/CLI 却拿 jsdom/mock 单测冒充端到端黑盒或证据缺失失真的，判 blocking finding 且对应 AC 标 `TICK-VOID`（纯文档除外）
 - **文档/配置一致性**：与代码改动是否一致；过期描述/JSDoc；破坏性变更是否标注；半实现或异常规模变更提示拆分
 
 ## Review Process

@@ -157,10 +157,6 @@ class RepoContext:
         return self.state_dir / "tasks_audit.log"
 
     @property
-    def goal_path(self) -> Path:
-        return self.state_dir / "goal_queue.json"
-
-    @property
     def statusline_path(self) -> Path:
         return self.state_dir / "statusline_workdir.jsonl"
 
@@ -319,7 +315,7 @@ FRONT_MATTER_KEYS = (
     "tid", "slug", "title", "kind", "created_at", "created_at_source", "status",
     "delivery_mode", "resolution", "branch", "worktree",
     "review_level", "review_limit", "verify_limit", "diff_anchor", "spec_source_sha",
-    "depends_on", "conflicts_with", "note",
+    "depends_on", "conflicts_with", "spec", "note",
 )
 
 

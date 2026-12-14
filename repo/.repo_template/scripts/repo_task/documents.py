@@ -207,12 +207,13 @@ def write_front_matter(path: Path, fm: dict, body: str) -> None:
     atomic_write_text(path, text)
 
 def write_front_matter_many(files: list[tuple[Path, dict, str]]) -> None:
-    """批量写 front matter：先全部写唯一 .tmp，再逐个 os.replace（调用方保证 owner 最后）。
+    """批量写 front matter：先全部写唯一 .tmp，再逐个 os.replace；任一步失败回滚已替换文件。
 
     单个 write_front_matter 已原子，但多个文件顺序写中途崩溃仍可能只更新一部分；
-    两阶段把 conflict 关系清理等批量写的「部分更新」窗口缩到 replace 循环（RT-008）。
+    本函数在替换前快照原文件内容与权限，若中途发生异常则尽力回滚已替换文件并清理所有 .tmp（RT-008）。
     """
-    staged: list[tuple[Path, Path, int | None]] = []
+    staged: list[tuple[Path, Path, int | None, bytes | None]] = []
+    replaced: list[tuple[Path, bytes | None, int | None]] = []
 
     for path, _fm, _body in files:
         _reject_symlink_write_target(Path(path), caller="write_front_matter_many")
@@ -222,24 +223,42 @@ def write_front_matter_many(files: list[tuple[Path, dict, str]]) -> None:
             path = Path(path)
             path.parent.mkdir(parents=True, exist_ok=True)
             existing_mode = (path.stat().st_mode & 0o7777) if path.exists() else None
+            original_bytes = path.read_bytes() if path.exists() else None
             temporary_file, temporary = _create_temporary_file(path, encoding="utf-8")
             # 在写入前登记清理对象，防止写入/fsync 异常导致临时文件残留（P3）
-            staged.append((path, temporary, existing_mode))
+            staged.append((path, temporary, existing_mode, original_bytes))
             with temporary_file:
                 temporary_file.write(dump_front_matter(fm) + "\n" + body)
                 temporary_file.flush()
                 os.fsync(temporary_file.fileno())
-        for path, temporary, existing_mode in staged:
+        for path, temporary, existing_mode, original_bytes in staged:
             if existing_mode is not None:
                 try:
                     os.chmod(temporary, existing_mode)
                 except OSError:
                     pass
             os.replace(temporary, path)
+            replaced.append((path, original_bytes, existing_mode))
     except BaseException:
-        for _, temporary, _ in staged:
+        for _, temporary, _, _ in staged:
             try:
                 temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+        for path, original_bytes, existing_mode in reversed(replaced):
+            try:
+                if original_bytes is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    temp_file, temp_path = _create_temporary_file(path, encoding="utf-8")
+                    temp_file.close()
+                    temp_path.write_bytes(original_bytes)
+                    if existing_mode is not None:
+                        try:
+                            os.chmod(temp_path, existing_mode)
+                        except OSError:
+                            pass
+                    os.replace(temp_path, path)
             except OSError:
                 pass
         raise
@@ -830,35 +849,6 @@ def validate_task_documents(
                 "task.md 残留模板占位编号 0000："
                 + "、".join(sorted(set(id_placeholders))[:3])
             )
-
-    if creation:
-        from .specs import SpecError, load_spec
-
-        linked = None
-        for line in _visible_markdown_lines(spec_text):
-            stripped = line.strip()
-            if stripped.startswith("- "):
-                stripped = stripped[2:]
-            if stripped.startswith("关联 spec："):
-                linked = stripped.split("：", 1)[1].strip()
-                break
-        if linked is None:
-            problems.append("task.md 缺“关联 spec：”行；无关联写“无”")
-        elif linked != "无":
-            candidate = Path(linked)
-            if candidate.is_absolute() or ".." in candidate.parts or candidate.parts[:2] != ("docs", "specs"):
-                problems.append(f"关联 spec 路径必须在 docs/specs/ 下：{linked!r}")
-            elif not (repo.root / candidate).resolve().is_relative_to(
-                (repo.root / "docs" / "specs").resolve()
-            ):
-                problems.append(f"关联 spec 越出仓库边界或 docs/specs/（软链逸出）：{linked!r}")
-            elif not (repo.root / candidate).is_file():
-                problems.append(f"关联 spec 不存在：{linked}")
-            else:
-                try:
-                    load_spec(repo.root / candidate, root=repo.root)
-                except SpecError as error:
-                    problems.append(f"关联 spec 非法：{error}")
 
     contract_problems, contract_warnings = unverified_contract_gate(
         spec_text,

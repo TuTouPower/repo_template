@@ -47,9 +47,8 @@ def _check_required_entries(sync: ctx.SyncContext) -> list[str]:
         problem = _hook_entry_issue(hooks_dir / name)
         if problem:
             issues.append(f".repo_template/hooks/{name} {problem}" + _ENTRY_REPAIR_HINT)
-    for host_rel in (".agents/skills", ".claude/skills"):
-        if not (sync.consumer / host_rel).is_dir():
-            issues.append(f"缺 {host_rel}；运行 repo_sync.py link-skills")
+    if not (sync.consumer / ".agents/skills").is_dir():
+        issues.append("缺 .agents/skills；运行 repo_sync.py link-skills")
     for item in symlink_status(sync):
         if item["state"] == "ok":
             continue
@@ -157,8 +156,5 @@ def run_healthcheck(sync: ctx.SyncContext) -> list[str]:
         load_policy(sync.consumer)
     except (ValidationError, OSError, ValueError) as error:
         issues.append(f"验证策略不可用：{error}")
-    template = sync.consumer / ".repo_template/docs/task_template/task.md"
-    if template.is_file() and "{spec 路径" not in template.read_text(encoding="utf-8"):
-        issues.append("task 模板缺“关联 spec”行")
     issues.extend(_check_managed_markdown(sync.consumer))
     return issues

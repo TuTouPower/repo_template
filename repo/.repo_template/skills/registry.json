@@ -29,10 +29,6 @@
       "role": "public",
       "model_invocable": true
     },
-    "task-preflight": {
-      "role": "public",
-      "model_invocable": true
-    },
     "task-todo-create": {
       "role": "public",
       "model_invocable": true

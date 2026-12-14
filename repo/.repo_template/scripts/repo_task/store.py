@@ -254,6 +254,16 @@ def task_record(fm: dict, *, directory: str, source: str) -> dict:
                     f"{source}: status=dropped 时 review_level 非法（{review_level!r}）"
                 )
             require_derived_worktree(worktree, allow_empty=True)
+    spec_raw = str(fm.get("spec", "") or "").strip()
+    if spec_raw:
+        spec_tokens = [token.strip() for token in spec_raw.split(",") if token.strip()]
+        if len(spec_tokens) != len(set(spec_tokens)):
+            raise ctx.TaskDataError(f"{source}: spec 存在重复 slug（{spec_raw!r}）")
+        for slug_token in spec_tokens:
+            if not ctx.SLUG_RE.fullmatch(slug_token):
+                raise ctx.TaskDataError(
+                    f"{source}: spec slug 非法（须匹配 {ctx.SLUG_RE.pattern}，收到 {slug_token!r}）"
+                )
     record = {k: fm.get(k, "") for k in ctx.FRONT_MATTER_KEYS}
     record["dir"] = directory
     return record

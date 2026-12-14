@@ -384,20 +384,23 @@ def test_main_rejects_missing_task_directory(tmp_path, monkeypatch, capsys):
     assert "task directory does not exist" in capsys.readouterr().err
 
 
-def test_main_requires_explicit_root_when_repository_root_not_found(tmp_path, monkeypatch, capsys):
-    """找不到 docs/tasks 祖先时不得退回 CWD；报错并提示 --root。"""
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    monkeypatch.chdir(outside)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["task.py", "--task-dir", "docs/tasks/missing"],
-    )
-    with pytest.raises(SystemExit) as exc:
-        crs.main()
-    assert exc.value.code == 1
-    assert "--root" in capsys.readouterr().err
+def test_main_requires_explicit_root_when_repository_root_not_found(monkeypatch, capsys):
+    """找不到 docs/tasks 祖先时不得退回 CWD；使用系统临时目录避免受调用方仓内 --basetemp 干扰。"""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="repo_template_outside_") as raw_dir:
+        outside = Path(raw_dir) / "outside"
+        outside.mkdir()
+        monkeypatch.chdir(outside)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["task.py", "--task-dir", "docs/tasks/missing"],
+        )
+        with pytest.raises(SystemExit) as exc:
+            crs.main()
+        assert exc.value.code == 1
+        assert "--root" in capsys.readouterr().err
 
 
 def test_main_explicit_root_resolves_relative_task_dir(tmp_path, monkeypatch, capsys):

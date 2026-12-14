@@ -1,12 +1,14 @@
 """Task worktree creation, cleanup, and exact-identity integration."""
 
 import functools
+import hashlib
 import json
 import logging
 import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -523,6 +525,58 @@ def _require_handoff_base_merged(
         )
 
 
+def _preserve_worktree_e2e_evidence(
+    worktree_path: Path, tid: str, attempt: int, *, repo: ctx.RepoContext,
+) -> str | None:
+    """worktree 删除前，将 `.scratch/e2e_{tid}/` 安全归档到主仓 `.scratch/e2e_{tid}/attempt_{attempt}/`。"""
+    wt_scratch = worktree_path / ".scratch"
+    if wt_scratch.is_symlink():
+        raise ctx.TaskDataError(
+            f"拒绝清理 worktree：{worktree_path.name}/.scratch 为符号链接，请先核对 E2E 证据"
+        )
+    e2e_src = wt_scratch / f"e2e_{tid}"
+    if not e2e_src.exists() and not e2e_src.is_symlink():
+        return None
+    if e2e_src.is_symlink() or not e2e_src.is_dir():
+        raise ctx.TaskDataError(
+            f"拒绝清理 worktree：{worktree_path.name}/.scratch/e2e_{tid} 不是常规目录（可能为符号链接）"
+        )
+    expected_files: list[tuple[Path, int]] = []
+    for entry in e2e_src.rglob("*"):
+        if entry.is_symlink():
+            raise ctx.TaskDataError(
+                f"拒绝清理 worktree：E2E 证据目录含符号链接 {entry.relative_to(worktree_path)}"
+            )
+        if entry.is_file():
+            expected_files.append((entry.relative_to(e2e_src), entry.stat().st_size))
+    primary_scratch = repo.primary_root / ".scratch"
+    if primary_scratch.is_symlink():
+        raise ctx.TaskDataError("主仓 .scratch 为符号链接，无法安全归档 E2E 证据")
+    dest_root = primary_scratch / f"e2e_{tid}"
+    if dest_root.is_symlink():
+        raise ctx.TaskDataError(f"主仓 .scratch/e2e_{tid} 为符号链接，无法安全归档 E2E 证据")
+    dest_root.mkdir(parents=True, exist_ok=True)
+    dest_dir = dest_root / f"attempt_{attempt}"
+    tmp_dir = dest_root / f".attempt_{attempt}.tmp.{os.getpid()}"
+    if tmp_dir.exists() or tmp_dir.is_symlink():
+        shutil.rmtree(tmp_dir)
+    try:
+        shutil.copytree(e2e_src, tmp_dir, symlinks=False)
+        for rel_file, size in expected_files:
+            copied = tmp_dir / rel_file
+            if not copied.is_file() or copied.stat().st_size != size:
+                raise ctx.TaskDataError(f"E2E 证据归档完整性校验失败：{rel_file}")
+        if dest_dir.exists() or dest_dir.is_symlink():
+            if dest_dir.is_symlink():
+                raise ctx.TaskDataError(f"主仓目标路径为符号链接：{dest_dir}")
+            shutil.rmtree(dest_dir)
+        tmp_dir.rename(dest_dir)
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    return f".scratch/e2e_{tid}/attempt_{attempt}"
+
+
 def _cleanup_worktree(
     tid: str, attempt: int, execution_id: str, *, repo: ctx.RepoContext,
 ) -> str:
@@ -551,12 +605,17 @@ def _cleanup_worktree(
         sys.exit(
             f"{rel} 有 {len(dirty)} 项未提交改动：{', '.join(dirty[:5])}；先完成 task commit"
         )
+    try:
+        archived_e2e = _preserve_worktree_e2e_evidence(path, tid, attempt, repo=repo)
+    except (ctx.TaskDataError, OSError) as error:
+        sys.exit(f"归档 E2E 证据失败，已保留 worktree {rel}：{error}")
     unlink_managed_links(path, repo=repo)
     result = _git(["worktree", "remove", str(path)], repo=repo)
     if result.returncode != 0:
         sys.exit(f"git worktree remove 失败：{result.stderr.strip()}")
     _git(["worktree", "prune"], repo=repo)
-    return f"worktree 已移除：{rel}；分支 {branch!r} 保留"
+    suffix = f"；E2E 证据已归档至 {archived_e2e}" if archived_e2e else ""
+    return f"worktree 已移除：{rel}；分支 {branch!r} 保留{suffix}"
 
 
 def _merge_in_progress(*, repo: ctx.RepoContext) -> bool:
@@ -771,6 +830,117 @@ def _merge_head(*, repo: ctx.RepoContext) -> str:
     return result.stdout.strip()
 
 
+def _integrate_gate_receipt_path(repo: ctx.RepoContext) -> Path:
+    return _integration_lock_path(repo).parent / "integrate_gate.json"
+
+
+def _cmd_sha(cmd_text: str) -> str:
+    return hashlib.sha256(cmd_text.encode("utf-8")).hexdigest()
+
+
+def _verify_integrate_gate(tid: str, expected_head: str, *, repo: ctx.RepoContext) -> None:
+    """在 pending merge 状态下运行 full_gate_cmd，并将凭证绑定到当前 staged tree 与命令哈希。"""
+    from .documents import atomic_write_text
+    from .validation import ValidationError, load_policy
+
+    if not _merge_in_progress(repo=repo):
+        raise ctx.TaskDataError("当前无 pending merge；先执行 `task.py integrate <tid>` 准备合并")
+    conflicts = _conflicted_paths(repo=repo)
+    if conflicts:
+        raise ctx.TaskDataError(f"仍有未解决冲突：{', '.join(conflicts[:5])}；先解决并 git add")
+    if _merge_head(repo=repo) != expected_head:
+        raise ctx.TaskDataError("MERGE_HEAD 与目标分支 tip 不符")
+    try:
+        policy = load_policy(repo.root)
+    except ValidationError as error:
+        raise ctx.TaskDataError(str(error)) from error
+    tree_before = _git(["write-tree"], repo=repo)
+    if tree_before.returncode != 0 or not tree_before.stdout.strip():
+        raise ctx.TaskDataError("无法计算当前 staged tree")
+    tree_oid = tree_before.stdout.strip()
+    cmd_text = policy["full_gate_cmd"]
+    receipt_path = _integrate_gate_receipt_path(repo)
+    if cmd_text:
+        res = subprocess.run(
+            ["bash", "-e", "-o", "pipefail", "-c", cmd_text],
+            cwd=repo.root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if res.returncode != 0:
+            receipt_path.unlink(missing_ok=True)
+            tail = (res.stdout + "\n" + res.stderr).strip()[-1500:]
+            raise ctx.TaskDataError(
+                f"integrate --verify 失败（full_gate_cmd exit={res.returncode}）：\n{tail}"
+            )
+    tree_after = _git(["write-tree"], repo=repo)
+    if tree_after.returncode != 0 or tree_after.stdout.strip() != tree_oid:
+        receipt_path.unlink(missing_ok=True)
+        raise ctx.TaskDataError(
+            "full_gate_cmd 执行期间暂存树发生变化；请检查后重新执行 integrate --verify"
+        )
+    payload = {
+        "tid": tid,
+        "merge_head": expected_head,
+        "tree": tree_oid,
+        "cmd_sha": _cmd_sha(cmd_text),
+    }
+    atomic_write_text(receipt_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    print(f"integrate --verify PASS {tid} tree={tree_oid[:12]}")
+
+
+def _require_integrate_gate_receipt(
+    tid: str,
+    expected_head: str,
+    validated_tree: str,
+    *,
+    skip_gate: bool,
+    skip_reason: str,
+    repo: ctx.RepoContext,
+) -> None:
+    """commit 前核验 full_gate_cmd 凭证与当前 staged tree 一致；或校验显式 --skip-gate --reason。"""
+    from .validation import ValidationError, load_policy
+
+    try:
+        policy = load_policy(repo.root)
+    except ValidationError as error:
+        raise ctx.TaskDataError(str(error)) from error
+    cmd_text = policy["full_gate_cmd"]
+    if not cmd_text:
+        return
+    if skip_gate:
+        if not skip_reason.strip():
+            raise ctx.TaskDataError("使用 --skip-gate 必须提供非空 --reason（须经用户明确批准）")
+        print(
+            f"WARNING: 已按用户显式豁免跳过 full_gate_cmd（tid={tid}, reason={skip_reason.strip()}）",
+            file=sys.stderr,
+        )
+        return
+    receipt_path = _integrate_gate_receipt_path(repo)
+    if not receipt_path.is_file():
+        raise ctx.TaskDataError(
+            "合并前全量回归门禁尚未通过（缺少 full_gate_cmd 验证凭证）；"
+            f"先运行 `python3 .repo_template/scripts/task.py integrate {tid} --verify`，"
+            "或在用户明确批准后传 `--continue --skip-gate --reason <理由>`"
+        )
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ctx.TaskDataError(f"full_gate_cmd 验证凭证损坏：{error}；请重跑 integrate {tid} --verify") from error
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("merge_head") != expected_head
+        or receipt.get("tree") != validated_tree
+        or receipt.get("cmd_sha") != _cmd_sha(cmd_text)
+    ):
+        raise ctx.TaskDataError(
+            "full_gate_cmd 验证凭证与当前 pending merge 或 staged tree/门禁命令不匹配（疑似暂存树已变更）；"
+            f"请重跑 `python3 .repo_template/scripts/task.py integrate {tid} --verify`"
+        )
+
+
 def _integration_lock_path(repo) -> Path:
     result = _git(["rev-parse", "--absolute-git-dir"], repo=repo)
     if result.returncode != 0 or not result.stdout.strip():
@@ -870,6 +1040,12 @@ def _is_pure_todo_to_done_member_conflict(
                 git_text_at_ref(mb_sha, progress_path, repo=repo), source=f"{mb_sha}:{progress_path}"
             )
         except ctx.TaskDataError:
+            return False
+
+    head_spec = head_fm.get("spec", "")
+    branch_spec = branch_fm.get("spec", "")
+    if head_spec != branch_spec:
+        if not (base_fm is not None and head_spec == base_fm.get("spec", "")):
             return False
 
     branch_note = branch_fm.get("note", "")
@@ -1196,6 +1372,9 @@ def _commit_native_merge(
     subject_prefix: str,
     names: list[str],
     *,
+    tid: str = "",
+    skip_gate: bool = False,
+    skip_reason: str = "",
     member_tips: dict[str, str] | None = None,
     repo: ctx.RepoContext,
 ) -> str:
@@ -1208,9 +1387,18 @@ def _commit_native_merge(
         validated_tree = _validate_merge_staged_scope(
             expected_head, names, member_tips=member_tips, repo=repo
         )
+        _require_integrate_gate_receipt(
+            tid or subject_prefix,
+            expected_head,
+            validated_tree,
+            skip_gate=skip_gate,
+            skip_reason=skip_reason,
+            repo=repo,
+        )
         result = _git(["commit", "--no-edit"], timeout=120, repo=repo)
         if result.returncode != 0:
             raise ctx.TaskDataError(f"merge commit 失败：{result.stderr.strip()}")
+        _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
         new_head = _get_head(repo=repo)
         landed = _git(["rev-parse", f"{new_head}^{{tree}}"], repo=repo)
         if landed.returncode != 0 or not landed.stdout.strip():
@@ -1292,7 +1480,14 @@ def _integrate_single(args, repo: ctx.RepoContext) -> None:
     if args.continue_merge:
         try:
             merge_sha = _commit_native_merge(
-                sha, subject, [branch], member_tips={branch: sha}, repo=repo
+                sha,
+                subject,
+                [branch],
+                tid=args.tid,
+                skip_gate=getattr(args, "skip_gate", False),
+                skip_reason=getattr(args, "reason", None) or "",
+                member_tips={branch: sha},
+                repo=repo,
             )
             if record["state"] != "integrated":
                 append_integrated(args.tid, attempt, execution_id, merge_sha, repo=repo)
@@ -1363,6 +1558,9 @@ def _integrate_chain_tail(
                 tail["sha"],
                 subject,
                 [member["branch"] for member in members],
+                tid=args.tid,
+                skip_gate=getattr(args, "skip_gate", False),
+                skip_reason=getattr(args, "reason", None) or "",
                 member_tips=member_tips,
                 repo=repo,
             )
@@ -1409,6 +1607,18 @@ def cmd_integrate(args):
         tail_branch, tail_sha = _resolve_integrate_branch(args.tid, repo=repo)
     except ctx.TaskDataError as error:
         sys.exit(str(error))
+    verify_flag = getattr(args, "verify", False)
+    skip_gate_flag = getattr(args, "skip_gate", False)
+    if verify_flag and args.continue_merge:
+        sys.exit("--verify 与 --continue 不能同时使用；先运行 --verify，通过后再 --continue")
+    if skip_gate_flag and not args.continue_merge:
+        sys.exit("--skip-gate 仅能配合 --continue --reason <理由> 使用")
+    if verify_flag:
+        try:
+            _verify_integrate_gate(args.tid, tail_sha, repo=repo)
+        except ctx.TaskDataError as error:
+            sys.exit(str(error))
+        return
     if args.continue_merge:
         if _merge_in_progress(repo=repo):
             if _merge_head(repo=repo) != tail_sha:

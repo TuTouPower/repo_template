@@ -11,8 +11,8 @@ def _zone_bounds(text: str) -> tuple[int, int]:
     end = text.find(ctx.AGENTS_TEMPLATE_END)
     if begin < 0 or end < 0:
         raise ctx.SyncError(
-            "AGENTS.md 缺 repo-template 两区标记；先运行 "
-            "固定来源 apply 内置 agents-zones 迁移"
+            "AGENTS.md 缺 repo-template 两区标记（<!-- repo-template:begin --> / <!-- repo-template:end -->）；"
+            "请先将仓库升级至 v3+ 两区结构，或按模板手动包裹模板区标记后再运行 apply"
         )
     if text.count(ctx.AGENTS_TEMPLATE_BEGIN) != 1 or text.count(ctx.AGENTS_TEMPLATE_END) != 1:
         raise ctx.SyncError("AGENTS.md 的 repo-template 标记必须各出现一次")

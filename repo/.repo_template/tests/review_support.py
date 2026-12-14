@@ -73,11 +73,13 @@ def ensure_review_evidence(worktree, task_dir, anchor):
 
 
 def configure_project_verification(repo):
-    """Fixtures explicitly choose gates; they do not inherit template defaults."""
+    """Fixtures explicitly choose v4 gates; they do not inherit template defaults."""
     path = repo / 'docs/blueprint/testing.md'
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('## verification_policy\n\nproject_configured\n\n'
-                    '## verification_notes\n\n隔离 Git 契约场景，业务门禁不适用；断言由外层 pytest 执行。\n\n'
-                    '## doctor_cmd\n\n无\n\n## test_cmd\n\n无\n\n## blackbox_verify\n\n无\n', encoding='utf-8')
-    for task in (repo / 'docs/tasks').glob('t*/progress.md'):
-        task.write_text(task.read_text(encoding='utf-8') + '\n- specs_index: not_applicable: 隔离工作流测试不修改长期需求规格。\n', encoding='utf-8')
+    path.write_text(
+        '## verification_policy\n\nproject_configured\n\n'
+        '## verification_notes\n\n隔离 Git 契约场景，业务门禁不适用；断言由外层 pytest 执行。\n\n'
+        '## full_gate_cmd\n\n无\n\n'
+        '## live_verify_guide\n\n无\n',
+        encoding='utf-8',
+    )

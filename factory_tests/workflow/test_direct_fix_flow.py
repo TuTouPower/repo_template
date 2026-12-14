@@ -33,14 +33,16 @@ def _prepare_direct_finish_docs(
     task_md.write_text(_fill_placeholders(task_md.read_text(encoding="utf-8")), encoding="utf-8")
 
     prog_md = task_dir / "progress.md"
-    body = (
-        prog_md.read_text(encoding="utf-8")
-        .replace("- 结果：全部满足 / 未满足", "- 结果：全部满足")
-        .replace("- 测试：待执行时填写", "- 测试：pytest -q -> passed")
-        .replace("- 黑盒：待执行时填写", "- 黑盒：CLI smoke passed")
-        .replace("- review：待执行时填写", "- review：直修豁免")
-        .replace("- 待执行时填写；遗留只写引用，不复制正文", "- 完成直修变更。")
+    body = prog_md.read_text(encoding="utf-8")
+    body = body.replace("- 结果：全部满足 / 未满足", "- 结果：全部满足")
+    body = re.sub(r"(?m)^- 测试：待执行时填写.*$", "- 测试：pytest -q -> passed", body)
+    body = re.sub(
+        r"(?m)^- 黑盒：待执行时填写.*$",
+        f"- 黑盒：CLI smoke passed（证据 .scratch/e2e_{tid}/cli_output.log）",
+        body,
     )
+    body = re.sub(r"(?m)^- review：待执行时填写.*$", "- review：直修豁免", body)
+    body = body.replace("- 待执行时填写；遗留只写引用，不复制正文", "- 完成直修变更。")
     if specs_line:
         body = body.rstrip() + f"\n\n{specs_line}\n"
     prog_md.write_text(body, encoding="utf-8")
@@ -82,24 +84,24 @@ def test_direct_fix_park_revive_and_active_spec_closure(git_repo: Path, tmp_path
     assert git_in(git_repo, "rev-list", "--count", f"{head_before}..HEAD").stdout.strip() == "1"
     assert git_in(git_repo, "status", "--porcelain").stdout.strip() == ""
 
-    # 2. 关联 active spec 并同步更新 specs 清单完成 finish --direct
+    # 2. 关联 active spec 并通过 progress.md spec 字段完成 finish --direct
     spec_file = git_repo / "docs/specs/core.md"
     spec_file.parent.mkdir(parents=True, exist_ok=True)
     spec_file.write_text(
-        "---\nslug: core\nstatus: active\ntasks: [t0001]\n---\n\n# Core Spec\n\n核心契约。\n",
+        "---\nslug: core\nstatus: active\n---\n\n# Core Spec\n\n核心契约。\n",
         encoding="utf-8",
     )
     git_in(git_repo, "add", "docs/specs/core.md")
     git_in(git_repo, "commit", "-m", "docs: add active core spec")
 
-    r_add5 = _task_cli(git_repo, "add", "--title", "直修登记Spec", "--slug", "direct_spec", "--draft", "--kind", "entry")
+    r_add5 = _task_cli(git_repo, "add", "--title", "直修登记Spec", "--slug", "direct_spec", "--draft", "--kind", "entry", "--spec", "core")
     assert r_add5.returncode == 0, r_add5.stdout + r_add5.stderr
     git_in(git_repo, "add", "docs/tasks/t0005_direct_spec")
     git_in(git_repo, "commit", "-m", "chore: record draft t0005")
 
     (git_repo / "src/direct_spec.py").write_text("SPEC_FIX = True\n", encoding="utf-8")
     spec_file.write_text(
-        "---\nslug: core\nstatus: active\ntasks: [t0001, t0005]\n---\n\n# Core Spec\n\n核心契约。\n",
+        "---\nslug: core\nstatus: active\n---\n\n# Core Spec\n\n核心契约已更新。\n",
         encoding="utf-8",
     )
     git_in(git_repo, "add", "src/direct_spec.py", "docs/specs/core.md")
@@ -495,3 +497,39 @@ def test_park_revive_and_unscheduled_edit_reject_stale_primary_copy(git_repo: Pa
     fm5, _ = parse_front_matter(git_repo / "docs/tasks/t0005_stale_parked/progress.md")
     assert fm4["status"] == "draft" and fm4["title"] == "过期草稿"
     assert fm5["status"] == "parked" and fm5["note"] == "原暂搁理由"
+
+
+def test_direct_fix_requires_e2e_evidence_when_live_verify_guide_configured(git_repo: Path, tmp_path: Path) -> None:
+    """#34/#65：配置 live_verify_guide 时，直修非文档改动缺 .scratch/e2e_{tid}/ 或填纯文档声明必须阻断，补齐真证据后放行。"""
+    gi = git_repo / ".gitignore"
+    gi.write_text((gi.read_text(encoding="utf-8") if gi.exists() else "") + "\n.scratch/\n", encoding="utf-8")
+    (git_repo / "docs/blueprint/testing.md").write_text(
+        "## verification_policy\n\nproject_configured\n\n"
+        "## verification_notes\n\n启用端到端实景验效。\n\n"
+        "## full_gate_cmd\n\n无\n\n"
+        "## live_verify_guide\n\n运行真实 CLI 并将输出日志写入 `.scratch/e2e_{tid}/`。\n",
+        encoding="utf-8",
+    )
+    assert _task_cli(git_repo, "add", "--title", "直修验效", "--slug", "e2e_direct", "--draft", "--kind", "bug").returncode == 0
+    git_in(git_repo, "add", "-A")
+    git_in(git_repo, "commit", "-m", "enable live_verify_guide and add draft")
+
+    (git_repo / "src").mkdir(exist_ok=True)
+    (git_repo / "src/runtime.py").write_text("VAL = 42\n", encoding="utf-8")
+    git_in(git_repo, "add", "src/runtime.py")
+    _prepare_direct_finish_docs(git_repo, "t0004", "e2e_direct", specs_line="")
+
+    msg = tmp_path / "direct_e2e_msg.txt"
+    msg.write_text("fix(runtime): enforce live e2e (t0004)\n", encoding="utf-8")
+
+    # 1. 缺少 .scratch/e2e_t0004/ -> 拒绝
+    res_missing = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg))
+    assert res_missing.returncode != 0
+    assert ".scratch/e2e_t0004/" in res_missing.stderr
+
+    # 2. 落盘真实证据文件 -> 放行
+    e2e_dir = git_repo / ".scratch/e2e_t0004"
+    e2e_dir.mkdir(parents=True)
+    (e2e_dir / "cli_output.log").write_text("VAL=42 OK\n", encoding="utf-8")
+    res_ok = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg))
+    assert res_ok.returncode == 0, res_ok.stdout + res_ok.stderr

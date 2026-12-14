@@ -25,8 +25,8 @@ description: 唯一 todo 正式立项、草稿整理聚合与依赖排期入口�
 
 1. 只澄清代码库无法回答且会改变范围、AC 或产品行为的问题。没有可靠推荐时不要伪造推荐。
 2. 拆分与合并确保每个 `todo` 有单一交付结果、可独立验证的 `AC-NNNN`（0001~9999，禁止残留 `AC-0000` / `t0000`）与最小依赖，适合一个工程意义明确的实现 commit。
-3. 新建直立项用 `task.py add --slug <slug> --title <title> [--kind entry|bug]`；由 `draft` 晋升用 `task.py promote <tid> --scaffold` 原位保留既有 `## 背景` 并追加标准 `## 契约区` + `## 上下文区` 骨架。
-4. 严格填写 `task.md`（保留所有 `<!-- 规范 -->` 注释块，不手改 `progress.md` front matter）。运行 `task.py specs --json`，在上下文区填写 `- 关联 spec：<docs/specs 路径>`；无关联写 `- 关联 spec：无` 并说明原因。
+3. 新建直立项用 `task.py add --slug <slug> --title <title> [--kind entry|bug] [--spec <slug>]`；由 `draft` 晋升用 `task.py promote <tid> --scaffold` 原位保留既有 `## 背景` 并追加标准 `## 契约区` + `## 上下文区` 骨架。
+4. 严格填写 `task.md`（保留所有 `<!-- 规范 -->` 注释块，不手改 `progress.md` front matter）。若触及长期需求规格，运行 `task.py specs --json` 核对 active spec 并用 `task.py edit <tid> --spec <slug>` 登记（不触及长期规格留空 `spec: ""` 即可）。
 5. 按风险设定评审等级（安全、鉴权、资金、并发、迁移、协议兼容用 `full`；其它通常用 `single`）：由 `draft` 晋升的条目填完契约后直接运行 `task.py promote <tid> --review-level full|single` 正式切换 `status=todo`；新建或已有 `todo` 条目继续使用 `task.py edit <tid> --review-level full|single`。
 
 ### 3. 同一轮内写齐依赖与并发冲突

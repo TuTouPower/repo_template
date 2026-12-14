@@ -1,18 +1,20 @@
-"""同步预检：三入口先给完整迁移指引，当前布局再按同一 spec 契约阻断。"""
+"""同步预检：v4 迁移指引与当前布局 spec 契约阻断口径一致。"""
 
 import argparse
+import json
 import stat
 from pathlib import Path
 
 import pytest
 
+from repo_task.entity_schema import ENTITY_SPECS
 from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
 from template_sync.apply import cmd_apply
 from template_sync.status_plan import cmd_plan, cmd_status
-from test_repo_sync import env, _commit_consumer_baseline
+from test_repo_sync import _commit_consumer_baseline, env
 
 
-VALID = "---\nslug: feature\nstatus: active\ntasks: [baseline]\n---\n\n# Feature\n"
+VALID = "---\nslug: feature\nstatus: active\n---\n\n# Feature\n"
 
 
 def _write_spec(root: Path, text: str) -> None:
@@ -55,26 +57,30 @@ def _blocked_outputs(env, capsys) -> tuple[list[str], str]:
     return previews, error
 
 
-@pytest.mark.parametrize("text", ["# Feature\n", "---\nslug: feature\n---\n# Feature\n"])
-def test_legacy_specs_preview_and_apply_without_separate_migration(env, capsys, text):
-    _write_spec(env["consumer"], text)
-    _commit_consumer_baseline(env["consumer"])
-    before = _assets(env["consumer"])
+def test_v3_specs_with_tasks_preview_and_apply_via_v4_cleanup(env, capsys):
+    root = env["consumer"]
+    (root / ".repo_template/entity_schema.json").write_text(
+        json.dumps({"version": 3, "entities": ENTITY_SPECS}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    _write_spec(root, "---\nslug: feature\nstatus: active\ntasks: [baseline]\n---\n\n# Feature\n")
+    _commit_consumer_baseline(root)
+    before = _assets(root)
     for command in (cmd_status, cmd_plan):
         assert command(argparse.Namespace(sync=env["sync"], fetch=False)) == 0
         output = capsys.readouterr().out
-        assert "specs-layout" in output and "apply 内置迁移" in output
+        assert "v4-cleanup" in output and "apply 内置迁移" in output
         assert "BLOCKED" not in output
-        assert _assets(env["consumer"]) == before
+        assert _assets(root) == before
     assert cmd_apply(argparse.Namespace(sync=env["sync"], skip_tests=True, decisions={})) == 0
-    assert "slug: feature" in (env['consumer'] / 'docs/specs/feature.md').read_text()
+    upgraded = (root / "docs/specs/feature.md").read_text(encoding="utf-8")
+    assert "slug: feature" in upgraded and "tasks:" not in upgraded
 
 
 @pytest.mark.parametrize("text, diagnostic", [
     (VALID.replace("active", "invalid"), "status 只允许"),
-    (VALID.replace("[baseline]", "[t0001, t0001]"), "重复 token"),
-    (VALID.replace("tasks: [baseline]", "tasks: [baseline]\nextra: forbidden"), "多余字段"),
-    ("---\nslug: feature\nstatus: active\ntasks: [baseline]\n", "未闭合"),
+    (VALID.replace("status: active", "status: active\nextra: forbidden"), "多余字段"),
+    ("---\nslug: feature\nstatus: active\n", "未闭合"),
     (VALID.replace("slug: feature", "slug: feature\nslug: feature"), "重复键"),
 ])
 def test_current_layout_invalid_specs_have_same_contract_blocker(env, capsys, text, diagnostic):
@@ -83,15 +89,19 @@ def test_current_layout_invalid_specs_have_same_contract_blocker(env, capsys, te
     for output in [*previews, error]:
         assert "docs/specs front matter 契约违规" in output
         assert diagnostic in output
-        assert "specs-layout 旧布局" not in output
 
 
 def test_migration_backlog_and_invalid_current_spec_are_both_reported(env, capsys):
-    _write_spec(env["consumer"], VALID.replace("active", "invalid"))
-    (env["consumer"] / "docs/pending.md").write_text("# Pending\n", encoding="utf-8")
+    root = env["consumer"]
+    _write_spec(root, VALID.replace("active", "invalid"))
+    (root / ".repo_template/entity_schema.json").write_text(
+        json.dumps({"version": 3, "entities": ENTITY_SPECS}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
     previews, error = _blocked_outputs(env, capsys)
+    for output in previews:
+        assert "v4-cleanup" in output
     for output in [*previews, error]:
-        assert "entity-storage" in output
         assert "契约违规" in output
 
 

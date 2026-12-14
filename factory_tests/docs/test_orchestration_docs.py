@@ -34,15 +34,15 @@ def test_task_work_finishes_with_message_file_and_never_hand_writes_handoff():
     assert "不再包含" not in skill
     assert "不手写" in skill
     assert "`- 测试：`、`- 黑盒：`、`- review：`" in skill
-    assert "待执行时填写" in skill
+    assert ".scratch/e2e_{tid}/" in skill
 
 
 def test_task_work_review_section_withdraws_all_ac_ticks_after_fail():
     skill = _text(SKILLS / "task-work" / "SKILL.md")
     assert "review 判 FAIL 且随后要修改交付内容时，先把 `task.md` 全部 `AC-NNNN` 撤回为 `- [ ]`" in skill
-    assert "修复后重跑测试与黑盒，逐条重新打勾，再派下一轮 review" in skill
+    assert "修复并重跑靶向测试与实景黑盒，逐条重新打勾" in skill
     assert "只补报告或处置表、不改交付内容的 INCOMPLETE 不撤回" in skill
-    assert "reviewer 不改 `task.md`" in skill
+    assert "PASS + minor 收敛铁律" in skill
 
 
 def test_task_integrate_does_not_require_explicit_identity():
@@ -115,7 +115,7 @@ def test_task_auto_run_and_invocation_tiering_contract():
     internal = {name for name, entry in skills.items() if entry["role"] == "internal"}
     assert locked_public == {"task-auto-run", "task-draft-run", "task-todo-run"}
     assert auto_public == {
-        "task-draft-create", "task-todo-create", "task-preflight", "task-integrate",
+        "task-draft-create", "task-todo-create", "task-integrate",
         "repo-cleanup", "repo-template-sync", "template-issue-report",
     }
     assert internal == {"task-work", "repo-template-sync-core"}
@@ -124,7 +124,7 @@ def test_task_auto_run_and_invocation_tiering_contract():
     for required in (
         "Step 0", "Phase 1", "Phase 2", "Phase 3",
         "task-draft-create", "task-draft-run", "task-todo-create", "task-todo-run",
-        "analysis-only", "无新产品歧义",
+        "analysis-only", "未提交合法治理资产",
         "严禁无参调用 `task.py plan --serial --json`",
         "task.py park <tid> --reason",
         "不越边直接读取 `task-integrate`",
@@ -135,10 +135,7 @@ def test_task_auto_run_and_invocation_tiering_contract():
     assert "analysis-only" in draft_create and "同类位点" in draft_create
 
     draft_run = _text(SKILLS / "task-draft-run" / "SKILL.md")
-    assert "finish --direct" in draft_run and "docs/specs/<slug>.md" in draft_run
-
-    preflight_skill = _text(SKILLS / "task-preflight" / "SKILL.md")
-    assert "task.py revive <tid>" in preflight_skill
+    assert "finish --direct" in draft_run and "spec" in draft_run
 
     issue_skill = _text(SKILLS / "template-issue-report" / "SKILL.md")
     assert "明确发布授权" in issue_skill and "禁止未经确认直接外发" in issue_skill

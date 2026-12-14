@@ -1,55 +1,55 @@
-"""docs/specs front matter：长期需求索引的唯一真相源。"""
+"""docs/specs front matter（两键静态身份）与 progress.md 单向 spec 反向聚合。"""
 
-import re
 from pathlib import Path
 
 from . import context as ctx
-from .documents import atomic_write_text, parse_front_matter_text
+from .documents import parse_front_matter_text, tid_sort_key
 from .git_ops import _git
-from .store import git_text_at_ref
+from .store import discover_effective_tasks, git_text_at_ref
 
 SPECS_DIR = "docs/specs"
 SPEC_SLUG_RE = ctx.SLUG_RE
-TASK_TOKEN_RE = re.compile(
-    r"^(?:t(?:000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})|baseline)$"
-)
-LEGACY_OR_CURRENT_TASK_TOKEN_RE = re.compile(
-    r"^(?:t(?:000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3}|(?!000$)[0-9]{3})|baseline)$"
-)
 SPEC_STATUSES = ("active", "retired")
-SPEC_FM_KEYS = frozenset({"slug", "status", "tasks"})
+SPEC_FM_KEYS = frozenset({"slug", "status"})
 
 
 class SpecError(ctx.TaskDataError):
     pass
 
 
-def _parse_tasks(
-    value: str | list[str], *, source: str, allow_legacy_tid: bool = False,
-) -> list[str]:
+def parse_spec_slug_list(value: str | list[str] | None, *, source: str) -> list[str]:
+    """解析 progress.md front matter 的单向 spec 声明（空串表示无关联；拒绝空项如 ',' 或 'a,,b'）。"""
+    if value is None or value == "":
+        return []
     if isinstance(value, str):
-        text = value.strip()
-        if text.startswith("[") and text.endswith("]"):
-            text = text[1:-1]
-        tokens = [token.strip() for token in text.split(",") if token.strip()]
+        if not value.strip():
+            return []
+        raw_parts = value.split(",")
+        tokens: list[str] = []
+        for part in raw_parts:
+            token = part.strip()
+            if not token:
+                raise SpecError(f"{source}: spec 存在空项（拒绝尾随/连续逗号）：{value!r}")
+            tokens.append(token)
     elif isinstance(value, list):
-        tokens = list(value)
+        tokens = []
+        for item in value:
+            if not isinstance(item, str) or not item.strip():
+                raise SpecError(f"{source}: spec 列表包含空项或非字符串：{item!r}")
+            tokens.append(item.strip())
     else:
-        raise SpecError(f"{source}: tasks 须为逗号分隔文本或 token 列表")
-    if not tokens:
-        raise SpecError(f"{source}: tasks 至少包含一个 tNNNN 或 baseline")
-    pattern = LEGACY_OR_CURRENT_TASK_TOKEN_RE if allow_legacy_tid else TASK_TOKEN_RE
+        raise SpecError(f"{source}: spec 须为逗号分隔文本或列表")
     for token in tokens:
-        if not isinstance(token, str) or not pattern.fullmatch(token):
-            raise SpecError(f"{source}: tasks token 非法：{token!r}")
+        if not SPEC_SLUG_RE.fullmatch(token):
+            raise SpecError(f"{source}: spec slug 非法：{token!r}（须匹配 {SPEC_SLUG_RE.pattern}）")
     if len(tokens) != len(set(tokens)):
-        raise SpecError(f"{source}: tasks 存在重复 token")
+        raise SpecError(f"{source}: spec 存在重复 slug")
     return tokens
 
 
 def build_spec(
-    slug: str, status: str, tasks: str | list[str], body: str,
-    *, source: str, path: Path | None = None, allow_legacy_tid: bool = False,
+    slug: str, status: str, body: str,
+    *, source: str, path: Path | None = None,
 ) -> dict:
     """校验 spec 字段并构造记录；文本读取与迁移共用唯一语义入口。"""
     if path is not None and slug != path.stem:
@@ -58,7 +58,6 @@ def build_spec(
         raise SpecError(f"{source}: slug 须匹配 {SPEC_SLUG_RE.pattern}")
     if status not in SPEC_STATUSES:
         raise SpecError(f"{source}: status 只允许 active/retired（实得 {status!r}）")
-    tokens = _parse_tasks(tasks, source=source, allow_legacy_tid=allow_legacy_tid)
     title = slug
     for line in body.splitlines():
         if line.startswith("# "):
@@ -67,7 +66,6 @@ def build_spec(
     record = {
         "slug": slug,
         "status": status,
-        "tasks": tokens,
         "title": title,
         "body": body,
     }
@@ -77,11 +75,11 @@ def build_spec(
 
 
 def parse_spec_text(
-    text: str, *, source: str, path: Path | None = None, allow_legacy_tid: bool = False,
+    text: str, *, source: str, path: Path | None = None,
 ) -> dict:
     """解析 front matter 后由 build_spec 校验字段，语法错误统一抛 SpecError。
 
-    front matter 只允许 slug/status/tasks 三个键；契约不限制空白与写法。
+    front matter 只允许 slug/status 两个键；关联 task 列表由各任务 progress.md 的 spec 字段反向聚合。
     """
     try:
         fm, body = parse_front_matter_text(text, source=source)
@@ -90,26 +88,38 @@ def parse_spec_text(
     extra = sorted(set(fm) - SPEC_FM_KEYS)
     if extra:
         raise SpecError(
-            f"{source}: front matter 只允许 slug/status/tasks 三个键，多余字段：{', '.join(extra)}"
+            f"{source}: front matter 只允许 slug/status 两个键，多余字段：{', '.join(extra)}"
         )
     return build_spec(
-        fm.get("slug", ""), fm.get("status", ""), fm.get("tasks", ""), body,
-        source=source, path=path, allow_legacy_tid=allow_legacy_tid,
+        fm.get("slug", ""), fm.get("status", ""), body,
+        source=source, path=path,
     )
 
 
-def render_spec_text(slug: str, status: str, tasks: list[str], body: str) -> str:
-    lines = ["---", f"slug: {slug}", f"status: {status}", f"tasks: [{', '.join(tasks)}]", "---", ""]
+def render_spec_text(slug: str, status: str, body: str) -> str:
+    lines = ["---", f"slug: {slug}", f"status: {status}", "---", ""]
     return "\n".join(lines) + body.lstrip("\n")
 
 
-def load_spec(path: Path, *, root: Path | None = None, allow_legacy_tid: bool = False) -> dict:
-    source = f"{root / path if root else path}"
+def load_spec(path: Path, *, root: Path | None = None) -> dict:
+    source = str(path.relative_to(root).as_posix()) if root is not None and path.is_relative_to(root) else str(path)
+    if path.is_symlink():
+        raise SpecError(f"spec 文件不能是软链：{source}")
+    if root is not None:
+        specs_root = (Path(root) / SPECS_DIR).resolve()
+        if (Path(root) / SPECS_DIR).is_symlink():
+            raise SpecError(f"{SPECS_DIR} 不能是软链目录")
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError as error:
+            raise SpecError(f"spec 无法读取：{source}（{error}）") from error
+        if not resolved.is_relative_to(specs_root):
+            raise SpecError(f"spec 路径越出 {SPECS_DIR} 边界：{source}")
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as error:
+    except (OSError, UnicodeDecodeError) as error:
         raise SpecError(f"spec 无法读取：{source}（{error}）") from error
-    return parse_spec_text(text, source=source, path=path, allow_legacy_tid=allow_legacy_tid)
+    return parse_spec_text(text, source=source, path=path)
 
 
 def _unique_specs(specs: list[dict]) -> list[dict]:
@@ -121,15 +131,15 @@ def _unique_specs(specs: list[dict]) -> list[dict]:
     return specs
 
 
-def load_specs(
-    root: Path | str, *, include_retired: bool = True, allow_legacy_tid: bool = False,
-) -> list[dict]:
+def load_specs(root: Path | str, *, include_retired: bool = True) -> list[dict]:
     root = Path(root)
     directory = root / SPECS_DIR
+    if directory.is_symlink():
+        raise SpecError(f"{SPECS_DIR} 不能是软链目录")
     if not directory.is_dir():
         return []
     specs = _unique_specs([
-        load_spec(path, root=root, allow_legacy_tid=allow_legacy_tid)
+        load_spec(path, root=root)
         for path in sorted(directory.glob("*.md"))
     ])
     return [spec for spec in specs if include_retired or spec["status"] == "active"]
@@ -170,8 +180,65 @@ def active_specs(root: Path | str) -> list[dict]:
     return load_specs(root, include_retired=False)
 
 
-def task_specs(tid: str, root: Path | str) -> list[dict]:
-    return [spec for spec in active_specs(root) if tid in spec["tasks"]]
+def spec_tasks_map(
+    root: Path | str, *, repo: ctx.RepoContext | None = None,
+) -> dict[str, list[str]]:
+    """从各 task 的 progress.md front matter `spec` 字段反向聚合每个 spec 下的 tid 列表。"""
+    resolved_root = Path(root)
+    resolved_repo = repo if repo is not None else ctx.RepoContext.for_root(resolved_root)
+    mapping: dict[str, set[str]] = {}
+    if (resolved_root / ".git").exists():
+        tasks = discover_effective_tasks(repo=resolved_repo)
+        for tid, record in tasks.items():
+            if record.get("status") == "corrupt":
+                continue
+            for slug in parse_spec_slug_list(record.get("spec", ""), source=f"{tid}.spec"):
+                mapping.setdefault(slug, set()).add(tid)
+    else:
+        from .documents import parse_front_matter
+
+        tasks_dir = resolved_root / "docs" / "tasks"
+        if tasks_dir.is_dir():
+            for entry in sorted(tasks_dir.iterdir()):
+                progress = entry / "progress.md"
+                if not entry.is_dir() or not progress.is_file():
+                    continue
+                fm, _ = parse_front_matter(progress)
+                tid = fm.get("tid", "")
+                if not tid or tid == "t0000":
+                    continue
+                for slug in parse_spec_slug_list(fm.get("spec", ""), source=f"{tid}.spec"):
+                    mapping.setdefault(slug, set()).add(tid)
+    return {
+        slug: sorted(tids, key=tid_sort_key)
+        for slug, tids in mapping.items()
+    }
+
+
+def validate_task_spec_refs(
+    root: Path | str, fm: dict, *, source: str, require_active: bool = True,
+) -> list[str]:
+    """校验 progress.md front matter 声明的 spec slug 均指向现存 spec（默认须为 active）。"""
+    slugs = parse_spec_slug_list(fm.get("spec", ""), source=source)
+    if not slugs:
+        return []
+    all_specs = load_specs(root, include_retired=True)
+    all_slugs = {spec["slug"]: spec["status"] for spec in all_specs}
+    active = {slug for slug, status in all_slugs.items() if status == "active"}
+    valid = active if require_active else set(all_slugs)
+    missing = [slug for slug in slugs if slug not in valid]
+    if missing:
+        details = []
+        for slug in missing:
+            if slug in all_slugs:
+                details.append(f"{slug}（已 {all_slugs[slug]}）")
+            else:
+                details.append(f"{slug}（不存在 docs/specs/{slug}.md）")
+        raise SpecError(
+            f"{source}: spec 引用无效：{', '.join(details)}；"
+            f"有效 active spec：{sorted(active) or '无'}"
+        )
+    return slugs
 
 
 def retired_spec_paths(root: Path | str) -> set[str]:
@@ -182,28 +249,54 @@ def retired_spec_paths(root: Path | str) -> set[str]:
     }
 
 
-def validate_specs(root: Path | str, *, allow_legacy_tid: bool = False) -> list[str]:
-    try:
-        load_specs(root, allow_legacy_tid=allow_legacy_tid)
-    except SpecError as error:
-        return [str(error)]
-    return []
+def validate_specs(root: Path | str) -> list[str]:
+    """逐文件检查全部 docs/specs/*.md，汇总所有违规项而非首个异常短路。"""
+    root_path = Path(root)
+    directory = root_path / SPECS_DIR
+    if directory.is_symlink():
+        return [f"{SPECS_DIR} 不能是软链目录"]
+    if not directory.is_dir():
+        return []
+    errors: list[str] = []
+    seen: set[str] = set()
+    for path in sorted(directory.glob("*.md")):
+        try:
+            spec = load_spec(path, root=root_path)
+        except SpecError as error:
+            errors.append(str(error))
+            continue
+        if spec["slug"] in seen:
+            errors.append(f"spec slug 重复：{spec['slug']}")
+        else:
+            seen.add(spec["slug"])
+    return errors
 
 
 def cmd_specs_list(args) -> None:
     import json
 
-    specs = load_specs(args.repo.root, include_retired=args.all)
+    all_local = load_specs(args.repo.root, include_retired=True)
+    known_local = {spec["slug"] for spec in all_local}
+    specs = [spec for spec in all_local if args.all or spec["status"] == "active"]
+    tasks_by_spec = spec_tasks_map(args.repo.root, repo=args.repo)
     rows = [
         {
             "slug": spec["slug"],
             "path": spec["path"].relative_to(args.repo.root).as_posix(),
             "status": spec["status"],
-            "tasks": spec["tasks"],
+            "tasks": tasks_by_spec.get(spec["slug"], []),
             "title": spec["title"],
         }
         for spec in specs
     ]
+    for slug in sorted(set(tasks_by_spec) - known_local):
+        rows.append({
+            "slug": slug,
+            "path": f"{SPECS_DIR}/{slug}.md",
+            "status": "unmerged",
+            "tasks": tasks_by_spec[slug],
+            "title": "（未合入当前工作区）",
+        })
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, indent=2))
         return

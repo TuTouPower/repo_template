@@ -10,11 +10,11 @@
 
 |路径|用途|写权归属|
 |---|---|---|
-|`docs/specs/<slug>.md`|需求级 spec；front matter `slug/status/tasks` 派生清单|task 收尾时累积更新；废弃置 `status: retired`，不迁移目录|
+|`docs/specs/<slug>.md`|需求级 spec；front matter 仅含 `slug/status`；关联 task 从各 task `progress.md` front matter `spec` 单向声明派生|task 收尾时按需更新正文；废弃置 `status: retired`，不迁移目录|
 |`docs/tasks/tNNNN_{slug}/`|task 终生固定工作区兼**状态权威**（含草稿与缺陷，终生在 `docs/tasks/` 原位表达 `draft / parked / todo / active / done / dropped`，不迁入 `archive/`）；含 `task.md`、`progress.md` 与执行回执 `handoff.json`|`task.md` / `progress.md` 正文由实现侧写；执行回执由 `finish` / `finish --direct` 生成，不手写；`progress.md` front matter 只经 `.repo_template/scripts/task.py`；reviewer 写 `review_code.md` / `review_test.md`（`single` 级写 `review_general.md`）|
 |`docs/handoff.md`|项目交接记录（固定维护当前上下文，历史由 Git 保存）|记录须含 branch 与交出时 head_commit|
 |`docs/findings/dNNNN_{slug}.md`|已验证的技术发现（一条目一文件，跨 task 复用，`d0001~d9999`）|条目创建只经`.repo_template/scripts/findings.py`；只新增与就地修订，不迁 archive；spike 收尾或日常验证出的事实写入|
-|`docs/blueprint/`|当前长期真相：架构、领域、约定、决策、测试|finalization 时更新；写代码或文档前读`conventions.md`，改跨模块行为前读 `architecture.md`，历史取舍读 `decisions/`。门禁命令在 `testing.md` 的 `## doctor_cmd` / `## test_cmd` / `## blackbox_verify` 章节。`architecture.md` / `domain.md` 是模板仓占位符，**消费项目复制后自行填充**，未填充前不视为权威。`conventions.md` / `testing.md` 是模板默认，复制后按技术栈修改，不是空壳|
+|`docs/blueprint/`|当前长期真相：架构、领域、约定、决策、测试|finalization 时更新；写代码或文档前读`conventions.md`，改跨模块行为前读 `architecture.md`，历史取舍读 `decisions/`。门禁与端到端真实验证指南在 `testing.md` 的 `## full_gate_cmd` / `## live_verify_guide` 章节。`architecture.md` / `domain.md` 是模板仓占位符，**消费项目复制后自行填充**，未填充前不视为权威。`conventions.md` / `testing.md` 是模板默认，复制后按技术栈修改，不是空壳|
 |`docs/reviews/review_*/`|多路 review 会话产物（my-review 等外部评审生成）|报告`review_*.md` 入库；`_meta/` 过程文件已 gitignore；以最近 5 个为上限；超出一律由 apply 内置 reviews 迁移删除（含 `_meta/`、被引用或未跟踪目录），不因引用保留；Git 历史保留|
 |`docs/spikes/sNNNN_{slug}/`|技术 spike（`report.md` 必需；有实验代码建 `code/`）|目录创建只经`.repo_template/scripts/spikes.py new`；流程见 `task-work`“实施”中的未知契约处理；结论入 `docs/findings/`；完结原位标 completed 或 superseded，不迁入 archive|
 |`docs/guides/`|给人看的使用指南|给人读，不写 agent 行为规则|

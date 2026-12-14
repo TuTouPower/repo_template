@@ -45,7 +45,6 @@ def test_repeated_path_access_resolves_common_dir_once(
         context.state_dir
         context.ledger_path
         context.audit_path
-        context.goal_path
         context.statusline_path
         context.sync_state_path
 

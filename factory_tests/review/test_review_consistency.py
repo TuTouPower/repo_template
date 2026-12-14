@@ -12,10 +12,6 @@ from git_repo_support import state_file
 from repo_task import commit_txn, statusline
 from repo_task.context import RepoContext, TaskDataError
 from repo_task.monitoring import git_tree_entries, git_worktree_entries, review_scope_fingerprint, validate_task_core_asset_changes
-from template_sync.context import SyncContext
-from template_sync.entity_storage_migration import (
-    MigrationError, entity_storage_migration_status, migrate_entity_storage,
-)
 
 
 SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
@@ -41,40 +37,6 @@ def consumer(tmp_path, monkeypatch):
     git_run(root, "add", "-A")
     git_run(root, "commit", "-m", "initial")
     return root
-
-
-def test_old_active_spike_alone_requires_and_completes_migration(consumer):
-    (consumer / ".repo_template/entity_schema.json").unlink()
-    report = consumer / "docs/spikes/s001_sample/report.md"
-    report.parent.mkdir(parents=True)
-    report.write_text("# Active spike\n\nStill investigating.\n")
-    git_run(consumer, "add", "-A")
-    git_run(consumer, "commit", "-m", "legacy spike")
-    sync = SyncContext.for_consumer(consumer)
-    assert entity_storage_migration_status(sync)
-    migrate_entity_storage(sync, write=True)
-    upgraded = consumer / "docs/spikes/s0001_sample/report.md"
-    assert upgraded.is_file()
-    assert upgraded.read_text().startswith("---\n")
-    assert not report.exists()
-    assert entity_storage_migration_status(sync) == []
-    assert migrate_entity_storage(sync, write=True) == []
-
-
-@pytest.mark.parametrize("field,value", [("tid", "t999"), ("slug", "other")])
-def test_migration_rejects_archived_task_identity_mismatch(consumer, field, value):
-    source = consumer / "docs/archive/tasks/t001_alpha"
-    source.mkdir(parents=True)
-    fm = {"tid": "t001", "slug": "alpha", "status": "done"}
-    fm[field] = value
-    from repo_task.documents import dump_front_matter
-    (source / "progress.md").write_text(dump_front_matter(fm) + "\n# Progress\n")
-    git_run(consumer, "add", "-A")
-    git_run(consumer, "commit", "-m", "invalid archive")
-    with pytest.raises(MigrationError, match="不一致|目录名与 front matter 不符"):
-        migrate_entity_storage(SyncContext.for_consumer(consumer), write=True)
-    assert source.is_dir()
-    assert not (consumer / "docs/tasks/t0001_alpha").exists()
 
 
 def _begin(root):

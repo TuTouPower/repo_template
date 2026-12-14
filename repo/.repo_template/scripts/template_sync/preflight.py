@@ -1,14 +1,18 @@
 """status/plan/apply 共用只读迁移与数据预检。"""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from repo_task.specs import validate_specs
 
 from . import context as ctx
-from .entity_storage_migration import build_migration_plan, entity_storage_migration_status
-from .migrations import MIGRATIONS, _workflow_writes
-from .state_root_migration import _registered_worktrees
+from .migrations import MIGRATIONS
+from .v4_cleanup_migration import (
+    registered_worktrees,
+    unmerged_task_branches,
+    validate_current_entities,
+    validate_findings_and_spikes,
+)
 
 
 @dataclass(frozen=True)
@@ -22,55 +26,58 @@ def sync_preflight(src: Path, sync: ctx.SyncContext) -> SyncPreflight:
     migrations = []
     blockers = []
     try:
-        worktrees = _registered_worktrees(sync)
+        worktrees = registered_worktrees(sync)
     except ctx.SyncError as error:
         blockers.append(f"worktree: {error}")
     else:
         if worktrees:
             blockers.append("仍有已登记 worktree；先收尾：" + "、".join(worktrees))
 
-    # 本轮统一实体计划：构建一次，供 entity-storage 的 findings / blockers 与
-    # apply 的备份路径、执行复用；构建失败交回常规路径产生 BLOCKED 报告。
-    entity_plan = None
+    try:
+        unmerged = unmerged_task_branches(sync)
+    except ctx.SyncError as error:
+        blockers.append(f"branch: {error}")
+    else:
+        if unmerged:
+            blockers.append("仍有未合入的 task 分支；先完成 integrate 或清理：" + "、".join(unmerged))
+
     for migration in MIGRATIONS:
         try:
-            if migration.kind == "entity-storage":
-                wf_writes = _workflow_writes(sync, src)
-                try:
-                    entity_plan = build_migration_plan(
-                        sync, workflow_writes=wf_writes
-                    )
-                except (ctx.SyncError, ctx.TaskDataError, ValueError, OSError):
-                    entity_plan = None
-                findings = entity_storage_migration_status(
-                    sync, plan=entity_plan, workflow_writes=wf_writes
-                )
-            else:
-                findings = migration.findings(sync, src)
+            findings = migration.findings(sync, src)
         except (ctx.SyncError, ctx.TaskDataError, OSError, ValueError) as error:
             blockers.append(f"{migration.kind}: {error}")
             continue
-        # entity-storage 会将 docs/archive/tasks_audit.log 直接并入 common 状态目录，提前拦截目标冲突。
-        if migration.kind == "entity-storage" and (sync.consumer / "docs/archive/tasks_audit.log").is_file():
-            from repo_task.context import common_state_dir
-            if (common_state_dir(sync.consumer) / "tasks_audit.log").exists() or (sync.consumer / "docs/runtime/tasks_audit.log").is_file():
-                blockers.append("entity-storage: tasks_audit.log 已存在；请先解决 docs/archive/tasks_audit.log 冲突")
         if findings:
             migrations.append((migration.kind, tuple(findings)))
-            block_sync = replace(sync, entity_plan=entity_plan) if entity_plan is not None else sync
-            blockers.extend(f"{migration.kind}: {item}" for item in migration.blockers(block_sync, src))
-    # specs-layout 迁移负责补齐旧布局 front matter；之后验证正式契约（entity-storage 未收敛前兼容旧 3 位 tNNN）。
+            blockers.extend(f"{migration.kind}: {item}" for item in migration.blockers(sync, src))
+
     migration_kinds = {kind for kind, _ in migrations}
-    if "specs-layout" not in migration_kinds:
-        blockers.extend(
-            "docs/specs front matter 契约违规：" + item
-            for item in validate_specs(
-                sync.consumer, allow_legacy_tid=("entity-storage" in migration_kinds)
-            )
-        )
-    if sync.legacy_state_path().exists() and (sync.consumer / ".repo_template/sync_state.json").exists():
-        blockers.append("legacy-state / state-root: 两份旧 state 并存；请先核对并合并来源与 user_prompts，保留一份后再同步")
+    spec_errors = validate_specs(sync.consumer)
+    if "v4-cleanup" in migration_kinds:
+        spec_errors = [
+            item for item in spec_errors
+            if not item.endswith("front matter 只允许 slug/status 两个键，多余字段：tasks")
+        ]
+    blockers.extend(
+        "docs/specs front matter 契约违规：" + item
+        for item in spec_errors
+    )
+
+    if not blockers:
+        try:
+            if "v4-cleanup" in migration_kinds:
+                validate_findings_and_spikes(sync)
+            else:
+                validate_current_entities(sync)
+        except (ctx.SyncError, ctx.TaskDataError, OSError, ValueError) as error:
+            blockers.append(f"entities: {error}")
+
     if blockers:
-        return SyncPreflight(tuple(migrations), "数据阻断项（尚未写盘）：\n- " + "\n- ".join(blockers)
-                             + "\n修复方案：核对并修复以上数据，单独批准并提交修复后，再运行 plan / apply。", entity_plan)
-    return SyncPreflight(tuple(migrations), entity_plan=entity_plan)
+        return SyncPreflight(
+            tuple(migrations),
+            "数据阻断项（尚未写盘）：\n- "
+            + "\n- ".join(blockers)
+            + "\n修复方案：核对并修复以上数据，单独批准并提交修复后，再运行 plan / apply。",
+            None,
+        )
+    return SyncPreflight(tuple(migrations), entity_plan=None)

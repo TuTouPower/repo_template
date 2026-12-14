@@ -10,7 +10,7 @@ from .documents import (
     parse_front_matter_text,
 )
 from .spikes import SpikeMetadataError, validate_spike_metadata
-from .specs import SpecError, active_specs
+from .specs import SpecError, active_specs, validate_task_spec_refs
 
 
 def _prose(text):
@@ -104,17 +104,13 @@ def _resolve_and_validate_spike(root, sid, visited=None):
 
 def check_finalization(root, tid, task_dir):
     try:
-        specs = active_specs(root)
+        active_specs(root)
+        progress_path = task_dir / ctx.PROGRESS_FILE
+        fm, _ = parse_front_matter(progress_path)
+        validate_task_spec_refs(root, fm, source=progress_path.as_posix())
     except SpecError as error:
-        raise ValueError(f"spec front matter 校验失败：{error}") from error
-    included = any(tid in spec["tasks"] for spec in specs)
+        raise ValueError(f"spec 校验失败：{error}") from error
     note_text = (task_dir / ctx.PROGRESS_FILE).read_text(encoding="utf-8")
-    if not included and not re.search(r"(?m)^- specs_index: not_applicable: \S.+$", note_text):
-        candidates = "\n".join(f"- {spec['path']} tasks={spec['tasks']}" for spec in specs) or "- （无 active spec）"
-        raise ValueError(
-            f"当前 task 未进入任何 active spec 的 tasks；候选 spec：\n{candidates}\n"
-            f"无长期 spec 变更时在 {ctx.PROGRESS_FILE} 写 - specs_index: not_applicable: 原因"
-        )
     combined = note_text + "\n" + (task_dir / "task.md").read_text(encoding="utf-8")
     for sid in _references(combined, "s"):
         _resolve_and_validate_spike(root, sid)

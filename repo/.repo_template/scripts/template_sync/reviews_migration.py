@@ -24,6 +24,7 @@ class ReviewPlan:
     keep: tuple[Path, ...]
     moves: tuple[tuple[Path, Path], ...]
     deletions: tuple[Path, ...]
+    retire_archive_gitkeep: bool
     findings: tuple[str, ...]
     reports: tuple[str, ...]
 
@@ -41,8 +42,19 @@ def _validate_dates(sync: ctx.SyncContext, paths: list[Path]) -> None:
         )
 
 
+def _archive_has_only_removable_entries(archive: Path, planned_archive_dirs: set[Path]) -> bool:
+    if not archive.is_dir() or archive.is_symlink():
+        return False
+    entries = list(archive.iterdir())
+    if not entries:
+        return False
+    remaining = [p for p in entries if p not in planned_archive_dirs]
+    return len(remaining) == 1 and remaining[0].name == ".gitkeep" and remaining[0].is_file() and not remaining[0].is_symlink()
+
+
 def _plan_reviews(sync: ctx.SyncContext) -> ReviewPlan:
     live_dir = sync.consumer / LIVE
+    archive_dir = sync.consumer / ARCHIVE
     all_dirs = _dirs(sync.consumer, LIVE) + _dirs(sync.consumer, ARCHIVE)
     _validate_dates(sync, all_dirs)
     ordered = sorted(all_dirs, key=lambda path: (path.name[:15], path.name), reverse=True)
@@ -58,13 +70,21 @@ def _plan_reviews(sync: ctx.SyncContext) -> ReviewPlan:
             raise ctx.SyncError(f"review 同名冲突，停止迁移：{path} -> {target}")
         moves.append((path, target))
 
+    planned_archive_dirs = {src for src, _ in moves if src.parent == archive_dir} | {
+        path for path in deletions if path.parent == archive_dir
+    }
+    retire_gitkeep = _archive_has_only_removable_entries(archive_dir, planned_archive_dirs)
+
     move_lines = tuple(f"{sync.rel(src)} -> {LIVE}/{src.name}" for src, _ in moves)
-    findings = move_lines + tuple(sync.rel(path) for path in deletions)
-    reports = move_lines + tuple(f"删除旧 review：{sync.rel(path)}" for path in deletions)
+    gitkeep_finding = (f"清理退役占位 {ARCHIVE}/.gitkeep",) if retire_gitkeep else ()
+    gitkeep_report = (f"删除退役占位：{ARCHIVE}/.gitkeep",) if retire_gitkeep else ()
+    findings = move_lines + tuple(sync.rel(path) for path in deletions) + gitkeep_finding
+    reports = move_lines + tuple(f"删除旧 review：{sync.rel(path)}" for path in deletions) + gitkeep_report
     return ReviewPlan(
         keep=keep,
         moves=tuple(moves),
         deletions=deletions,
+        retire_archive_gitkeep=retire_gitkeep,
         findings=findings,
         reports=reports,
     )
@@ -89,6 +109,10 @@ def migrate_reviews(sync: ctx.SyncContext, *, write: bool = False) -> list[str]:
     for path in plan.deletions:
         shutil.rmtree(path)
     archive = sync.consumer / ARCHIVE
-    if archive.is_dir() and not any(archive.iterdir()):
+    if plan.retire_archive_gitkeep:
+        gitkeep = archive / ".gitkeep"
+        if gitkeep.is_file() and not gitkeep.is_symlink():
+            gitkeep.unlink()
+    if archive.is_dir() and not archive.is_symlink() and not any(archive.iterdir()):
         archive.rmdir()
     return reports

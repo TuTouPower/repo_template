@@ -30,11 +30,11 @@ git merge --no-ff --no-commit <branch-or-tail>
 → 停在未提交 merge 状态
 ```
 
-此时运行 `docs/blueprint/testing.md` 声明的合并后验证：
+此时运行 `task.py integrate {tid} --verify` 执行 `docs/blueprint/testing.md` `## full_gate_cmd` 声明的合并前全量回归与生产构建门禁（整条链合入默认分支前集中验证 1 次；不含 `.repo_template/tests` 模板自测），并写入绑定当前 staged tree 的验证凭证：
 
-- 通过：以同一命令加 `--continue`；脚本重算 Git 自动合并 tree，校验核心资产所有权与内容一致性（含纯新增旁支 `draft` 白名单），拒绝非冲突文件在 merge 期间发生的额外内容变化，然后创建 merge commit、写 `integrated` 事件并删除已完全合入的分支；
+- 通过：以同一命令加 `--continue`；脚本核验 `--verify` 凭证与当前 staged tree 一致（若用户明确批准跳过门禁，可加 `--skip-gate --reason <理由>`），重算 Git 自动合并 tree，校验核心资产所有权与内容一致性（含纯新增旁支 `draft` 白名单），拒绝非冲突文件在 merge 期间发生的额外内容变化，然后创建 merge commit、写 `integrated` 事件并删除已完全合入的分支；
 - 失败：`git merge --abort`，保留 task 分支继续修复；
-- 冲突：只在 Git 原始冲突路径中按双方语义解决并 `git add`，无法判断时停止请用户裁决；不要在主仓顺手修改非冲突文件。解决后先验证，再 `--continue`。
+- 冲突：只在 Git 原始冲突路径中按双方语义解决并 `git add`，无法判断时停止请用户裁决；不要在主仓顺手修改非冲突文件。解决后先重新运行 `task.py integrate {tid} --verify`，再 `--continue`。
 
 中断后用 `git status` 判断 pending merge。
 

@@ -80,16 +80,15 @@ def consumer(tmp_path: Path) -> Path:
     skill = root / ".repo_template/skills/task-run"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("---\ndescription: run\n---\n", encoding="utf-8")
-    for rel in (".agents/skills", ".claude/skills"):
-        host = root / rel
-        host.mkdir(parents=True)
-        (host / "task-run").symlink_to("../../.repo_template/skills/task-run")
+    host = root / ".agents/skills"
+    host.mkdir(parents=True)
+    (host / "task-run").symlink_to("../../.repo_template/skills/task-run")
     policy = root / "docs/blueprint/testing.md"
     policy.parent.mkdir(parents=True)
     policy.write_text(
         "## verification_policy\n\nproject_configured\n\n"
-        "## verification_notes\n\n测试。\n\n## doctor_cmd\n\n无\n\n"
-        "## test_cmd\n\n无\n\n## blackbox_verify\n\n无\n",
+        "## verification_notes\n\n测试。\n\n## full_gate_cmd\n\n无\n\n"
+        "## live_verify_guide\n\n无\n",
         encoding="utf-8",
     )
     state_file(root, "sync_state.json").write_text(
@@ -283,10 +282,12 @@ def test_healthcheck_reports_dangling_skill_links(consumer, tmp_path, monkeypatc
     bin_dir = install_fake_md_kx(tmp_path)
     monkeypatch.setenv("PATH", str(bin_dir) + ":" + str(Path("/usr/bin")))
     sync = ctx.SyncContext.for_consumer(consumer)
-    for rel in (".agents/skills/task-run", ".claude/skills/task-run"):
-        link = consumer / rel
-        link.unlink()
-        link.symlink_to("../../.repo_template/skills/missing")
+    agents_link = consumer / ".agents/skills/task-run"
+    agents_link.unlink()
+    agents_link.symlink_to("../../.repo_template/skills/missing")
+    claude_link = consumer / ".claude/skills/task-run"
+    claude_link.parent.mkdir(parents=True, exist_ok=True)
+    claude_link.symlink_to("../../.repo_template/skills/task-run")
     issues = run_healthcheck(sync)
     assert any(".agents/skills/task-run" in issue for issue in issues)
     assert any(".claude/skills/task-run" in issue for issue in issues)

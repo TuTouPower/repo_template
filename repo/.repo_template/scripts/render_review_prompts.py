@@ -35,11 +35,14 @@ from repo_task import context as ctx
 from repo_task.context import PROGRESS_FILE, RepoContext, TaskDataError
 from repo_task.documents import (
     atomic_write_text,
+    extract_ac_statuses,
     extract_h2_section_lines,
     parse_front_matter as _parse_front_matter,
+    validate_draft_task_documents,
 )
 from repo_task.git_ops import _git
 from repo_task.monitoring import (
+    REVIEW_PROCESS_FILES,
     REVIEW_PROMPT_OUTPUT_FILES,
     review_scope_fingerprint as monitoring_scope_fingerprint,
 )
@@ -47,8 +50,9 @@ from repo_task.store import (
     load_review_templates,
     resolve_baseline_spec_text,
     resolve_task_location,
+    task_record,
 )
-from repo_task.specs import load_spec
+from repo_task.specs import load_spec, parse_spec_slug_list
 
 PLACEHOLDER_RE = re.compile(
     r"\{(tid|slug|spec_path|task_dir_rel|task_dir|repo_root|diff_anchor|review_level|contract_section|context_section|review_scope_fingerprint)\}"
@@ -160,33 +164,177 @@ def validate_output_format_template(template: str, *, source: str | Path) -> Non
             )
 
 
-def linked_spec_summary(task_dir: Path, *, repo: RepoContext) -> str:
-    task_md = task_dir / "task.md"
-    if not task_md.is_file():
-        return ""
-    linked = None
-    for line in task_md.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if stripped.startswith("- "):
-            stripped = stripped[2:]
-        if stripped.startswith("关联 spec："):
-            linked = stripped.split("：", 1)[1].strip()
-            break
-    if not linked or linked == "无":
-        return ""
-    path, _rel = resolve_repo_path(Path(linked), repo=repo, label="关联 spec", require_file=True)
+def linked_spec_summary(fm: dict, *, repo: RepoContext) -> str:
     try:
-        spec = load_spec(path, root=repo.root)
+        slugs = parse_spec_slug_list(fm.get("spec", ""), source=f"{fm.get('tid', '?')}.spec")
     except TaskDataError as error:
-        sys.exit(f"关联 spec 无法读取：{error}")
-    tasks = ", ".join(spec["tasks"])
-    return (
-        "## 关联 spec\n\n"
-        f"- 路径：`{linked}`\n"
-        f"- 标题：{spec['title']}\n"
-        f"- 状态：{spec['status']}；tasks：{tasks}\n"
-        "请核对实现是否破坏该 spec 描述的既有行为；需要时直接读取路径。\n"
+        sys.exit(f"关联 spec 声明非法：{error}")
+    if not slugs:
+        return ""
+    require_active = fm.get("status") == "active"
+    blocks = ["## 关联 spec", ""]
+    for slug in slugs:
+        rel = f"docs/specs/{slug}.md"
+        path, _rel = resolve_repo_path(Path(rel), repo=repo, label="关联 spec", require_file=True)
+        try:
+            spec = load_spec(path, root=repo.root)
+        except TaskDataError as error:
+            sys.exit(f"关联 spec 无法读取：{error}")
+        if require_active and spec["status"] != "active":
+            sys.exit(
+                f"关联 spec 状态非法：{rel} 当前为 {spec['status']!r}（active task 仅允许关联 active spec）"
+            )
+        blocks.append(f"- `{rel}` — {spec['title']}（status={spec['status']}）")
+    blocks.append("请核对实现是否破坏上述 spec 描述的既有行为；需要时直接读取路径。")
+    return "\n".join(blocks) + "\n"
+
+
+def validate_review_freeze_gate(
+    task_dir: Path, fm: dict, spec_text: str, *, repo: RepoContext,
+) -> None:
+    """派审前冻结门禁：AC 非空且唯一全勾、Markdown 零漂移、无未分类未跟踪文件、旁支草稿合法。"""
+    # 1. AC 勾选完整性（必须至少有 1 条 AC 且无重复 ID）
+    from repo_task.documents import _extract_markdown_section, _strip_code_blocks
+
+    ac_statuses = extract_ac_statuses(spec_text)
+    if not ac_statuses:
+        sys.exit(
+            "派审冻结门禁失败：task.md 验收标准未定义任何合法 AC（至少须有 1 条 `- [x] AC-NNNN：...`）；"
+            "请先补齐并验证验收标准后再渲染 review prompt"
+        )
+    acceptance_section = _strip_code_blocks(_extract_markdown_section(spec_text, 3, "验收标准") or "")
+    ac_line_re = re.compile(
+        rf"^\s*-\s*\[[ xX]\]\s*(?:\[deploy\]\s*)?(AC-{ctx.CANONICAL_4DIGIT_RE})(?![0-9])"
     )
+    seen_acs: set[str] = set()
+    dup_acs: list[str] = []
+    for line in acceptance_section.splitlines():
+        m_ac = ac_line_re.match(line)
+        if not m_ac:
+            continue
+        ac_id = m_ac.group(1)
+        if ac_id in seen_acs and ac_id not in dup_acs:
+            dup_acs.append(ac_id)
+        seen_acs.add(ac_id)
+    if dup_acs:
+        sys.exit(
+            f"派审冻结门禁失败：task.md 存在重复 AC 编号（{', '.join(dup_acs)}）；请去重后再派审"
+        )
+    unchecked = [ac_id for ac_id, checked in ac_statuses if not checked]
+    if unchecked:
+        sys.exit(
+            f"派审冻结门禁失败：task.md 仍有未勾选 AC（{', '.join(unchecked)}）；"
+            "请先完成验证并将全部 AC 勾选为 `- [x]` 后再渲染 review prompt"
+        )
+
+    if fm.get("status") != "active":
+        return
+
+    # 2. Markdown 零格式漂移
+    import md_format
+    try:
+        changed_md = md_format.collect_changed(repo=repo)
+        if changed_md:
+            drift = md_format.format_paths(changed_md, repo=repo, check=True)
+            if drift:
+                sys.exit(
+                    f"派审冻结门禁失败：存在 Markdown 格式漂移（{', '.join(drift)}）；"
+                    "请先运行 `python3 .repo_template/scripts/md_format.py --changed` 后再派审"
+                )
+    except md_format.MdFormatError as error:
+        sys.exit(f"派审冻结门禁失败（Markdown 格式校验）：{error}")
+
+    # 3. 扫描未跟踪文件 & 4. 校验新增旁支 draft 合规性（同时覆盖未跟踪与已 git add -N / 暂存的新增旁支目录）
+    others_res = _git(["ls-files", "--others", "--exclude-standard", "-z"], repo=repo)
+    if others_res.returncode != 0:
+        sys.exit(f"派审冻结门禁失败：git ls-files --others 失败：{others_res.stderr.strip()}")
+    untracked = [p for p in others_res.stdout.split("\0") if p]
+    added_tasks_res = _git(["diff", "--name-only", "--diff-filter=A", "-z", "HEAD", "--", "docs/tasks"], repo=repo)
+    if added_tasks_res.returncode != 0:
+        sys.exit(f"派审冻结门禁失败：git diff HEAD -- docs/tasks 失败：{added_tasks_res.stderr.strip()}")
+    added_task_paths = [p for p in added_tasks_res.stdout.split("\0") if p]
+    owner_prefix = f"docs/tasks/{task_dir.name}/"
+    side_draft_dirs: dict[str, list[str]] = {}
+    unclassified: list[str] = []
+    for rel in untracked:
+        if rel.startswith(owner_prefix) and rel[len(owner_prefix):] in REVIEW_PROCESS_FILES:
+            continue
+        if rel.startswith((".scratch/", "docs/findings/")):
+            continue
+        if rel.startswith("docs/tasks/"):
+            parts = rel.split("/")
+            if len(parts) >= 3 and parts[2] != task_dir.name:
+                side_draft_dirs.setdefault(parts[2], []).append(rel)
+                continue
+        unclassified.append(rel)
+    for rel in added_task_paths:
+        if rel.startswith("docs/tasks/"):
+            parts = rel.split("/")
+            if len(parts) >= 3 and parts[2] != task_dir.name:
+                bucket = side_draft_dirs.setdefault(parts[2], [])
+                if rel not in bucket:
+                    bucket.append(rel)
+
+    for dir_name, files in sorted(side_draft_dirs.items()):
+        side_dir = repo.root / "docs/tasks" / dir_name
+        if side_dir.is_symlink() or not side_dir.is_dir():
+            sys.exit(
+                f"派审冻结门禁失败：旁支目录 docs/tasks/{dir_name}/ 必须是常规目录（拒绝软链）"
+            )
+        head_check = _git(
+            ["ls-tree", "-z", "--name-only", "HEAD", "--", f"docs/tasks/{dir_name}"],
+            repo=repo,
+        )
+        if head_check.returncode != 0:
+            sys.exit(f"派审冻结门禁失败：无法检查基线旁支目录：{head_check.stderr.strip()}")
+        if head_check.stdout.strip("\0"):
+            sys.exit(
+                f"派审冻结门禁失败：docs/tasks/{dir_name}/ 在基线 HEAD 已存在；"
+                "旁支豁免仅允许本分支纯新增的 draft 目录，禁止修改存量任务目录"
+            )
+        all_children = list(side_dir.rglob("*"))
+        invalid_children = [
+            child.relative_to(side_dir).as_posix()
+            for child in all_children
+            if child.is_symlink()
+            or not child.is_file()
+            or child.parent != side_dir
+            or child.name not in {"task.md", PROGRESS_FILE}
+        ]
+        if invalid_children:
+            sys.exit(
+                f"派审冻结门禁失败：旁支目录 docs/tasks/{dir_name}/ 含非草稿/嵌套/软链条目"
+                f"（{', '.join(sorted(invalid_children))}）；仅允许顶层常规文件 task.md 与 {PROGRESS_FILE}"
+            )
+        side_task_md = side_dir / "task.md"
+        side_prog_md = side_dir / PROGRESS_FILE
+        if not (side_task_md.is_file() and side_prog_md.is_file()):
+            sys.exit(
+                f"派审冻结门禁失败：旁支草稿 docs/tasks/{dir_name}/ 缺少 task.md 或 {PROGRESS_FILE}"
+            )
+        try:
+            s_fm, s_body = _parse_front_matter(side_prog_md, repo=repo)
+            rec = task_record(s_fm, directory=f"docs/tasks/{dir_name}", source=f"docs/tasks/{dir_name}/{PROGRESS_FILE}")
+        except TaskDataError as error:
+            sys.exit(f"派审冻结门禁失败：旁支草稿 docs/tasks/{dir_name}/ 元数据非法：{error}")
+        if rec["status"] != "draft":
+            sys.exit(
+                f"派审冻结门禁失败：旁支目录 docs/tasks/{dir_name}/ status={rec['status']!r}（须为 draft）"
+            )
+        draft_problems, _ = validate_draft_task_documents(
+            side_task_md.read_text(encoding="utf-8"), s_body,
+        )
+        if draft_problems:
+            sys.exit(
+                f"派审冻结门禁失败：旁支草稿 docs/tasks/{dir_name}/ 未通过草稿校验（{'；'.join(draft_problems)}）；"
+                "存在占位符或残缺会导致跌出指纹豁免白名单"
+            )
+
+    if unclassified:
+        sys.exit(
+            f"派审冻结门禁失败：存在未分类未跟踪文件（{', '.join(sorted(unclassified))}）；"
+            "交付新文件请先执行 `git add -N -- <path...>` 纳入 diff，临时/探针文件请移入 `.scratch/`"
+        )
 
 
 def _normalize_checkboxes(text: str) -> str:
@@ -286,6 +434,9 @@ def render_review_prompts(
         sys.exit(f"{spec_rel}: 缺「{CONTRACT_HEADING}」小节；reviewer 无 AC 锚点，拒绝渲染")
     context = extract_section(spec_text, CONTEXT_HEADING) or "（spec 未填上下文区）"
 
+    # 派审前冻结门禁：AC 全勾、Markdown 零漂移、无未分类未跟踪文件、旁支草稿合法。
+    validate_review_freeze_gate(task_dir, fm, spec_text, repo=repo)
+
     # 先做契约区基线校验（失败时给出可定位的基线错误），再算被审指纹。
     drift = contract_drift_notice(
         spec_rel, diff_anchor, contract, tid=fm["tid"], spec_source_sha=fm["spec_source_sha"], repo=repo
@@ -330,7 +481,7 @@ def render_review_prompts(
             ),
         }
 
-    linked = linked_spec_summary(task_dir, repo=repo)
+    linked = linked_spec_summary(fm, repo=repo)
     extras = "\n".join(part for part in (linked, drift) if part)
     if extras:
         prompts = {

@@ -26,7 +26,6 @@ CONTRACT_MODULES = frozenset({
     "test_task_document_validation.py",
     "test_task_archive_dir.py",
     "test_plan.py",
-    "test_view_server.py",
     "test_review_status.py",
     "test_repo_cleanup.py",
     "test_specs.py",
@@ -95,15 +94,12 @@ def test_testing_md_default_commands_use_contract_marker():
     text = (REPO_ROOT / "docs/blueprint/testing.md").read_text(encoding="utf-8")
     if _section(text, "verification_policy").strip() == "project_configured":
         pytest.skip("项目已显式选择验证策略，跳过模板默认命令检查")
-    doctor = _section(text, "doctor_cmd")
-    test_cmd = _section(text, "test_cmd")
-    assert _pytest_lines(doctor) == [
-        "pytest .repo_template/tests -q --collect-only -m contract",
-    ], "自定义 test_cmd 的消费仓须先把 verification_policy 改为 project_configured 并填写 verification_notes"
-    assert "command -v md_kx" in doctor
-    assert _pytest_lines(test_cmd) == [
+    full_gate = _section(text, "full_gate_cmd")
+    live_guide = _section(text, "live_verify_guide")
+    assert _pytest_lines(full_gate) == [
         "pytest .repo_template/tests -q -m contract",
-    ], "自定义 test_cmd 的消费仓须先把 verification_policy 改为 project_configured 并填写 verification_notes"
+    ], "自定义 full_gate_cmd 的消费仓须先把 verification_policy 改为 project_configured 并填写 verification_notes"
+    assert live_guide.strip(), "模板默认 testing.md 须包含非空的 live_verify_guide"
 
 
 def test_sync_apply_runs_contract_suite(monkeypatch):

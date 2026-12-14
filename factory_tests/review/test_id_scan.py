@@ -65,21 +65,6 @@ def _bind(monkeypatch, repo):
         monkeypatch.setattr(module, "main", partial(module.main, repo=RepoContext.for_root(repo)))
 
 
-def _migrate_ledger(repo, *, write=False):
-    from md_format import MdFormatError
-    from template_sync.context import SyncContext, SyncError
-    from template_sync.entity_storage_migration import migrate_entity_storage
-
-    sync = SyncContext.for_consumer(repo)
-    try:
-        reports = migrate_entity_storage(sync, write=write)
-        if not write:
-            print("dry-run: " + "; ".join(reports), file=sys.stderr)
-        return reports
-    except (SyncError, IdScanError, MdFormatError, ValueError) as error:
-        raise SystemExit(str(error)) from error
-
-
 # ---------- 四位编号扫描（findings / spikes / tasks） ----------
 
 
@@ -388,26 +373,6 @@ def test_allocation_blocks_on_legacy_ledger_and_hints_migration(tmp_path):
     assert scan_max_id(repo, "d") == 0
 
 
-def test_migrate_legacy_findings_splits_entries(tmp_path, monkeypatch):
-    """A11：findings 旧总账显式迁移为四位 dNNNN_slug.md 并解锁分配。"""
-    repo = _init_repo(tmp_path)
-    _bind(monkeypatch, repo)
-    (repo / "docs/findings.md").write_text(
-        "# 发现总账\n\n## d012 uv lock 平台标记\n\n- 现状：有效\n", encoding="utf-8"
-    )
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-m", "legacy findings")
-
-    _migrate_ledger(repo, write=True)
-    assert not (repo / "docs/findings.md").exists()
-    assert (repo / "docs/findings/d0012_uv_lock.md").is_file()
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-m", "migrate legacy findings")
-
-    findings_mod.main(["new", "--slug", "next_fact"])
-    assert (repo / "docs/findings/d0013_next_fact.md").is_file()
-
-
 def test_historical_branch_is_isolated_from_current_allocation(tmp_path, monkeypatch):
     """旧协议来源保留作历史；不阻断当前取号，也不能作为新协议来源。"""
     from _id_scan import branch_uses_current_schema
@@ -420,83 +385,6 @@ def test_historical_branch_is_isolated_from_current_allocation(tmp_path, monkeyp
     findings_mod.main(["new", "--slug", "demo"])
     assert (repo / "docs/findings/d0001_demo.md").is_file()
     assert not branch_uses_current_schema(repo, "legacy")
-
-
-def test_migrate_legacy_pending_converts_into_tasks(tmp_path, monkeypatch):
-    """P1-11 / v3：旧 docs/pending.md 在 entity_storage 迁移中拆并入 docs/tasks/tNNNN_*。"""
-    repo = _init_repo(tmp_path)
-    _bind(monkeypatch, repo)
-    (repo / "docs/pending.md").write_text(
-        "# 待办\n\n### p047 cli 退出码（2026-07-01 发现）\n\n- 处理：未开\n",
-        encoding="utf-8",
-    )
-    (repo / ".repo_template/entity_schema.json").unlink()
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-m", "legacy pending")
-
-    _migrate_ledger(repo, write=True)
-    assert not (repo / "docs/pending.md").exists()
-    assert not (repo / "docs/pending").exists()
-    assert (repo / "docs/tasks/t0001_cli/progress.md").is_file()
-    assert (repo / "docs/tasks/t0001_cli/task.md").is_file()
-
-
-def test_migrate_legacy_dry_run_is_read_only(tmp_path, capsys):
-    repo = _init_repo(tmp_path)
-    (repo / "docs/pending.md").write_text("# 待办\n\n### p001 old\n", encoding="utf-8")
-    before = (repo / "docs/pending.md").read_bytes()
-
-    _migrate_ledger(repo)
-
-    assert "dry-run" in capsys.readouterr().err
-    assert (repo / "docs/pending.md").read_bytes() == before
-    assert not (repo / "docs/tasks/t0001_old").exists()
-
-
-def test_migrate_legacy_deduplicates_same_number_occupied(tmp_path):
-    """统一计划对同号不同 slug 一次性改号消除重复并升四位。"""
-    repo = _init_repo(tmp_path)
-    (repo / "docs/findings/d012_other.md").write_text("# d012 既有\n", encoding="utf-8")
-    (repo / "docs/findings.md").write_text(
-        "# 发现\n\n## d012 uv lock 平台标记\n\n- 现状：有效\n", encoding="utf-8"
-    )
-
-    _migrate_ledger(repo, write=True)
-    assert not (repo / "docs/findings.md").exists()
-    files = sorted((repo / "docs/findings").glob("d*.md"))
-    from _id_scan import parse_entry_file_name
-
-    nums = [parse_entry_file_name("d", f.name)[0] for f in files]
-    assert len(nums) == len(set(nums)), [f.name for f in files]
-    assert "uv lock" in "\n".join(f.read_text(encoding="utf-8") for f in files)
-
-
-def test_ledger_executor_leaves_formatting_to_apply(tmp_path, monkeypatch):
-    repo = _init_repo(tmp_path)
-    (repo / "docs/findings.md").write_text("# 发现\n\n## d012 uv lock\n\n原始结论。\n")
-
-    def fail_format(_path):
-        raise AssertionError("per-migration formatting is forbidden")
-
-    monkeypatch.setattr(__import__("md_format"), "format_file", fail_format)
-    _migrate_ledger(repo, write=True)
-    assert not (repo / "docs/findings.md").exists()
-    assert (repo / "docs/findings/d0012_uv_lock.md").is_file()
-
-
-def test_migrate_legacy_keeps_all_heading_levels(tmp_path):
-    """旧总账含 # d013 / ###### d014 时不得静默丢条目（DS L254）。"""
-    repo = _init_repo(tmp_path)
-    (repo / "docs/findings.md").write_text(
-        "# 发现\n\n# d013 first level\n\n- 现状：有效\n\n"
-        "###### d014 sixth level\n\n- 现状：有效\n",
-        encoding="utf-8",
-    )
-
-    _migrate_ledger(repo, write=True)
-    assert (repo / "docs/findings/d0013_first_level.md").is_file()
-    assert (repo / "docs/findings/d0014_sixth_level.md").is_file()
-    assert not (repo / "docs/findings.md").exists()
 
 
 # ---------- 分支内同号迁移残留与并发安全 ----------

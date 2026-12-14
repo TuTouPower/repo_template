@@ -417,6 +417,10 @@ def _insert_gap_commit_before_implementation(worktree, first_tip):
     fm, body = parse_front_matter(task_dir / "progress.md")
     fm["diff_anchor"] = gap
     write_front_matter(task_dir / "progress.md", fm, body)
+    from review_support import ensure_review_evidence
+    for name in ("review_code.md", "review_test.md", "review_general.md"):
+        (task_dir / name).unlink(missing_ok=True)
+    ensure_review_evidence(worktree, task_dir, gap)
     payload = json.loads((task_dir / "handoff.json").read_text("utf-8"))
     payload["base_sha"] = gap
     payload["review_scope"] = review_scope_fingerprint(

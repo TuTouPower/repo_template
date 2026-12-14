@@ -21,9 +21,9 @@ reviewed_scope: {review_scope_fingerprint}
 
 上下文区是**已获批准的决策**，不是待商榷提案。「有意不测」列出的分支不出 finding。进入 review 前「未知契约清单」应已无 `UNVERIFIED-BLOCKING`、`UNVERIFIED-SPIKE` 或裸 `UNVERIFIED`；仍有任一标记说明实施前门禁被绕过，按 blocking finding 处理。上下文区写「无」或缺失时，按无特殊约定处理，不据此出 finding。
 
-### read-only 边界
+### read-only 边界与禁重跑重构建
 
-不改代码、不改测试、不改 `task.md` / `progress.md`，不改他人 review 报告，不 `git commit` / `git push`，不派 sub-sub-agent。
+不改代码、不改测试、不改 `task.md` / `progress.md`，不改他人 review 报告，不 `git commit` / `git push`，不派 sub-sub-agent。**禁止在 worktree 内并发重跑全量测试套件、生产构建（如 `pnpm build` / `gradlew` / `docker` E2E）或抢占设备锁**；聚焦代码与测试源码静态审查及端到端证据核查，仅在怀疑单条单测恒真且秒级可验时可单跑该单测文件。
 
 ### 不信任 implementer 自述
 
@@ -111,7 +111,7 @@ reviewer 只建议 follow-up 标题、slug 和阻断性。
 
 `critical` / `important` 为 blocking finding；`minor` 非阻断，但仍须由 implementer 写入 `progress.md` 处置表。
 
-- **职责边界**：你只写 finding 与本报告 `verdict`。`已修` / `遗留` / `撤回` 由 implementer 在 `progress.md` 处置表填写；task 阻塞由实施者记录在实施笔记和 attempt report，不是 reviewer verdict。
+- **职责边界**：你只写 finding 与本报告 `verdict`。`已修` / `遗留` / `撤回` 由 implementer 在 `progress.md` 处置表填写；task 阻塞由实施者记录在实施笔记和 attempt report，不是 reviewer verdict。当全部轴均已 `PASS` 且仅余 `minor` 时，实施方应转旁支草稿记 `遗留` 直接收口，不得为非阻塞 `minor` 改交付代码破坏已通过的 `reviewed_scope`。
 - **PASS**：以 `git -C '{repo_root}' diff` 与代码/测试为准，当前无未解决的 critical / important（可有 minor），且「AC 复验方式」全部为 `TICK-VALID`。
 - **FAIL**：仍存在未解决的 critical / important，或「AC 复验方式」含任一 `TICK-VOID`。
 - **Round N（N≥2）**：追加新 `## Round N` 小节并给**本轮** verdict（脚本取最后一条 `verdict`）。前轮 blocker 须用 diff/代码核实是否已消除或已按撤回流程作废，**不**采信处置表自称「已修」。前轮 blocker 仍在或本轮有新 blocker → FAIL；否则 PASS。

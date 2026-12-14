@@ -35,7 +35,7 @@
 
 ## 轮次上限
 
-`review_limit` / `verify_limit` 在 `progress.md` front matter 持久保存，默认 `5`；只有用户批准后在 worktree 内通过 `task.py edit <tid> --review-limit <N> [--verify-limit <M>] --reason ...` 单调增加绝对上限并记录原因，新 attempt 不清零历史轮次。`--reason` 由调用方填写，代码核对记录与上限严格增加且不接受降低或无理由改动。
+`review_limit` / `verify_limit` 在 `progress.md` front matter 持久保存，默认 `5`；用户批准后可通过 `task.py edit <tid ...> --review-limit <N> [--verify-limit <M>] --reason ...` 单调增加绝对上限并记录原因（主仓 `todo` 支持多 `tid` 批量调整，`active` 仅支持在自身 worktree 内单任务调整），新 attempt 不清零历史轮次。`--reason` 由调用方填写，代码核对记录与上限严格增加且不接受降低或无理由改动。
 
 ## review 门禁失败后的修复
 
@@ -48,8 +48,8 @@
 
 ## 状态恢复与升级
 
-升级到当前单块门禁策略或 v3 四位结构时，先核对 `docs/blueprint/testing.md` 单块门禁（见 [同步规程](sync.md)）。若历史仓残存已退役的 `.repo_template` 旧同步事务或旧 `$GIT_COMMON_DIR/repo_template/graph_transaction/`（`task-combine` 已退役）：未结束或损坏事务会阻断升级，须先在原旧版本工具链完成恢复后重试同步；已完结的历史 `graph_transaction/` 会在 `repo_sync.py apply` 事务内随备份安全退役移除。
+升级到当前 **v4** 协议前，消费仓须已处于 v3（`entity_schema.json` `version: 3`），并按 [同步规程](sync.md) 完成 `testing.md` 升级（`## full_gate_cmd` + `## live_verify_guide`）。若历史仓残存已退役的 `.repo_template` 旧同步事务或旧 `$GIT_COMMON_DIR/repo_template/graph_transaction/`：未结束或损坏事务会阻断升级，须先在原旧版本工具链完成恢复后重试同步。
 
 各 standard worktree 私有 Git 目录的 `repo-task-execution.json` 留存原 reserve identity，ledger 丢失时用于 fail-closed 诊断，不代替 ledger、不入库。
 
-ledger 丢失但 `standard` `done` 分支和入库 `handoff.json` 完整时，运行 `task.py recovery ledger-import {tid} --confirm-stopped` 原子重建完成事件；主仓直修的 `delivery_mode == "direct"` task 不参与 attempt ledger，明确拒绝 `ledger-import`。active、缺分支、缺回执或坏 review 不可猜补，须从备份恢复。`goal` 快照可用 `task.py goal --reset` 重建或 `--clear` 清除。
+ledger 丢失但 `standard` `done` 分支和入库 `handoff.json` 完整时，运行 `task.py recovery ledger-import {tid} --confirm-stopped` 原子重建完成事件；主仓直修的 `delivery_mode == "direct"` task 不参与 attempt ledger，明确拒绝 `ledger-import`。active、缺分支、缺回执或坏 review 不可猜补，须从备份恢复。

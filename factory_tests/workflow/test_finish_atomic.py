@@ -169,7 +169,7 @@ def test_finish_commits_once_with_machine_generated_handoff_in_place(git_repo):
         "base_sha": anchor,
         "spec_source_sha": _git(git_repo, "rev-parse", "HEAD").stdout.strip(),
         "tests": "pytest -q 通过",
-        "blackbox": "无黑盒",
+        "blackbox": "无运行时变更（纯文档/测试夹具）",
         "review": "PASS",
         "review_scope": monitoring.review_scope_fingerprint(
             anchor, "docs/tasks/t0001_alpha", repo_root=worktree, ref="HEAD"

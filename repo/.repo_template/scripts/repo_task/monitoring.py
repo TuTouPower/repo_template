@@ -458,6 +458,25 @@ def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
     return tree
 
 
+def _extract_verification_claims(note_body: str) -> tuple[str, str]:
+    """从 progress.md「收尾报告 / 验收与验证」提取 (- 测试：, - 黑盒：) 文本供 review scope 绑定。
+
+    缺节或缺行时返回空串，确保模板未填/精简 progress.md 不影响基础指纹计算；
+    一旦写入有效验证声明并在 review PASS 后篡改，指纹必然变化。
+    """
+    report = _extract_markdown_section(note_body, 2, "收尾报告")
+    section = _extract_markdown_section(report, 3, "验收与验证") if report is not None else None
+    if section is None:
+        return "", ""
+    lines = _visible_markdown_lines(section)
+    found: dict[str, str] = {}
+    for key, label in (("tests", "测试"), ("blackbox", "黑盒")):
+        pattern = re.compile(rf"^ {{0,3}}-[ \t]+{label}[ \t]*[:：][ \t]*(.*?)[ \t]*$")
+        values = [match.group(1) for match in map(pattern.match, lines) if match]
+        found[key] = values[0] if values else ""
+    return found["tests"], found["blackbox"]
+
+
 def review_scope_fingerprint(
     diff_anchor: str, rel_task_dir: str, *, repo_root: Path | None = None,
     ref: str | None = None, repo: ctx.RepoContext | None = None,
@@ -487,9 +506,13 @@ def review_scope_fingerprint(
             before, after, {task_name}, blob_reader=_scope_blob_reader
         )
         excluded_prefixes = tuple(f"docs/tasks/{name}/" for name in allowed_drafts)
-        digest = hashlib.sha256(b"repo-task-review-scope-v2\0")
+        digest = hashlib.sha256(b"repo-task-review-scope-v3\0")
         task_path = f"docs/tasks/{task_name}/{ctx.PROGRESS_FILE}"
         review_level = "full"
+        canonical_spec = ""
+        recorded_anchor = ""
+        tests_claim = ""
+        blackbox_claim = ""
         text = None
         if ref:
             result = _git(["show", f"{ref}:{task_path}"], root=root)
@@ -498,11 +521,21 @@ def review_scope_fingerprint(
         elif (root / task_path).exists():
             text = (root / task_path).read_text(encoding="utf-8")
         if text is not None:
-            fm, _ = parse_front_matter_text(text, source=task_path)
+            from .specs import parse_spec_slug_list
+
+            fm, note_body = parse_front_matter_text(text, source=task_path)
             review_level = fm.get("review_level", "full")
             if review_level not in ctx.REVIEW_LEVELS:
                 raise ctx.TaskDataError(f"review_level 非法：{review_level!r}")
+            spec_slugs = parse_spec_slug_list(fm.get("spec", ""), source=task_path)
+            canonical_spec = ",".join(sorted(spec_slugs))
+            recorded_anchor = str(fm.get("diff_anchor", "") or "").strip()
+            tests_claim, blackbox_claim = _extract_verification_claims(note_body)
+        _hash_part(digest, b"recorded_diff_anchor", recorded_anchor.encode())
         _hash_part(digest, b"review_level", review_level.encode())
+        _hash_part(digest, b"spec", canonical_spec.encode())
+        _hash_part(digest, b"verification_tests", tests_claim.encode())
+        _hash_part(digest, b"verification_blackbox", blackbox_claim.encode())
         for path in sorted(before.keys() | after.keys()):
             if excluded_prefixes and path.startswith(excluded_prefixes):
                 continue
@@ -626,15 +659,117 @@ def worktree_dirty_summary(root: Path) -> str:
 
 # progress.md「收尾报告 / 验收与验证」中的模板占位；handoff 的 tests/blackbox/review 不得是这些值
 HANDOFF_PLACEHOLDERS = ("待执行时填写",)
+_EMPTY_BLACKBOX_CLAIMS = frozenset({
+    "通过", "已通过", "已验证", "验证完成", "验证通过", "功能正常", "已测", "正常",
+    "pass", "ok", "done",
+    "同上", "同测试", "见单测", "单测通过", "单元测试通过",
+    "无", "无黑盒", "不适用", "n/a", "none",
+})
 _SUMMARY_LINES = (("tests", "测试"), ("blackbox", "黑盒"), ("review", "review"))
 _FOLLOW_UP_PATH_RE = re.compile(
     rf"^docs/tasks/(t{ctx.CANONICAL_4DIGIT_RE})_[a-z][a-z0-9_]*/{re.escape(ctx.PROGRESS_FILE)}$"
 )
 _FINDING_PATH_RE = re.compile(rf"^docs/findings/(d{ctx.CANONICAL_4DIGIT_RE})_[^/]+\.md$")
+_GOVERNANCE_TASK_RE = re.compile(rf"^docs/tasks/(t{ctx.CANONICAL_4DIGIT_RE}_[a-z][a-z0-9_]*)/(.+)$")
+_GOVERNANCE_REVIEW_RE = re.compile(
+    r"^docs/reviews/review_\d{8}[^/]*/(?:review_[^/]+\.md|adoption_decision\.md)$"
+)
+_GOVERNANCE_SPIKE_RE = re.compile(
+    rf"^docs/spikes/(s{ctx.CANONICAL_4DIGIT_RE}_[a-z][a-z0-9_]*)/(?:report\.md|code/.+)$"
+)
+_GOVERNANCE_FINDING_RE = re.compile(rf"^docs/findings/d{ctx.CANONICAL_4DIGIT_RE}_[a-z][a-z0-9_]*\.md$")
+_GOVERNANCE_SPEC_RE = re.compile(r"^docs/specs/[a-z][a-z0-9_]*\.md$")
+_GOVERNANCE_ADR_RE = re.compile(r"^docs/blueprint/decisions/\d{8}_[a-z][a-z0-9_]*\.md$")
+
+
+def _is_safe_governance_status(code: str) -> bool:
+    """治理白名单只放行新增/修改（?? / A / M），拒绝删除、冲突、类型变更与重命名/复制。"""
+    if code == "??":
+        return True
+    if len(code) != 2:
+        return False
+    return code[0] in (" ", "A", "M") and code[1] in (" ", "M")
+
+
+def classify_governance_dirty_paths(repo: ctx.RepoContext) -> dict[str, list[str]]:
+    """划分主仓未提交路径为「前置治理资产白名单（governance）」与「阻断业务脏改动（blocked）」。"""
+    from .documents import parse_front_matter
+    from .store import task_effective_state
+
+    result = _git(["status", "--porcelain", "-z", "--untracked-files=all"], root=repo.root, repo=repo)
+    if result.returncode != 0:
+        raise ctx.TaskDataError(f"无法检查工作区状态：{result.stderr.strip()}")
+    raw_entries = result.stdout.split("\0")
+    path_codes: dict[str, list[str]] = {}
+    idx = 0
+    while idx < len(raw_entries):
+        entry = raw_entries[idx]
+        idx += 1
+        if not entry:
+            continue
+        code = entry[:2]
+        path = entry[3:]
+        path_codes.setdefault(path, []).append(code)
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx < len(raw_entries) and raw_entries[idx]:
+                path_codes.setdefault(raw_entries[idx], []).append(code)
+            idx += 1
+
+    governance: list[str] = []
+    blocked: list[str] = []
+    task_dir_ok_cache: dict[str, bool] = {}
+
+    def _is_pre_exec_task_dir(dir_name: str) -> bool:
+        if dir_name in task_dir_ok_cache:
+            return task_dir_ok_cache[dir_name]
+        tdir = repo.root / "docs/tasks" / dir_name
+        prog = tdir / ctx.PROGRESS_FILE
+        ok = False
+        if tdir.is_dir() and not tdir.is_symlink() and prog.is_file() and not prog.is_symlink():
+            if not (tdir / "handoff.json").exists() and not list(tdir.glob("review_*.md")):
+                try:
+                    fm, _ = parse_front_matter(prog, repo=repo)
+                    tid = dir_name.split("_", 1)[0]
+                    if (
+                        fm.get("status") in ("draft", "parked", "todo")
+                        and fm.get("tid") == tid
+                        and not task_effective_state(tid, fm, repo=repo)
+                    ):
+                        ok = True
+                except ctx.TaskDataError:
+                    ok = False
+        task_dir_ok_cache[dir_name] = ok
+        return ok
+
+    for rel in sorted(path_codes):
+        codes = path_codes[rel]
+        if not all(_is_safe_governance_status(code) for code in codes):
+            blocked.append(rel)
+            continue
+        m_task = _GOVERNANCE_TASK_RE.match(rel)
+        if m_task:
+            dir_name, inner = m_task.group(1), m_task.group(2)
+            if inner in ("task.md", ctx.PROGRESS_FILE) and _is_pre_exec_task_dir(dir_name):
+                governance.append(rel)
+            else:
+                blocked.append(rel)
+            continue
+        if (
+            _GOVERNANCE_REVIEW_RE.match(rel)
+            or _GOVERNANCE_SPIKE_RE.match(rel)
+            or _GOVERNANCE_FINDING_RE.match(rel)
+            or _GOVERNANCE_SPEC_RE.match(rel)
+            or _GOVERNANCE_ADR_RE.match(rel)
+            or rel == "docs/handoff.md"
+        ):
+            governance.append(rel)
+        else:
+            blocked.append(rel)
+    return {"governance": governance, "blocked": blocked}
 
 
 def read_verification_summary(note_body: str) -> dict[str, str]:
-    """读取 progress.md「收尾报告 / 验收与验证」的测试、黑盒、review 三行；空值或模板占位拒绝。"""
+    """读取 progress.md「收尾报告 / 验收与验证」的测试、黑盒、review 三行；空值、占位或空泛黑盒声明拒绝。"""
     report = _extract_markdown_section(note_body, 2, "收尾报告")
     section = _extract_markdown_section(report, 3, "验收与验证") if report is not None else None
     if section is None:
@@ -655,6 +790,11 @@ def read_verification_summary(note_body: str) -> dict[str, str]:
             raise ctx.TaskDataError(
                 f"{ctx.PROGRESS_FILE}「收尾报告 / 验收与验证」的 `- {label}：` 为空或仍是模板占位；"
                 "写入实际验证结果后再 finish"
+            )
+        if key == "blackbox" and value.strip().lower().rstrip("。.") in _EMPTY_BLACKBOX_CLAIMS:
+            raise ctx.TaskDataError(
+                f"{ctx.PROGRESS_FILE}「收尾报告 / 验收与验证」的 `- 黑盒：` 过于空泛（{value!r}）；"
+                "须写明真实运行载体、端到端操作与观测结果及 `.scratch/e2e_tNNNN/` 证据路径（纯文档任务写「无运行时变更（纯文档）」）"
             )
         summary[key] = value
     return summary

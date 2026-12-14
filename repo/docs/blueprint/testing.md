@@ -1,14 +1,10 @@
-# 测试
+# 测试与端到端验效
 
-模板仓默认门禁命令（复制新项目后按实际工具链替换）。章节名 `verification_policy` / `verification_notes` / `doctor_cmd` / `test_cmd` / `blackbox_verify` 是 preflight 与 skill 的机械锚点，不得改名；命令写在对应章节的 bash/sh 代码块，按 Bash 的 `-e -o pipefail` 执行；文字说明不作为可执行命令。未使用某类时章节保留，正文写「无」。每个门禁章节（`doctor_cmd` / `test_cmd` / `blackbox_verify`）只允许一个 bash/sh 代码块；示例、占位符与说明请改用非 bash/sh 围栏或写在正文，多个 bash/sh 块会被直接拒绝，避免示例被拼接成真实门禁执行。
+模板仓默认验证契约（复制新项目后按实际技术栈替换）。章节名 `verification_policy` / `verification_notes` / `full_gate_cmd` / `live_verify_guide` 是 preflight、sync 与 skill 的机械锚点，不得改名。
 
-状态机只校验这些章节存在且格式可执行，不代为运行命令；执行者按 task-work 流程运行并把结果写入 `progress.md`「收尾报告 / 验收与验证」，`finish` 据此生成执行回执（`handoff.json`），reviewer 独立复跑。`repo_sync.py apply` 与 `transaction accept` 每次都校验本文件存在性、项目策略配置与命令格式，--skip-tests 也不跳过策略校验；同步不执行上述项目门禁，实际执行门禁仅为模板工具链契约测试。多块旧配置升级前按[同步规程](../../.repo_template/docs/sync.md)「testing.md 单块门禁迁移」收敛。
-
-默认命令只跑模板工具链的轻量契约（pytest marker `contract`）：解析、文档结构、清理 CLI 等，不建临时 git 仓库、不派发 worktree。工厂全量测试（含调度 / 合并 / 同步集成）位于工厂根 `factory_tests/`，不随模板分发，消费仓只含契约测试。
-
-下列默认命令在消费仓根（工厂验产物时为 `repo/`）的 POSIX shell（Linux/macOS/WSL/Git Bash）执行，需要 Python 3.15.2、PATH 中可运行的 pytest（及其所属 Python 环境）和 PATH 中的 md_kx。任一检查非零退出则停止后续验收，先区分「环境缺工具」与「shell 不兼容」（Windows 原生 shell 无 `command -v`），修复环境或测试后重跑；收集成功只证明可收集，不等于测试通过。
-
-项目自身测试落地后，把 `test_cmd` 换成项目技术栈命令，或在契约命令之后追加。不要把空的 `tests/` 写进命令：pytest 收集到 0 条会以退出码 5 失败。
+- **实施期靶向测试**：task 执行与 review 修复期不强制每轮重跑全量回归与生产构建，由实施 Agent 按本次改动模块自主选择最小相关单测与静态类型检查命令，在 `progress.md` 如实记录；**严禁改动可测代码却跳过靶向测试**。
+- **合并前全量门禁（`full_gate_cmd`）**：只允许一个 bash/sh 代码块（按 Bash `-e -o pipefail` 执行），包含全仓单测/集成、类型检查、lint 与生产构建，下沉至 `task-integrate` 链尾合入默认分支前统一执行 1 次。不要把 `.repo_template/tests` 塞进日常业务 `full_gate_cmd`（模板自身契约测试仅在 `repo_sync.py apply` 升级模板时自动运行）。
+- **端到端实景黑盒验效（`live_verify_guide`）**：黑盒验证的目标是站在真实用户或真实外部调用方入口端到端确认本次修改确实起效，不是写死一段全仓历史回归脚本。凡触及运行时代码、界面、CLI/API 或配置的改动，均须按 `live_verify_guide` 拉起真实运行载体完成端到端实测并在 `.scratch/e2e_{tid}/` 留存客观证据（截图、无障碍树快照或真实进程输出日志），严禁以 mock/jsdom 单测冒充黑盒；纯文档任务声明「无运行时变更（纯文档）」。
 
 ## verification_policy
 
@@ -16,33 +12,23 @@ template_default
 
 ## verification_notes
 
-尚未选择业务验证策略。消费项目必须填写验证范围，说明 doctor/test/blackbox 中不适用项的原因，再将 verification_policy 改为 project_configured。文档或工具链项目也须明确选择，可保留 contract 作为测试；“无黑盒”须写明替代验收方式。
+尚未选择业务验证策略。消费项目必须填写验证范围、靶向测试常用命令与不适用项说明，补齐 `full_gate_cmd` 与 `live_verify_guide` 后，将 `verification_policy` 改为 `project_configured`。
 
-## doctor_cmd
+## full_gate_cmd
 
-环境前置检查：契约测试可成功收集；另需 `md_kx` 在 PATH（Markdown 格式化，见 `.repo_template/scripts/md_format.py`）。
-
-```bash
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 15, 2) else "需要 Python 3.15.2+")'
-pytest .repo_template/tests -q --collect-only -m contract
-command -v md_kx
-```
-
-## test_cmd
-
-日常测试（红/绿）：
+合并入默认分支前的全量回归与构建命令（模板契约需 Python 3.15.2+；消费项目按技术栈替换，例如 `pnpm test && pnpm typecheck && pnpm lint && pnpm build` 或 `pytest tests -q`）：
 
 ```bash
 pytest .repo_template/tests -q -m contract
 ```
 
-填本命令时按「门禁类别清单」逐类覆盖；项目不适用某类写「无」并说明理由。运行时通过 ≠ 类型 / 构建正确，每类须有独立验证。
+## live_verify_guide
 
-## blackbox_verify
+尚未填写实景验效指南。消费项目必须在此说明：
 
-无
-
-模板默认不提供独立的业务黑盒验收命令。消费仓默认 `test_cmd` 只覆盖模板契约冒烟，不能代替业务验收，也不能代替工厂对工具链 Git / 调度场景的全量集成测试。
+- **隔离运行态拉起方式**：如何在不冲掉用户正在使用的生产实例的前提下启动本地 Web 服务、隔离端口/数据目录的桌面应用包、测试容器或真实 CLI 进程；
+- **端到端操控手段**：按项目形态列明对应工具（Web 页面用 Playwright / 浏览器工具实操，macOS / Electron 桌面应用经 Computer Use 如 `cua-driver` / `kimi-cu` 操控真实窗口，CLI / 服务直接发真实请求/命令，移动端或硬件经 ADB / 串口实测）；
+- **高干扰红线**：明确哪些操作会抢占用户前台焦点、重启运行中服务或需要真机解锁（触发前必须暂停请求用户解锁或授权，严禁静默降级为单测放行）。
 
 ## Schema / codegen 验证
 
@@ -64,4 +50,5 @@ pytest .repo_template/tests -q -m contract
 |生产代码类型检查|全仓静态类型检查通过|类型错误被测试框架转译忽略|
 |测试代码类型检查|测试文件独立类型检查通过|测试 mock 类型不匹配、长期积累无人修|
 |lint|全仓静态规则通过，或与基线 diff 无新增违规|只查改动文件、存量无限积累|
-|生产构建|生产编译 / 构建通过|codegen 与 schema 不同步、RSC 边界、server-only 导入|
+|生产构建|生产编译 / 构建通过|codegen 与 schema 不同步、打包缺原生依赖或可执行位|
+|端到端实景验效|真实运行态走通本次修改路径并留存 `.scratch/e2e_{tid}/` 证据|用 jsdom / mock 单测冒充真实界面或真实进程已生效|

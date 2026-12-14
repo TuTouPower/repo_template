@@ -21,7 +21,7 @@ from .common import _git, _now_iso, consumer_locked, finished_legacy_transaction
 from .gates import _run_tests
 from .preflight import sync_preflight
 from .migrations import MIGRATIONS
-from .entity_storage_migration import validate_current_entities
+from .v4_cleanup_migration import validate_current_entities
 from .shared_files import (
     _apply_shared_unit,
     assert_commit_stability,
@@ -239,7 +239,7 @@ def _apply_body(args: argparse.Namespace) -> int:
         print(f"错误: {error}", file=sys.stderr)
         return 1
     transaction = state_transaction(sync.consumer, SYNC_TRANSACTION_DIR)
-    paths = [".repo_template", ".agents/skills", ".claude/skills",
+    paths = [".repo_template", ".agents/skills",
              ".opencode/commands", ".md_kx.toml", ".gitignore", ".prettierignore",
              "AGENTS.md",
              *ctx.MCP_CANDIDATES]
@@ -247,7 +247,10 @@ def _apply_body(args: argparse.Namespace) -> int:
     paths = _transaction_roots(
         paths + [root for migration in migrations for root in migration.ROOTS] + extra_rels
     )
-    state_paths = sorted({sync.state_path.name, *(root for migration in migrations for root in migration.STATE_ROOTS)})
+    state_paths = sorted({
+        sync.state_path.name,
+        *(root for migration in migrations for root in migration.state_roots(sync)),
+    })
     try:
         transaction.begin(paths, state_paths=state_paths)
     except (ValueError, OSError) as error:

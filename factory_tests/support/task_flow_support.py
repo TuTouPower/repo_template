@@ -54,10 +54,16 @@ def git_in(path, *args, check=True):
     return result
 
 
-def fill_summary(note_path, *, tests="pytest -q 通过", blackbox="无黑盒", review="PASS"):
+def fill_summary(note_path, *, tests="pytest -q 通过", blackbox="无运行时变更（纯文档/测试夹具）", review="PASS"):
+    import re
     text = note_path.read_text(encoding="utf-8")
     for label, value in (("测试", tests), ("黑盒", blackbox), ("review", review)):
-        text = text.replace(f"- {label}：待执行时填写", f"- {label}：{value}")
+        text = re.sub(
+            rf"^- {re.escape(label)}：待执行时填写.*$",
+            f"- {label}：{value}",
+            text,
+            flags=re.MULTILINE,
+        )
     note_path.write_text(text, encoding="utf-8")
 
 

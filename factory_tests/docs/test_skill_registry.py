@@ -29,6 +29,11 @@ def _write_skill(
     body = text or (
         "---\n"
         f"name: {name}\n"
+        + (
+            "description: 内部流程（仅父流程读取，禁止模型自动触发）。\n"
+            if internal
+            else ("" if model_invocable else "description: 仅用户显式调用测试。\n")
+        )
         + ("" if model_invocable else "disable-model-invocation: true\n")
         + ("user-invocable: false\n" if internal else "")
         + "---\nrun\n"
@@ -58,6 +63,7 @@ def test_registry_renders_consistent_tree(tmp_path):
         text=(
             "---\n"
             "name: parent\n"
+            "description: 仅用户显式调用的父流程。\n"
             "disable-model-invocation: true\n"
             "---\n"
             "load child\n"
@@ -256,6 +262,39 @@ def test_registry_rejects_call_without_body_evidence(tmp_path):
         [{"parent": "parent", "child": "child"}],
     )
     with pytest.raises(ValueError, match="调用边无正文依据"):
+        render_registry(tmp_path)
+
+
+def test_registry_requires_explicit_description_guard_for_internal_and_locked_public(tmp_path):
+    # #61/#62：model_invocable=false 公开 skill 与 internal skill 均须在 description 显式声明防自动触发守卫
+    _write_skill(
+        tmp_path,
+        "locked_pub",
+        text="---\nname: locked_pub\ndescription: 普通描述没有显式守卫。\ndisable-model-invocation: true\n---\nrun\n",
+    )
+    _write_registry(tmp_path, {"locked_pub": {"role": "public", "model_invocable": False}})
+    with pytest.raises(ValueError, match="声明显式调用守卫"):
+        render_registry(tmp_path)
+
+    (tmp_path / "skills" / "locked_pub" / "SKILL.md").write_text(
+        "---\nname: locked_pub\ndescription: 仅用户显式调用。\ndisable-model-invocation: true\n---\nload inner\n",
+        encoding="utf-8",
+    )
+    _write_skill(
+        tmp_path,
+        "inner",
+        internal=True,
+        text="---\nname: inner\ndescription: 缺少内部禁止自动触发描述。\ndisable-model-invocation: true\nuser-invocable: false\n---\nrun\n",
+    )
+    _write_registry(
+        tmp_path,
+        {
+            "locked_pub": {"role": "public", "model_invocable": False},
+            "inner": {"role": "internal", "model_invocable": False},
+        },
+        [{"parent": "locked_pub", "child": "inner"}],
+    )
+    with pytest.raises(ValueError, match="内部读取与禁止自动触发守卫"):
         render_registry(tmp_path)
 
 

@@ -24,7 +24,6 @@ from template_sync.apply import _assert_distributable_tree, _write_sync_manifest
 from template_sync.assets import retired_template_warnings, sync_dir, sync_file
 from template_sync.cli import _parse_decisions, main as repo_sync_main
 from template_sync.common import _detect_json_indent, _git as sync_git
-from template_sync.conventions_migration import conventions_migration_status, migrate_conventions
 from template_sync.gates import _run_tests
 from template_sync.hooks import (
     _RETIRED_MERGE_GUARD_COMMAND,
@@ -57,17 +56,6 @@ from template_sync.state import (
     write_state,
 )
 from template_sync.status_plan import cmd_plan, cmd_status
-from template_sync.workflow_migration import (
-    _GUIDE_CLOSE,
-    _GUIDE_OPEN,
-    _guide_blocks_by_heading,
-    _implementation_guidance,
-    _migrate_task_text,
-    _rename_legacy_title,
-    _replace_guide_blocks,
-    force_migrate_workflow_tasks,
-    workflow_migration_status,
-)
 from export_template import export_template
 from review_support import configure_project_verification
 
@@ -86,9 +74,7 @@ def test_repair_symlinks(env):
     (dst / "SKILL.md").write_text("run\n")
     changed: set[Path] = set()
     reports = repair_symlinks(changed, env["sync"])
-    link = consumer / ".claude/skills/task-run"
-    assert link.is_symlink()
-    assert link.resolve() == dst.resolve()
+    assert not (consumer / ".claude/skills/task-run").exists()
     agents_link = consumer / ".agents/skills/task-run"
     assert agents_link.is_symlink()
     assert agents_link.resolve() == dst.resolve()
@@ -98,7 +84,7 @@ def test_repair_symlinks(env):
     assert not changed
     foreign_src = consumer / ".repo_template/skills/foreign-skill"
     foreign_src.mkdir(parents=True)
-    foreign = consumer / ".claude/skills/foreign-skill"
+    foreign = consumer / ".agents/skills/foreign-skill"
     foreign.write_text("not a symlink\n")
     changed = set()
     reports = repair_symlinks(changed, env["sync"])
@@ -130,13 +116,14 @@ def test_repair_symlinks_cleans_stale_managed_symlinks(env, tmp_path):
     active_dst.mkdir(parents=True)
     (active_dst / "SKILL.md").write_text("active\n")
 
-    # 模拟有效 skill 初始软链
+    # 模拟有效 skill 初始软链（仅 .agents/skills）
     changed = set()
     repair_symlinks(changed, env["sync"])
-    assert (consumer / ".claude/skills/active-skill").is_symlink()
     assert (consumer / ".agents/skills/active-skill").is_symlink()
+    assert not (consumer / ".claude/skills/active-skill").exists()
 
-    # 模拟已被模板删除/更名的旧 skill 悬空软链
+    # 模拟已被模板删除/更名的旧 skill 悬空软链 + 已退役的 .claude/skills 托管软链
+    (consumer / ".claude/skills").mkdir(parents=True, exist_ok=True)
     old_claude = consumer / ".claude/skills/old-skill"
     old_claude.symlink_to("../../.repo_template/skills/old-skill")
     old_agents = consumer / ".agents/skills/old-skill"
@@ -152,10 +139,9 @@ def test_repair_symlinks_cleans_stale_managed_symlinks(env, tmp_path):
     custom_dir = consumer / ".agents/skills/custom-local"
     custom_dir.mkdir()
 
-    # 校验 symlink_status 报告：两个宿主目录都报告，路径带宿主前缀
+    # 校验 symlink_status 报告：.agents/skills 正常校验，.claude/skills 托管软链标记 cleanup
     status = symlink_status(env["sync"])
-    for rel in (".claude/skills/active-skill", ".agents/skills/active-skill"):
-        assert {"name": "active-skill", "rel": rel, "state": "ok"} in status
+    assert {"name": "active-skill", "rel": ".agents/skills/active-skill", "state": "ok"} in status
     for rel in (".claude/skills/old-skill", ".agents/skills/old-skill"):
         assert {"name": "old-skill", "rel": rel, "state": "cleanup"} in status
 
@@ -163,7 +149,7 @@ def test_repair_symlinks_cleans_stale_managed_symlinks(env, tmp_path):
     changed = set()
     reports = repair_symlinks(changed, env["sync"])
 
-    # 旧模板软链应被清理
+    # 旧模板软链与退役 .claude/skills 托管软链均应被清理
     assert not old_claude.is_symlink()
     assert not old_agents.is_symlink()
     assert old_claude in changed
@@ -172,7 +158,7 @@ def test_repair_symlinks_cleans_stale_managed_symlinks(env, tmp_path):
     assert any(".agents/skills/old-skill 已清理" in r for r in reports)
 
     # 有效 skill、外部软链、本地目录保留
-    assert (consumer / ".claude/skills/active-skill").is_symlink()
+    assert (consumer / ".agents/skills/active-skill").is_symlink()
     assert ext_link.is_symlink()
     assert ext_link not in changed
     assert custom_dir.is_dir()
@@ -190,7 +176,6 @@ def test_symlink_status_reports_agents_host_missing_and_broken(env, capsys):
     agents_link.unlink()
     status = symlink_status(env["sync"])
     assert {"name": "task-run", "rel": ".agents/skills/task-run", "state": "repair"} in status
-    assert {"name": "task-run", "rel": ".claude/skills/task-run", "state": "ok"} in status
 
     agents_link.symlink_to("../../.repo_template/skills/missing")
     status = symlink_status(env["sync"])
@@ -198,7 +183,7 @@ def test_symlink_status_reports_agents_host_missing_and_broken(env, capsys):
 
     assert cmd_plan(Namespace(sync=env["sync"])) == 0
     out = capsys.readouterr().out
-    assert ".agents/skills/task-run" in out and ".claude/skills/task-run" in out
+    assert ".agents/skills/task-run" in out
 
 def test_skill_status_reports_stale_real_dir(env):
     src, consumer = env["src"], env["consumer"]

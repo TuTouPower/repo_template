@@ -84,11 +84,11 @@ def test_finish_does_not_require_unrelated_historical_task_directories(git_repo)
     def write_specs(root):
         (root / "docs/specs").mkdir()
         (root / "docs/specs/feature.md").write_text(
-            "---\nslug: feature\nstatus: active\ntasks: [t0001, t0998]\n---\n\n# Current feature\n",
+            "---\nslug: feature\nstatus: active\n---\n\n# Current feature\n",
             encoding="utf-8",
         )
         (root / "docs/specs/old.md").write_text(
-            "---\nslug: old\nstatus: retired\ntasks: [t0999]\n---\n\n# Historical feature\n",
+            "---\nslug: old\nstatus: retired\n---\n\n# Historical feature\n",
             encoding="utf-8",
         )
 
@@ -105,7 +105,7 @@ def test_historical_missing_spec_does_not_block_current_finish(git_repo):
     def write_specs(root):
         (root / "docs/specs").mkdir()
         (root / "docs/specs/feature.md").write_text(
-            "---\nslug: feature\nstatus: active\ntasks: [t0001]\n---\n\n# Current feature\n",
+            "---\nslug: feature\nstatus: active\n---\n\n# Current feature\n",
             encoding="utf-8",
         )
 
@@ -115,16 +115,14 @@ def test_historical_missing_spec_does_not_block_current_finish(git_repo):
 
 
 def test_current_task_spec_reference_remains_a_hard_gate(git_repo):
+    from repo_task.documents import parse_front_matter, write_front_matter
+
     directory = git_repo / "docs/tasks/t0001_alpha"
     progress = directory / "progress.md"
-    progress.write_text(
-        "\n".join(
-            line for line in progress.read_text(encoding="utf-8").splitlines()
-            if not line.startswith("- specs_index: not_applicable:")
-        ) + "\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="未进入任何 active spec"):
+    fm, body = parse_front_matter(progress)
+    fm["spec"] = "nonexistent_spec"
+    write_front_matter(progress, fm, body)
+    with pytest.raises(ValueError, match="nonexistent_spec"):
         check_finalization(git_repo, "t0001", directory)
 
 

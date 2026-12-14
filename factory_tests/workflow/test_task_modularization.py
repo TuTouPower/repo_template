@@ -71,18 +71,18 @@ def test_direct_cli_from_external_cwd_and_copied_toolchain(tmp_path):
     assert external.returncode == 0, external.stderr
     expected_commands = (
         "add", "edit", "promote", "park", "revive", "drop", "rewind",
-        "preflight", "run-begin", "review-status", "finish", "run-close",
-        "integrate", "list", "show", "plan", "view", "goal", "specs", "recovery",
+        "preflight", "run-begin", "rebase", "review-status", "finish", "run-close",
+        "integrate", "list", "show", "plan", "view", "specs", "recovery",
     )
     for cmd in expected_commands:
         assert cmd in external.stdout
-    for retired_mod in ("graph.py", "pending.py"):
+    for retired_mod in ("graph.py", "pending.py", "goal.py", "view_server.py"):
         assert not (SCRIPTS_DIR / "repo_task" / retired_mod).exists()
         assert not (SCRIPTS_DIR / retired_mod).exists()
     for retired_cmd in (
         "merge-todo", "purge", "cleanup-worktree", "integrate-chain",
         "finish-unwind", "finish-txn-clear", "review-upgrade",
-        "budget-raise", "goal-check",
+        "budget-raise", "goal-check", "goal",
     ):
         assert retired_cmd not in external.stdout
 

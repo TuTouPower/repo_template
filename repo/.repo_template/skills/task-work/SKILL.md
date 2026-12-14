@@ -1,6 +1,6 @@
 ---
 name: task-work
-description: 内部实施流程：task-todo-run 读取正文后在登记 worktree 实施并完成 review，止于一个实现 commit。
+description: 内部实施流程（仅父流程读取，禁止模型自动触发）：task-todo-run 读取正文后在登记 worktree 实施、完成靶向测试、端到端实景黑盒验效与独立 review，止于一个实现 commit。
 disable-model-invocation: true
 user-invocable: false
 ---
@@ -15,36 +15,47 @@ user-invocable: false
 
 ## 输入与写域
 
-必填四位 `tid`（`tNNNN`）与本会话 `owner_id`；主仓 ledger 的 claim 必须一致（`run-begin` 已领取）。attempt 与 execution_id 由脚本从 worktree 私有 Git 目录的 `repo-task-execution.json` 解析，不手动传递。当前目录、分支和 worktree ownership 必须一致。
+必填四位 `tid`（`tNNNN`）与本会话 `owner_id`；主仓 ledger 的 claim 必须一致（`run-begin` 已领取）。attempt 与 execution_id 由脚本从 worktree 私有 Git 目录的 `repo-task-execution.json` 解析，不手动传递。当前目录、分支和 worktree ownership 必须一致。若实施期主仓先合入了基线修复，可在自身 worktree 运行 `task.py rebase {tid} [--onto <ref>] --owner-id {owner_id}` 原子前移 `diff_anchor`，无需 `rewind` 拆现场。
 
-只写当前 task 的实现、测试、文档、新增旁支 `draft` task / `finding` 和当前 task 文件（`handoff.json` 由 `finish` 生成，不手写）；不写主仓控制面，不 merge、不 push、不清理自己的 worktree，不修改或删除任何存量非 owner task 目录。
+只写当前 task 的实现、测试、文档、新增旁支 `draft` task / `finding`、`.scratch/e2e_{tid}/` 实景证据和当前 task 文件（`handoff.json` 由 `finish` 生成，不手写）；不写主仓控制面，不 merge、不 push、不清理自己的 worktree，不修改或删除任何存量非 owner task 目录。
 
 ## 三道硬门禁
 
-### 项目测试
+### 1. 靶向测试与关联静态检查
 
-先确认 `verification_policy=project_configured`，`verification_notes` 写明适用门禁和不适用理由；模板默认或未定义策略即停止。运行 `docs/blueprint/testing.md` 定义的相关测试、lint、类型和构建检查。代码或测试在通过后变化，应重跑相关检查。不得通过弱化断言、mock 掉被测逻辑或只改预期制造假绿。
+先确认 `docs/blueprint/testing.md` 的 `verification_policy=project_configured`（模板默认即停止）。实施与 review 修复期**不强制每轮重跑全量 `full_gate_cmd` 或生产打包**，也**不跑** `.repo_template/tests` 模板契约自测；由实施 Agent 按本次改动模块自主选择最小相关单测与关联类型/lint 检查，确保代码或测试每次变化后均重跑通过（全量回归与生产构建下沉至 `task-integrate` 链尾合入主干前统一跑 1 次）。严禁改了可测代码却跳过靶向测试，或通过弱化断言、mock 掉被测逻辑、就地改旧测试预期制造假绿。
 
-### 黑盒验证
+### 2. 端到端实景黑盒验效（Live E2E Verification）
 
-`docs/blueprint/testing.md` 的 `blackbox_verify` 章节正文不是「无」时必须执行，并触达用户或调用方可观察行为。失败后修复并重验；达到 `verify_limit` 停止并报告。黑盒为「无」必须由项目明确选择并记录替代验收，不能继承未确认模板默认，更不能伪写通过。
+按 `docs/blueprint/testing.md` 的 `## live_verify_guide`，站在真实用户或外部调用方入口**针对本次修改目标执行真实运行态端到端验效**（Web 改动启动真实服务并用浏览器实操、桌面应用构建/启动隔离实例并用 Computer Use 操控真实窗口、CLI/后端启动真实进程喂真实输入、移动端/硬件经 ADB 或串口实测）。
 
-### 独立 review
+- **严禁以 mock/jsdom 单测通过代替端到端实景验效**；仅纯文档变更可声明「无运行时变更（纯文档）」。
+- **客观证据落盘**：将实测截图、无障碍树快照或真实进程输出日志保存至 `.scratch/e2e_{tid}/`，并在 `progress.md` 的 `- 黑盒：` 写清「运行载体 + 端到端操作步骤 + 观测结果 + 证据文件路径」（项目配置了 `live_verify_guide` 且交付含非文档变更时，`finish` 会机械检查 `.scratch/e2e_{tid}/` 存在至少一个非空真实证据文件；`run-close --result done` 清理 worktree 前会自动将该目录归档至主仓 `.scratch/e2e_{tid}/attempt_{attempt}/`）。
+- **物理受限诚实停机**：遇系统锁屏（`screen_locked`）、真机未解锁/断连或操作必然抢占用户前台焦点时，严禁静默降级为单测放行，保留已完成代码与靶向单测现场并暂停向用户汇报所需解锁或授权。失败修复并重验，达到 `verify_limit` 停止并报告。
 
-实施或 reviewer 发现鉴权、迁移、协议等风险扩大时，在自身 worktree 用 `task.py edit {tid} --review-level full --reason ...` 将 `single` 升 `full`；不得降级，升级后旧 review 失效。按 `review_level` 渲染 prompt 并派 reviewer（reviewer 负责审查代码质量并独立复核实施 Agent 的 `AC-NNNN` 打勾真实性）。最终报告必须 PASS、finding（`{tid}_{axis}_fNNNN`）全部处置且 `reviewed_scope` 对应最终内容；FAIL 修复后重审，INCOMPLETE 按 checker 的 `next_action` 补报告、处置或重审。review 判 FAIL 且随后要修改交付内容时，先把 `task.md` 全部 `AC-NNNN` 撤回为 `- [ ]`，修复后重跑测试与黑盒，逐条重新打勾，再派下一轮 review；只补报告或处置表、不改交付内容的 INCOMPLETE 不撤回。reviewer 不改 `task.md`。达到 `review_limit` 停止并报告。review 后改交付内容（新增纯旁支 `draft` task / `finding` 除外）必须重新 review。`done` 后 `review stale` 按 `recovery.md` 的 review 修复处理，禁止 `rewind` / `resume`。
+### 3. 独立 review
+
+实施或 reviewer 发现鉴权、迁移、协议等风险扩大时，在自身 worktree 用 `task.py edit {tid} --review-level full --reason ...` 将 `single` 升 `full`（不得降级，升级后旧 review 失效）。派审前必须先运行 `render_review_prompts.py --tid {tid}`（内置派审前冻结门禁：强制校验全部 `AC-NNNN` 已勾选 `- [x]`、`md_format.py --changed --check` 零漂移、无未分类 `??` 文件、新增旁支 `draft` 零占位符），再按现役宿主标准姿势派发独立 reviewer：
+
+- **OpenCode**：通过原生子会话任务工具派发只读审阅子代理；若子代理无文件写入权限，由其返回完整审阅报告 Markdown，主会话原样写入 `{task_dir}/review_*.md`（不得删改 verdict 或 finding）；
+- **Antigravity CLI**：通过 `invoke_subagent` 派发具备写文件能力的 `self` 子代理（在 prompt 中严格限定只写 `{task_dir}/review_*.md`，不使用无写权的只读 `research` 子代理落盘报告）；
+- **Codex**：通过独立审阅子代理或独立无头会话基于渲染出的 prompt 写出 `{task_dir}/review_*.md`（若子代理为严格只读沙箱，则原样返回完整 Markdown 由主会话落盘至 `{task_dir}/review_*.md`）。
+
+Reviewer 负责静态审代码、审测试断言真伪并核查 `.scratch/e2e_{tid}/` 实景黑盒证据，**不在 worktree 内并发重跑全量测试或重构建**。
+
+- **PASS + minor 收敛铁律**：当全部评审轴均已判 `verdict: PASS`（所有 AC 均为 `TICK-VALID`，无 `critical`/`important`）且仅剩非契约 `minor` 建议时，**严禁再修改受 `review_scope` 保护的交付文件**（避免击穿已通过的指纹引发多轮死循环）；一律用 `task.py add --draft` 新建合法旁支草稿，在 `progress.md` 处置表标 `遗留 -> tNNNN` 直接 `finish`。
+- **FAIL / INCOMPLETE**：review 判 FAIL 且随后要修改交付内容时，先把 `task.md` 全部 `AC-NNNN` 撤回为 `- [ ]`，修复并重跑靶向测试与实景黑盒，逐条重新打勾，再重新冻结渲染派下一轮 review；只补报告或处置表、不改交付内容的 INCOMPLETE 不撤回。达到 `review_limit` 停止并报告（需追加上限时经用户批准用 `task.py edit {tid} --review-limit <N> --reason ...`）。`done` 后 `review stale` 按 `recovery.md` 的 review 修复处理，禁止 `rewind` / `resume`。
 
 ## 实施
 
-1. 读取 `task.md`、`progress.md`、`AGENTS.md`、项目约定和现有现场，运行 `task.py preflight {tid} --owner-id {owner_id}`。`UNVERIFIED-SPIKE` 先实验并将标记改写为结论；一次性实验仅写 `.scratch`，若建立正式 spike，必须记录 `sNNNN`，补全 report、现存 finding（`dNNNN`）、采纳结论、`后续 task: tNNNN` 或无需后续理由，并用 `spikes.py complete` 原位闭环；改写后加 `--require-verified` 再跑 preflight，严格 PASS 后再实施。无 spike 时 `finish` 内含同一严格 preflight，不必提前重复。
-2. Agent 自主决定阅读、调试和实现顺序。对可测试行为，默认先建立失败测试或复现证据；不适用时在实施笔记简述原因。
-3. 实现 AC，依次通过项目测试和黑盒门禁；验证通过后在 `task.md` 验收标准中就地将对应条目勾选为 `- [x]`。
-4. 逐项检查 finalization：累积或更新 `docs/specs/<slug>.md` 的 front matter `tasks`（四位 `tNNNN`）；废弃 spec 只置 `status: retired`，不迁移目录；不适用时在 `progress.md` 明确理由（`- specs_index: not_applicable: 具体原因`）。查看候选列表运行 `task.py specs --json`。更新因实现而过时的 blueprint、guides、README 或接口文档。派审前用 `git ls-files --others --exclude-standard` 找出本 task 新文件，剔除无关、临时和 `.scratch/` 内容后，对明确路径执行 `git add -N -- <path...>`，使新文件进入 reviewer 可见的 diff；若存在本地环境软链，须通过 `.worktreeinclude` 或精准忽略规则排除，未被忽略的环境软链会阻断 review 指纹与 `finish`；合法代码软链须作为交付物保留；然后完成最终 review。
-5. 收尾前检查新增调试输出、临时文件和未解释 TODO，运行项目定义的 lint/format/typecheck，并执行 `git diff --check`。检查方式按技术栈选择，不使用通用固定 grep。
-6. 对实际遇到且不属于本 task 的重要问题，或处置 review 产生的 `遗留` finding：在当前 worktree 内直接运行 `task.py add --slug <slug> --title <title> --draft [--kind entry|bug]` 新建纯旁支 `draft` 任务（`docs/tasks/tNNNN_{slug}/{task.md, progress.md}`，填妥 `## 背景` 并清除 `t0000`/`AC-0000`/`{...}` 占位符）；可跨 task 复用的已验证技术事实用 `findings.py new` 抽取。禁止在非 owner 目录放 `handoff.json`/`review_*.md` 或修改任何已有非 owner 任务目录。
-7. 更新 `progress.md` 的实施、review 结果和结果摘要；`## Review 处置` 中每条最终为 `遗留` 的 finding，其 `fix_ref` 必须指向本次随交付暂存的新建旁支 `draft` 或既有未闭环任务（`draft`/`parked`/`todo`/`active`，不能指向本 task 自身）。在「收尾报告 / 验收与验证」填写 `- 测试：`、`- 黑盒：`、`- review：` 三行实际验证摘要，不得为空或「待执行时填写」；`finish` 据此生成 `handoff.json`。
-8. 暂存全部交付文件：`git add` 实现、测试、文档、旁支新建 `draft` task、finding、specs 等本 task 改动（`git add -N` 不算暂存）；owner task 目录由 `finish` 自行处理。无关或临时文件删除或移入 `.scratch/`。把实现 commit message 写入仓外或 `.scratch/` 的文件。
-9. `task.py finish {tid} --owner-id {owner_id} --message-file {path}` 完成校验（含 `遗留` `fix_ref` 目标存在性与交付检查）、原位写 `done`（`delivery_mode: standard`）、机器生成 `handoff.json`（`follow_up_tasks` 收录本次暂存新增草稿与已校验 `遗留` 目标，`findings` 收录暂存新增 finding）并提交唯一实现 commit；集成由 `task-integrate` 完成。前置检查失败不写入，提交失败则回滚 `finish` 自身写入，修复后重跑；中断或回滚失败按 `recovery.md`「finish 回滚语义」处理。期间不手写 `handoff.json`、不手动 `git commit`、不创建正式中间 commit。
+1. 读取 `task.md`、`progress.md`、`AGENTS.md`、项目约定和现有现场，运行 `task.py preflight {tid} --owner-id {owner_id}`。`UNVERIFIED-SPIKE` 先实验并将标记改写为结论；一次性实验仅写 `.scratch`，若建立正式 spike，须记录 `sNNNN`、补全 report/finding/采纳结论与后续说明并用 `spikes.py complete` 原位闭环，随后加 `--require-verified` 重跑 preflight。
+2. 对可测试行为默认先建失败测试或复现证据；实现 AC，依次通过靶向测试、关联静态检查与端到端实景黑盒验效（证据落 `.scratch/e2e_{tid}/`），验证通过后在 `task.md` 就地勾选 `- [x]`。
+3. 逐项检查长期文档：触及长期需求规格时，用 `task.py edit {tid} --spec <slug>` 登记（可逗号分隔多个 active spec，见 `task.py specs --json`）并按需更新对应 spec 正文；不触及长期规格留空 `spec: ""` 即可（无需手写 `not_applicable`）。同步更新过时的 blueprint、guides 或 README。
+4. 派审前冻结准备：先在 `progress.md`「收尾报告 / 验收与验证」填妥实际的 `- 测试：` 与 `- 黑盒：`（此两项绑定进 `review_scope` 指纹，派审 PASS 后不可再改）；运行 `git ls-files --others --exclude-standard` 检查未跟踪文件，把临时调试脚本移入 `.scratch/`，对所有交付新文件执行 `git add -N -- <path...>` 使其进入 diff，运行 `md_format.py --changed` 消除格式漂移并执行 `git diff --check`，再运行 `render_review_prompts.py --tid {tid}` 校验冻结门禁并派发独立 review。
+5. 对范围外重要问题或 `PASS` 后的 `minor` 建议：在当前 worktree 内用 `task.py add --slug <slug> --title <title> --draft [--kind entry|bug]` 新建纯旁支 `draft`（填妥 `## 背景` 并清除占位符）；可复用技术事实用 `findings.py new` 抽取。
+6. review 通过后更新 `progress.md` 的实施笔记、Review 处置表（每条 `遗留` 的 `fix_ref` 须指向本次随交付暂存的新建旁支 `draft` 或既有未闭环任务），并核对「收尾报告 / 验收与验证」三行实际摘要（`- 测试：`、`- 黑盒：`、`- review：`；其中 `- 测试：` 与 `- 黑盒：` 已在步骤 4 冻结，本步仅补齐 `- review：` 与结果摘要）。
+7. 暂存全部交付文件（`git add` 实现、测试、文档、旁支新建 `draft`、finding 等；`git add -N` 不算暂存；owner task 目录由 `finish` 自行处理），提交说明写至仓外或 `.scratch/` 临时文件，运行 `task.py finish {tid} --owner-id {owner_id} --message-file {path}` 原子提交唯一实现 commit。期间不手写 `handoff.json`、不手动 `git commit`。
 
 ## 完成
 
-交给 `task-todo-run`：`tid`、分支与最终 commit SHA，附测试、黑盒、review、旁支新建 `draft` task / finding 和 worktree 摘要。已提交后的 review 修复按 `recovery.md` 处理；停止时报告门禁、所需输入和恢复入口。
+交给 `task-todo-run`：`tid`、分支与最终 commit SHA，附靶向测试、端到端实景黑盒证据、review、旁支新建 `draft` / finding 和 worktree 摘要。

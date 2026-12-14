@@ -2,10 +2,8 @@
 
 import argparse
 import contextlib
-import hashlib
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -33,15 +31,6 @@ from .store import discover_effective_tasks, scan_tasks
 
 def cmd_view(args):
     repo = args.repo
-    if getattr(args, "serve", False):
-        from .view_server import serve
-        serve(
-            repo=repo,
-            host=args.host,
-            port=args.port,
-            allow_non_loopback=bool(getattr(args, "allow_non_loopback", False)),
-        )
-        return
     try:
         schedule = compute_schedule(repo=repo)
         tasks = schedule["tasks"]
@@ -162,75 +151,11 @@ _STATUSLINE_ERRORS = (OSError, ValueError, TypeError, AttributeError)
 _HOST_SESSION_ENV_KEYS = (
     "ANTIGRAVITY_CONVERSATION_ID",
     "OPENCODE_SESSION_ID",
-    "CLAUDE_CODE_SESSION_ID",
-    "KIMI_SESSION_ID",
 )
 
 
-def _kimi_sessions_dir() -> Path:
-    override = os.environ.get("KIMI_HOST_SESSIONS_DIR", "").strip()
-    if override:
-        return Path(override).expanduser()
-    xdg = os.environ.get("XDG_STATE_HOME", "").strip()
-    base = Path(xdg).expanduser() if xdg else Path.home() / ".local/state"
-    return base / "kimi_sessions"
-
-
-def _ps_ppid_and_stamp(pid: int) -> tuple[int, str] | None:
-    if pid <= 0:
-        return None
-    try:
-        proc = subprocess.run(
-            ["ps", "-o", "ppid=,lstart=", "-p", str(pid)],
-            capture_output=True,
-            text=True,
-            timeout=1.0,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    parts = proc.stdout.strip().split()
-    if len(parts) < 6:
-        return None
-    try:
-        ppid = int(parts[0])
-    except ValueError:
-        return None
-    lstart = " ".join(parts[1:6])
-    stamp = hashlib.sha256(lstart.encode("utf-8")).hexdigest()[:12]
-    return ppid, stamp
-
-
-def _resolve_kimi_host_session(max_depth: int = 12) -> str:
-    """沿祖先 PID 查找 Kimi hook 静默写入的宿主会话映射，避免依赖环境变量或 prompt 注入。"""
-    sessions_dir = _kimi_sessions_dir()
-    if not sessions_dir.is_dir() or not any(sessions_dir.glob("*.json")):
-        return ""
-    pid = os.getppid()
-    for _ in range(max_depth):
-        info = _ps_ppid_and_stamp(pid)
-        if info is None:
-            return ""
-        ppid, stamp = info
-        candidate = sessions_dir / f"{pid}_{stamp}.json"
-        if candidate.is_file():
-            try:
-                data = json.loads(candidate.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                return ""
-            sid = data.get("session_id") if isinstance(data, dict) else None
-            if isinstance(sid, str) and sid.strip():
-                return sid.strip()
-        if ppid <= 1 or ppid == pid:
-            return ""
-        pid = ppid
-    return ""
-
-
 def _resolve_session_id(explicit: str | None) -> str:
-    """显式 --session-id 优先；未传时读取宿主环境变量，最后查 Kimi 宿主 PID 映射。"""
+    """显式 --session-id 优先；未传时读取现役宿主环境变量。"""
     value = explicit.strip() if isinstance(explicit, str) else ""
     if value:
         return value
@@ -238,15 +163,7 @@ def _resolve_session_id(explicit: str | None) -> str:
         candidate = os.environ.get(key, "").strip()
         if candidate:
             return candidate
-    try:
-        return _resolve_kimi_host_session()
-    except (*_STATUSLINE_ERRORS, RuntimeError) as error:
-        # 宿主会话发现是展示层副作用：失败不得掩盖已完成的 claim/收尾写入。
-        print(
-            f"WARNING: 宿主会话发现失败（{error}）；本次跳过状态行绑定",
-            file=sys.stderr,
-        )
-        return ""
+    return ""
 
 
 def _statusline_diagnostic(

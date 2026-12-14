@@ -82,7 +82,7 @@ def test_preflight_active_worktree_allows_implementation_files_without_warning(g
     (worktree / "tests" / "test_app.py").write_text("assert True\n", encoding="utf-8")
     (worktree / "docs" / "blueprint").mkdir(parents=True, exist_ok=True)
     (worktree / "docs" / "blueprint" / "testing.md").write_text(
-        "## verification_policy\nproject_configured\n## verification_notes\n测试配置已明确\n## doctor_cmd\n```bash\npytest\n```\n## test_cmd\n```bash\npytest\n```\n## blackbox_verify\n```bash\npytest\n```\n",
+        "## verification_policy\nproject_configured\n## verification_notes\n测试配置已明确\n## full_gate_cmd\n```bash\npytest\n```\n## live_verify_guide\n启动本地进程实测并留档 .scratch/e2e_{tid}/。\n",
         encoding="utf-8",
     )
 
@@ -242,23 +242,15 @@ project_configured
 
 该测试显式选择已填命令。
 
-## doctor_cmd
-
-```bash
-python3 --version
-```
-
-## test_cmd
+## full_gate_cmd
 
 ```bash
 pytest -q
 ```
 
-## blackbox_verify
+## live_verify_guide
 
-```bash
-python3 --version
-```
+启动真实 CLI 进程实测关键路径并留档证据。
 """,
         encoding="utf-8",
     )
@@ -267,43 +259,42 @@ python3 --version
     assert "testing.md 仍有未填占位符" not in result.stdout
 
 def test_missing_testing_sections_parser_matrix():
-    """testing.md 章节解析矩阵：fence、缩进代码、小节、占位回显、空章节。"""
+    """testing.md v4 章节解析矩阵：fence、缩进代码、小节、占位回显、空章节。"""
     from repo_task.lifecycle import _missing_testing_sections
 
     fence_cmd = "```bash\n# 注释在 fence 内不算标题\npytest -q\n```\n"
     matrix = {
         "模板默认": (
-            "# 测试\n\n`{doctor_cmd}` 说明。\n\n## doctor_cmd\n\n"
-            + fence_cmd + "\n## test_cmd\n\n```bash\npytest -q\n```\n\n## blackbox_verify\n\n无\n",
+            "# 测试\n\n`{full_gate_cmd}` 说明。\n\n## full_gate_cmd\n\n"
+            + fence_cmd + "\n## live_verify_guide\n\n无\n",
             [],
         ),
         "缩进代码块首行井号": (
-            "## doctor_cmd\n\n    # 环境检查\n    pytest --collect-only\n\n"
-            "## test_cmd\n\n    pytest -q\n\n## blackbox_verify\n\n无\n",
+            "## full_gate_cmd\n\n    # 全量门禁\n    pytest -q\n\n"
+            "## live_verify_guide\n\n无\n",
             [],
         ),
         "章节内小节": (
-            "## doctor_cmd\n\n### 前置\npytest --collect-only\n\n"
-            "## test_cmd\n\npytest -q\n\n## blackbox_verify\n\n无\n",
+            "## full_gate_cmd\n\n### 前置\npytest -q\n\n"
+            "## live_verify_guide\n\n无\n",
             [],
         ),
         "单行引用其他占位符": (
-            "## doctor_cmd\n\npytest\n\n## test_cmd\n\npytest -q\n\n"
-            "## blackbox_verify\n\n同 {test_cmd}\n",
+            "## full_gate_cmd\n\npytest -q\n\n"
+            "## live_verify_guide\n\n同 {full_gate_cmd}\n",
             [],
         ),
         "缺全部章节": ("# 测试\n\n说明，无章节。\n",
-                     ["{doctor_cmd}", "{test_cmd}", "{blackbox_verify}"]),
-        "空章节": ("## doctor_cmd\n\n## test_cmd\n\n```bash\npytest -q\n```\n\n"
-                 "## blackbox_verify\n\n无\n",
-                 ["{doctor_cmd}"]),
-        "占位回显待填": ("## doctor_cmd\n\n`{doctor_cmd}` 待填\n\n## test_cmd\n\npytest\n",
-                     ["{doctor_cmd}", "{blackbox_verify}"]),
-        "大写反引号标题": ("## `DOCTOR_CMD`\n\npytest\n",
-                       ["{test_cmd}", "{blackbox_verify}"]),
+                     ["{full_gate_cmd}", "{live_verify_guide}"]),
+        "空章节": ("## full_gate_cmd\n\n## live_verify_guide\n\n无\n",
+                 ["{full_gate_cmd}"]),
+        "占位回显待填": ("## full_gate_cmd\n\n`{full_gate_cmd}` 待填\n",
+                     ["{full_gate_cmd}", "{live_verify_guide}"]),
+        "大写反引号标题": ("## `FULL_GATE_CMD`\n\npytest\n",
+                       ["{live_verify_guide}"]),
         "四反引号内三反引号与伪标题": (
-            "## doctor_cmd\n\n````bash\necho ```\n## fake\n````\n\n"
-            "## test_cmd\n\n```bash\npytest -q\n```\n\n## blackbox_verify\n\n无\n",
+            "## full_gate_cmd\n\n````bash\necho ```\n## fake\n````\n\n"
+            "## live_verify_guide\n\n无\n",
             [],
         ),
     }
@@ -324,24 +315,17 @@ project_configured
 
 全部门禁可执行。
 
-## doctor_cmd
+## full_gate_cmd
 
 ````bash
 echo ```
-echo doctor
+echo full_gate
 ````
 
-## test_cmd
-
-```bash
-pytest -q
-```
-
-## blackbox_verify
+## live_verify_guide
 
 无
 """
     commands = parse_policy(text)
-    assert "echo ```" in commands["doctor_cmd"]
-    assert commands["test_cmd"] == "pytest -q"
-    assert commands["blackbox_verify"] == ""
+    assert "echo ```" in commands["full_gate_cmd"]
+    assert commands["live_verify_guide"] == ""
