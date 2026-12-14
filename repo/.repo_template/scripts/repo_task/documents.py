@@ -239,28 +239,43 @@ def write_front_matter_many(files: list[tuple[Path, dict, str]]) -> None:
                     pass
             os.replace(temporary, path)
             replaced.append((path, original_bytes, existing_mode))
-    except BaseException:
+    except BaseException as write_error:
         for _, temporary, _, _ in staged:
             try:
                 temporary.unlink(missing_ok=True)
             except OSError:
                 pass
+        rollback_failures: list[tuple[Path, str]] = []
         for path, original_bytes, existing_mode in reversed(replaced):
             try:
                 if original_bytes is None:
                     path.unlink(missing_ok=True)
                 else:
                     temp_file, temp_path = _create_temporary_file(path, encoding="utf-8")
-                    temp_file.close()
-                    temp_path.write_bytes(original_bytes)
-                    if existing_mode is not None:
+                    try:
+                        temp_file.close()
+                        temp_path.write_bytes(original_bytes)
+                        if existing_mode is not None:
+                            try:
+                                os.chmod(temp_path, existing_mode)
+                            except OSError:
+                                pass
+                        os.replace(temp_path, path)
+                    except BaseException:
                         try:
-                            os.chmod(temp_path, existing_mode)
+                            temp_path.unlink(missing_ok=True)
                         except OSError:
                             pass
-                    os.replace(temp_path, path)
-            except OSError:
-                pass
+                        raise
+            except OSError as rb_error:
+                rollback_failures.append((path, str(rb_error)))
+        if rollback_failures:
+            details = "；".join(f"{p}: {err}" for p, err in rollback_failures)
+            error = DocumentWriteError(
+                f"批量写入失败（{write_error}），且部分文件回滚失败（以下路径可能已被部分修改，请人工核对）：{details}"
+            )
+            error.rollback_failures = rollback_failures
+            raise error from write_error
         raise
 
 def tid_sort_key(tid: str) -> int:

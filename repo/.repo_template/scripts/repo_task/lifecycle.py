@@ -795,12 +795,18 @@ def cmd_preflight(args):
     if fm.get("review_level") not in ctx.REVIEW_LEVELS:
         problems.append(f"review_level={fm.get('review_level')!r} 非法，须为 {ctx.REVIEW_LEVELS}")
 
-    # 3b. 关联 spec 引用有效性（todo / active 必须指向现存 active spec）
+    # 3b. 关联 spec 引用有效性（todo / active 必须指向现存 active spec，工作区与 --ref 同口径）
     if str(fm.get("spec", "") or "").strip():
-        from .specs import SpecError, parse_spec_slug_list, validate_task_spec_refs
+        from .specs import SpecError, validate_task_spec_refs, validate_task_spec_refs_at_ref
         try:
             if source_ref:
-                parse_spec_slug_list(fm.get("spec", ""), source=f"{source_ref}:{task['dir']}/{ctx.PROGRESS_FILE}")
+                validate_task_spec_refs_at_ref(
+                    ref_sha,
+                    fm,
+                    source=f"{source_ref}:{task['dir']}/{ctx.PROGRESS_FILE}",
+                    require_active=True,
+                    repo=repo,
+                )
             else:
                 validate_task_spec_refs(
                     repo.root,
@@ -1141,22 +1147,20 @@ def _ensure_clean_delivery_staging(task_rel: str, *, repo) -> None:
     )
 
 
+_PURE_DOC_EXTENSIONS = frozenset({".md", ".markdown", ".mdx", ".rst", ".txt", ".adoc"})
+_PURE_DOC_EXACT_NAMES = frozenset({".gitkeep", "LICENSE", "COPYING", "README", "CHANGELOG"})
+
+
 def _is_doc_only_delivery_path(rel_path: str) -> bool:
-    """判定已暂存交付路径是否属于纯文档（不含运行时代码/配置）。"""
-    lower = rel_path.lower()
-    name = Path(rel_path).name
-    return (
-        lower.endswith(".md")
-        or rel_path.startswith("docs/")
-        or name.startswith("README")
-        or rel_path == "AGENTS.md"
-    )
+    """严格按文档后缀/精确文件名判定纯文档，不放行 docs/ 内脚本、配置或 README_*.py 等代码文件。"""
+    p = Path(rel_path)
+    return p.suffix.lower() in _PURE_DOC_EXTENSIONS or p.name in _PURE_DOC_EXACT_NAMES
 
 
 def _validate_live_e2e_evidence(
     tid: str, task_rel: str, blackbox_claim: str, policy: dict[str, str], *, repo
 ) -> None:
-    """当项目配置了 live_verify_guide 且本次交付含非文档变更时，机械门禁核验真实 E2E 证据。"""
+    """配置了 live_verify_guide 且含非文档交付时，校验 .scratch/e2e_{tid}/ 非空及黑盒声明引用的文件存在。"""
     if not policy.get("live_verify_guide"):
         return
     staged_res = _git(["diff", "--cached", "--name-only", "-z", "HEAD", "--"], repo=repo)
@@ -1176,28 +1180,11 @@ def _validate_live_e2e_evidence(
             f"但 `- 黑盒：` 仍声明为纯文档/无运行时变更（{blackbox_claim!r}）；"
             f"请按 docs/blueprint/testing.md 的 live_verify_guide 执行端到端实景验效并将证据落盘至 .scratch/e2e_{tid}/。零写入退出"
         )
-    scratch_root = repo.root / ".scratch"
-    e2e_dir = scratch_root / f"e2e_{tid}"
-    if scratch_root.is_symlink() or e2e_dir.is_symlink() or not e2e_dir.is_dir():
-        sys.exit(
-            f"finish=FAIL：项目已配置 live_verify_guide 且本次交付含非文档变更（{', '.join(non_doc[:5])}），"
-            f"缺少实景验效证据目录 .scratch/e2e_{tid}/（须为真实目录，禁止符号链接）；"
-            f"先完成端到端实景验效并落盘至少一个非空证据文件后再 finish。零写入退出"
-        )
-    has_real_file = False
-    for entry in e2e_dir.rglob("*"):
-        if entry.is_symlink():
-            sys.exit(
-                f"finish=FAIL：.scratch/e2e_{tid}/ 内禁止符号链接（{entry.relative_to(repo.root)}）；"
-                "请写入真实证据文件。零写入退出"
-            )
-        if entry.is_file() and entry.stat().st_size > 0:
-            has_real_file = True
-    if not has_real_file:
-        sys.exit(
-            f"finish=FAIL：.scratch/e2e_{tid}/ 不含任何非空证据文件；"
-            "请落盘截图/日志/终端输出等真实实景验效证据后再 finish。零写入退出"
-        )
+    from .monitoring import validate_e2e_evidence_dir
+    try:
+        validate_e2e_evidence_dir(repo.root, tid, blackbox_claim)
+    except ctx.TaskDataError as error:
+        sys.exit(f"finish=FAIL：{error}；零写入退出")
 
 
 def _finish_prechecks(args) -> dict:
@@ -1537,6 +1524,12 @@ def _finish_direct_locked(args) -> None:
         _ensure_clean_delivery_staging(task["dir"], repo=repo)
 
         head = _get_head(repo=repo)
+        from .monitoring import read_verification_summary
+        try:
+            summary = read_verification_summary(body)
+        except ctx.TaskDataError as error:
+            sys.exit(f"finish=FAIL：{error}；零写入退出")
+        _validate_live_e2e_evidence(tid, task["dir"], summary["blackbox"], policy, repo=repo)
         try:
             handoff = build_direct_handoff(
                 tid=tid, base_sha=head, note_body=body, root=repo.root,
@@ -1544,7 +1537,6 @@ def _finish_direct_locked(args) -> None:
             )
         except ctx.TaskDataError as error:
             sys.exit(f"finish=FAIL：{error}；零写入退出")
-        _validate_live_e2e_evidence(tid, task["dir"], handoff["blackbox"], policy, repo=repo)
 
         txn = begin(
             primary, tid=tid, attempt=0, execution_id="",
@@ -2217,8 +2209,14 @@ def cmd_rebase(args):
     porcelain = _git(["status", "--porcelain", "-z", "--untracked-files=all"], repo=repo)
     if porcelain.returncode != 0:
         sys.exit(f"rebase=FAIL：无法读取工作区状态：{porcelain.stderr.strip()}")
+    old_tree_res = _git(["ls-tree", "-r", "-z", "--name-only", old_anchor], repo=repo)
+    if old_tree_res.returncode != 0:
+        sys.exit(f"rebase=FAIL：无法读取旧基线文件树：{old_tree_res.stderr.strip()}")
+    old_anchor_paths = {p for p in old_tree_res.stdout.split("\0") if p}
+
     ita_paths: list[str] = []
-    shadowed_deletions: list[str] = []
+    untracked_paths: list[str] = []
+    check_shadow_candidates: set[str] = set()
     raw_entries = porcelain.stdout.split("\0")
     idx = 0
     while idx < len(raw_entries):
@@ -2228,101 +2226,137 @@ def cmd_rebase(args):
             continue
         code = entry[:2]
         rel_path = entry[3:]
-        if code[0] in ("R", "C") and idx < len(raw_entries):
-            idx += 1
+        orig_path = ""
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx < len(raw_entries):
+                orig_path = raw_entries[idx]
+                idx += 1
         if "U" in code:
             sys.exit(f"rebase=FAIL：工作区存在未合并冲突条目：{rel_path}")
         if code == " A":
             ita_paths.append(rel_path)
-        if code[0] in ("D", "T"):
-            disk_path = repo.root / rel_path
-            if disk_path.exists() or disk_path.is_symlink():
-                shadowed_deletions.append(rel_path)
+        elif code == "??":
+            untracked_paths.append(rel_path)
+        if code[0] in ("D", "T") or code[1] in ("D", "T"):
+            check_shadow_candidates.add(rel_path)
+        if orig_path and (code[0] == "R" or code[1] == "R"):
+            check_shadow_candidates.add(orig_path)
 
-    if shadowed_deletions:
+    shadowed_paths: set[str] = set()
+    for cand in sorted(check_shadow_candidates):
+        disk_path = repo.root / cand
+        if disk_path.exists() or disk_path.is_symlink():
+            shadowed_paths.add(cand)
+    # 检查所有未跟踪路径是否遮挡旧基线将被 reset --hard 重新物化的任意路径（含文件/目录互换）
+    for u_path in untracked_paths:
+        if u_path in old_anchor_paths:
+            shadowed_paths.add(u_path)
+            continue
+        parts = u_path.split("/")
+        for depth in range(1, len(parts)):
+            ancestor = "/".join(parts[:depth])
+            if ancestor in old_anchor_paths:
+                shadowed_paths.add(ancestor)
+                break
+
+    if shadowed_paths:
+        shown = ", ".join(sorted(shadowed_paths)[:5])
         sys.exit(
-            "rebase=FAIL：检测到已暂存删除/类型变更路径在工作区存在同名未跟踪文件或目录"
-            f"（{', '.join(shadowed_deletions[:5])}）；"
-            "为防止 git reset --hard 覆盖未跟踪内容，请先移走工作区同名路径后再 rebase"
+            "rebase=FAIL：检测到被删除/重命名/类型变更的旧基线路径在工作区存在同名未跟踪文件或目录"
+            f"（{shown}）；为防止 git reset --hard 覆盖或删除未跟踪内容，请先移走工作区同名路径后再 rebase"
         )
 
     literal_ita = [f":(literal){p}" for p in ita_paths]
-    if literal_ita:
-        unstage_ita = _git(["reset", "--", *literal_ita], repo=repo)
-        if unstage_ita.returncode != 0:
-            sys.exit(f"rebase=FAIL：临时摘除 intent-to-add 路径失败：{unstage_ita.stderr.strip()}")
-
-    tracked_dirty = (
-        _git(["diff", "--quiet", "HEAD"], repo=repo).returncode != 0
-        or _git(["diff", "--cached", "--quiet"], repo=repo).returncode != 0
-    )
+    ita_unstaged = False
+    snapshot_pinned = False
+    hard_reset_done = False
+    moved_head = False
     stash_sha = ""
-    if tracked_dirty:
-        create_res = _git(["stash", "create", f"repo_task_rebase_{tid}"], repo=repo)
-        stash_sha = create_res.stdout.strip()
-        if create_res.returncode != 0 or not stash_sha:
-            if literal_ita:
-                _git(["add", "-N", "--", *literal_ita], repo=repo)
-            sys.exit(
-                f"rebase=FAIL：无法创建隔离工作区快照（git stash create 失败）：{create_res.stderr.strip()}"
-            )
-        pin_res = _git(["update-ref", snapshot_ref, stash_sha], repo=repo)
-        if pin_res.returncode != 0:
-            if literal_ita:
-                _git(["add", "-N", "--", *literal_ita], repo=repo)
-            sys.exit(f"rebase=FAIL：锁定隔离快照 {snapshot_ref} 失败：{pin_res.stderr.strip()}")
-        clean_res = _git(["reset", "--hard", old_anchor], repo=repo)
-        if clean_res.returncode != 0:
-            sys.exit(
-                f"rebase=FAIL：清理已追踪改动准备重定基失败（快照已安全保留于 {snapshot_ref}={stash_sha}）："
-                f"{clean_res.stderr.strip()}"
-            )
 
     def _rollback_and_exit(reason_msg: str) -> None:
-        if stash_sha:
-            reset_back = _git(["reset", "--hard", old_anchor], repo=repo)
-            if reset_back.returncode != 0:
-                sys.exit(
-                    f"{reason_msg}\n"
-                    f"严重告警：自动回滚至 {old_anchor[:12]} 失败（{reset_back.stderr.strip()}）；"
-                    f"已保留隔离快照 {snapshot_ref}（{stash_sha}），请手工运行：\n"
-                    f"  git reset --hard {old_anchor} && git stash apply --index {stash_sha}"
-                )
-            apply_back = _git(["stash", "apply", "--index", stash_sha], repo=repo)
-            if apply_back.returncode != 0:
-                sys.exit(
-                    f"{reason_msg}\n"
-                    f"严重告警：恢复原工作区与暂存区快照失败（{(apply_back.stdout + apply_back.stderr).strip()}）；"
-                    f"已保留隔离快照 {snapshot_ref}（{stash_sha}），绝未删除，请手工恢复：\n"
-                    f"  git stash apply --index {stash_sha}"
-                )
-            if literal_ita:
-                re_ita = _git(["add", "-N", "--", *literal_ita], repo=repo)
-                if re_ita.returncode != 0:
+        if hard_reset_done or moved_head:
+            if stash_sha:
+                reset_back = _git(["reset", "--hard", old_anchor], repo=repo)
+                if reset_back.returncode != 0:
                     sys.exit(
                         f"{reason_msg}\n"
-                        f"严重告警：恢复 intent-to-add 路径失败（{re_ita.stderr.strip()}）；"
-                        f"已保留快照 {snapshot_ref}（{stash_sha}）"
+                        f"严重告警：自动回滚至 {old_anchor[:12]} 失败（{reset_back.stderr.strip()}）；"
+                        f"已保留隔离快照 {snapshot_ref}（{stash_sha}），请手工运行：\n"
+                        f"  git reset --hard {old_anchor} && git stash apply --index {stash_sha}"
                     )
-            _git(["update-ref", "-d", snapshot_ref], repo=repo)
+                apply_back = _git(["stash", "apply", "--index", stash_sha], repo=repo)
+                if apply_back.returncode != 0:
+                    sys.exit(
+                        f"{reason_msg}\n"
+                        f"严重告警：恢复原工作区与暂存区快照失败（{(apply_back.stdout + apply_back.stderr).strip()}）；"
+                        f"已保留隔离快照 {snapshot_ref}（{stash_sha}），绝未删除，请手工恢复：\n"
+                        f"  git stash apply --index {stash_sha}"
+                    )
+                if ita_unstaged:
+                    re_ita = _git(["add", "-N", "--", *literal_ita], repo=repo)
+                    if re_ita.returncode != 0:
+                        sys.exit(
+                            f"{reason_msg}\n"
+                            f"严重告警：恢复 intent-to-add 路径失败（{re_ita.stderr.strip()}）；"
+                            f"已保留快照 {snapshot_ref}（{stash_sha}）"
+                        )
+                if snapshot_pinned:
+                    _git(["update-ref", "-d", snapshot_ref], repo=repo)
+            else:
+                reset_back = _git(["reset", "--merge", old_anchor], repo=repo)
+                if reset_back.returncode != 0:
+                    sys.exit(
+                        f"{reason_msg}\n"
+                        f"严重告警：回退基线至 {old_anchor[:12]} 失败（{reset_back.stderr.strip()}）"
+                    )
+                if ita_unstaged:
+                    _git(["add", "-N", "--", *literal_ita], repo=repo)
         else:
-            reset_back = _git(["reset", "--merge", old_anchor], repo=repo)
-            if reset_back.returncode != 0:
-                sys.exit(
-                    f"{reason_msg}\n"
-                    f"严重告警：回退基线至 {old_anchor[:12]} 失败（{reset_back.stderr.strip()}）"
-                )
-            if literal_ita:
+            if snapshot_pinned:
+                _git(["update-ref", "-d", snapshot_ref], repo=repo)
+            if ita_unstaged:
                 _git(["add", "-N", "--", *literal_ita], repo=repo)
         sys.exit(reason_msg)
 
     try:
+        if literal_ita:
+            unstage_ita = _git(["reset", "--", *literal_ita], repo=repo)
+            if unstage_ita.returncode != 0:
+                sys.exit(f"rebase=FAIL：临时摘除 intent-to-add 路径失败：{unstage_ita.stderr.strip()}")
+            ita_unstaged = True
+
+        tracked_dirty = (
+            _git(["diff", "--quiet", "HEAD"], repo=repo).returncode != 0
+            or _git(["diff", "--cached", "--quiet"], repo=repo).returncode != 0
+        )
+        if tracked_dirty:
+            create_res = _git(["stash", "create", f"repo_task_rebase_{tid}"], repo=repo)
+            stash_sha = create_res.stdout.strip()
+            if create_res.returncode != 0 or not stash_sha:
+                _rollback_and_exit(
+                    f"rebase=FAIL：无法创建隔离工作区快照（git stash create 失败）：{create_res.stderr.strip()}"
+                )
+            pin_res = _git(["update-ref", snapshot_ref, stash_sha], repo=repo)
+            if pin_res.returncode != 0:
+                _rollback_and_exit(
+                    f"rebase=FAIL：锁定隔离快照 {snapshot_ref} 失败：{pin_res.stderr.strip()}"
+                )
+            snapshot_pinned = True
+            clean_res = _git(["reset", "--hard", old_anchor], repo=repo)
+            if clean_res.returncode != 0:
+                sys.exit(
+                    f"rebase=FAIL：清理已追踪改动准备重定基失败（快照已安全保留于 {snapshot_ref}={stash_sha}）："
+                    f"{clean_res.stderr.strip()}"
+                )
+            hard_reset_done = True
+
         move_res = _git(["reset", "--merge", target_sha], repo=repo)
         if move_res.returncode != 0:
             _rollback_and_exit(
                 f"rebase=FAIL：基线前移至 {target_sha[:12]} 失败（可能与未跟踪文件冲突），已恢复原现场："
                 f"{move_res.stderr.strip()}"
             )
+        moved_head = True
 
         if stash_sha:
             apply_res = _git(["stash", "apply", "--index", stash_sha], repo=repo)
@@ -2332,14 +2366,8 @@ def cmd_rebase(args):
                     f"{(apply_res.stdout + apply_res.stderr).strip()[:1200]}"
                 )
 
-        if literal_ita:
-            re_ita_ok = _git(["add", "-N", "--", *literal_ita], repo=repo)
-            if re_ita_ok.returncode != 0:
-                _rollback_and_exit(
-                    f"rebase=FAIL：重放 intent-to-add 路径失败，已恢复原现场：{re_ita_ok.stderr.strip()}"
-                )
-
         # 重新读取 progress.md（防止基线侧携带新内容或状态差异），原子写回 active 与新 diff_anchor
+        # 注意：intent-to-add 路径延迟至元数据与审计写入成功后再重放，防止中途失败回滚时 reset --hard 误删新文件
         latest_fm, latest_body = parse_front_matter(path, repo=repo)
         latest_fm.update({
             "status": "active",
@@ -2362,11 +2390,18 @@ def cmd_rebase(args):
             reason=f"onto={onto_ref}",
             repo=repo,
         )
+
+        if literal_ita:
+            re_ita_ok = _git(["add", "-N", "--", *literal_ita], repo=repo)
+            if re_ita_ok.returncode != 0:
+                _rollback_and_exit(
+                    f"rebase=FAIL：重放 intent-to-add 路径失败，已恢复原现场：{re_ita_ok.stderr.strip()}"
+                )
     except SystemExit:
         raise
     except BaseException as exc:
         _rollback_and_exit(f"rebase=FAIL：重定基过程中发生异常（{type(exc).__name__}: {exc}），已尝试回滚至原现场")
 
-    if stash_sha:
+    if snapshot_pinned:
         _git(["update-ref", "-d", snapshot_ref], repo=repo)
     print(f"rebase=OK {tid} diff_anchor={old_anchor[:12]}->{target_sha[:12]} onto={onto_ref}")

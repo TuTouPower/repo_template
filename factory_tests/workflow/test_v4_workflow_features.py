@@ -657,3 +657,268 @@ def test_governance_whitelist_blocks_stale_todo_deletions_and_loose_review_adr_s
     assert "docs/blueprint/decisions/no_date.md" in res_strict["blocked"]
     assert "docs/spikes/s0001_probe/stray.txt" in res_strict["blocked"]
 
+
+def test_rebase_protects_unstaged_dir_replacement_rename_source_and_ita_on_rollback(
+    git_repo: Path, monkeypatch,
+) -> None:
+    """R2 #1/#2/#3/#11：未暂存同名目录替换、重命名源路径遮挡、intent-to-add 后期/前期回滚均不得丢失文件。"""
+    import argparse
+    import shutil
+    from repo_task import lifecycle
+
+    owner = "owner-rebase-r2"
+    (git_repo / "file_a.txt").write_text("tracked A\n", encoding="utf-8")
+    (git_repo / "file_r.txt").write_text("tracked R\n", encoding="utf-8")
+    git_in(git_repo, "add", "file_a.txt", "file_r.txt")
+    git_in(git_repo, "commit", "-m", "add tracked files")
+
+    begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", owner)
+    assert begun.returncode == 0, begun.stderr
+    wt = Path(json.loads(begun.stdout)["worktree"])
+    old_anchor = parse_front_matter(wt / "docs/tasks/t0001_alpha/progress.md")[0]["diff_anchor"]
+
+    (git_repo / "main_next.txt").write_text("next\n", encoding="utf-8")
+    git_in(git_repo, "add", "main_next.txt")
+    git_in(git_repo, "commit", "-m", "advance main")
+
+    # R2 #1：未暂存删除 file_a.txt 并原位建目录 file_a.txt/keep.txt -> 必须拒绝且保留目录内容
+    (wt / "file_a.txt").unlink()
+    (wt / "file_a.txt").mkdir()
+    (wt / "file_a.txt/keep.txt").write_text("keep-unstaged\n", encoding="utf-8")
+    res_unstaged = _task_cli(wt, "rebase", "t0001", "--owner-id", owner)
+    assert res_unstaged.returncode != 0
+    assert (wt / "file_a.txt/keep.txt").read_text(encoding="utf-8") == "keep-unstaged\n"
+    shutil.rmtree(wt / "file_a.txt")
+    git_in(wt, "checkout", "HEAD", "--", "file_a.txt")
+
+    # R2 #2：重命名 file_r.txt -> file_r_new.txt 后在原路径 file_r.txt/ 建未跟踪目录 -> 必须拒绝且保留目录
+    git_in(wt, "mv", "file_r.txt", "file_r_new.txt")
+    (wt / "file_r.txt").mkdir()
+    (wt / "file_r.txt/notes.txt").write_text("keep-rename-src\n", encoding="utf-8")
+    res_rename = _task_cli(wt, "rebase", "t0001", "--owner-id", owner)
+    assert res_rename.returncode != 0
+    assert (wt / "file_r.txt/notes.txt").read_text(encoding="utf-8") == "keep-rename-src\n"
+    shutil.rmtree(wt / "file_r.txt")
+    git_in(wt, "reset", "--", "file_r.txt", "file_r_new.txt")
+    git_in(wt, "checkout", "HEAD", "--", "file_r.txt")
+    (wt / "file_r_new.txt").unlink(missing_ok=True)
+
+    # R2 #3：intent-to-add 文件在后期 append_audit 失败回滚时绝不被 reset --hard 删除，内容与 A 状态完整保留
+    (wt / "file_a.txt").write_text("dirty-a\n", encoding="utf-8")
+    (wt / "ita_precious.py").write_text("PRECIOUS = 1\n", encoding="utf-8")
+    git_in(wt, "add", "-N", "ita_precious.py")
+    real_audit = lifecycle.append_audit
+    monkeypatch.setattr(lifecycle, "append_audit", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("late fail")))
+    with pytest.raises(SystemExit, match="late fail"):
+        lifecycle.cmd_rebase(
+            argparse.Namespace(tid="t0001", owner_id=owner, onto=None, repo=RepoContext.for_root(wt))
+        )
+    assert (wt / "ita_precious.py").read_text(encoding="utf-8") == "PRECIOUS = 1\n"
+    assert " A ita_precious.py" in git_in(wt, "status", "--short").stdout
+    monkeypatch.setattr(lifecycle, "append_audit", real_audit)
+
+    # R2 #11：前期 stash create 阶段抛异常时，已摘除的 intent-to-add 仍须自动恢复
+    real_git = lifecycle._git
+
+    def fail_stash_create(args_list, **kwargs):
+        if args_list[:2] == ["stash", "create"]:
+            raise OSError("early stash boom")
+        return real_git(args_list, **kwargs)
+
+    monkeypatch.setattr(lifecycle, "_git", fail_stash_create)
+    with pytest.raises(SystemExit, match="early stash boom"):
+        lifecycle.cmd_rebase(
+            argparse.Namespace(tid="t0001", owner_id=owner, onto=None, repo=RepoContext.for_root(wt))
+        )
+    assert (wt / "ita_precious.py").read_text(encoding="utf-8") == "PRECIOUS = 1\n"
+    assert " A ita_precious.py" in git_in(wt, "status", "--short").stdout
+
+
+def test_write_front_matter_many_reports_rollback_failures_explicitly(tmp_path: Path, monkeypatch) -> None:
+    """R2 #10：批量写回滚也失败时不得静默吞错，必须抛出 DocumentWriteError 并列出未恢复路径。"""
+    import os
+    from repo_task.documents import DocumentWriteError, write_front_matter_many
+
+    p1 = tmp_path / "p1.md"
+    p2 = tmp_path / "p2.md"
+    p1.write_text("---\ntid: t0001\n---\nb1\n", encoding="utf-8")
+    p2.write_text("---\ntid: t0002\n---\nb2\n", encoding="utf-8")
+
+    real_replace = os.replace
+    calls = {"n": 0}
+
+    def double_fail_replace(src, dst):
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise OSError(f"fail #{calls['n']}")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", double_fail_replace)
+    with pytest.raises(DocumentWriteError, match="部分文件回滚失败") as exc:
+        write_front_matter_many([
+            (p1, {"tid": "t0001", "review_limit": "9"}, "b1\n"),
+            (p2, {"tid": "t0002", "review_limit": "9"}, "b2\n"),
+        ])
+    assert exc.value.rollback_failures and exc.value.rollback_failures[0][0] == p1
+
+
+def test_integrate_verify_consistency_policy_from_tree_lock_isolation_and_skip_audit(
+    git_repo: Path,
+) -> None:
+    """R2 #4/#5/#6/#8/#9：工作区一致性、按 tree 读策略、锁外防死锁、凭证失效与 --skip-gate 持久审计。"""
+    owner = "owner-integ-r2"
+    gi = git_repo / ".gitignore"
+    gi.write_text((gi.read_text(encoding="utf-8") if gi.exists() else "") + "\n.scratch/\n", encoding="utf-8")
+    # 门禁命令验证 VALIDATION_COMMON_DIR 隔离且验证 app.py 内容
+    (git_repo / "docs/blueprint/testing.md").write_text(
+        "## verification_policy\n\nproject_configured\n\n"
+        "## verification_notes\n\n启用锁外隔离全量回归门禁。\n\n"
+        "## full_gate_cmd\n\n```bash\ntest -n \"${REPO_TEMPLATE_VALIDATION_COMMON_DIR:-}\" && grep -q 'OK=1' app.py\n```\n\n"
+        "## live_verify_guide\n\n无\n",
+        encoding="utf-8",
+    )
+    git_in(git_repo, "add", ".gitignore", "docs/blueprint/testing.md")
+    git_in(git_repo, "commit", "-m", "configure full_gate_cmd")
+
+    begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", owner)
+    assert begun.returncode == 0, begun.stderr
+    wt = Path(json.loads(begun.stdout)["worktree"])
+    msg = prepare_finish(wt, "t0001", "alpha", mutate=lambda r: (r / "app.py").write_text("OK=1\n"))
+    assert finish_cli(wt, "t0001", owner, msg).returncode == 0
+    assert _task_cli(git_repo, "run-close", "t0001", "--owner-id", owner, "--result", "done").returncode == 0
+
+    assert _task_cli(git_repo, "integrate", "t0001").returncode == 0
+
+    # R2 #4：工作区存在未暂存修改 -> --verify 必须拒绝（禁止验证与提交内容不一致）
+    (git_repo / "app.py").write_text("OK=1\n# unstaged\n", encoding="utf-8")
+    res_dirty = _task_cli(git_repo, "integrate", "t0001", "--verify")
+    assert res_dirty.returncode != 0
+    assert "未暂存改动" in res_dirty.stderr
+    git_in(git_repo, "checkout", "--", "app.py")
+
+    # R2 #5：工作区把 testing.md 改为 `full_gate_cmd: 无`（未暂存）-> --continue 仍按 staged tree 拦截
+    orig_testing = (git_repo / "docs/blueprint/testing.md").read_text(encoding="utf-8")
+    (git_repo / "docs/blueprint/testing.md").write_text(
+        "## verification_policy\n\nproject_configured\n\n"
+        "## verification_notes\n\ntmp bypass\n\n"
+        "## full_gate_cmd\n\n无\n\n"
+        "## live_verify_guide\n\n无\n",
+        encoding="utf-8",
+    )
+    res_bypass = _task_cli(git_repo, "integrate", "t0001", "--continue")
+    assert res_bypass.returncode != 0
+    assert "--verify" in res_bypass.stderr
+    (git_repo / "docs/blueprint/testing.md").write_text(orig_testing, encoding="utf-8")
+
+    # R2 #6：锁外执行 --verify 通过（已通过 VALIDATION_COMMON_DIR 断言）并写审计
+    res_ver = _task_cli(git_repo, "integrate", "t0001", "--verify")
+    assert res_ver.returncode == 0, res_ver.stdout + res_ver.stderr
+
+    # R2 #8/#9：abort 后重新准备 t0001 合并已废止旧凭证 -> 不带 --verify/--skip-gate 必败；--skip-gate 写入持久审计
+    git_in(git_repo, "merge", "--abort")
+    assert _task_cli(git_repo, "integrate", "t0001").returncode == 0
+    assert _task_cli(git_repo, "integrate", "t0001", "--continue").returncode != 0
+    res_skip = _task_cli(
+        git_repo, "integrate", "t0001", "--continue", "--skip-gate", "--reason", "用户明确批准跳过"
+    )
+    assert res_skip.returncode == 0, res_skip.stdout + res_skip.stderr
+    audit_text = RepoContext.for_root(git_repo).audit_path.read_text(encoding="utf-8")
+    assert "integrate_skip_gate" in audit_text and "用户明确批准跳过" in audit_text
+
+
+def test_e2e_claims_archive_idempotency_cleanup_retention_pure_doc_and_preflight_ref(
+    git_repo: Path,
+) -> None:
+    """R2 #12/#14/#16/#17/#20：E2E 声明核对、归档幂等/冲突、清理保护、纯文档边界与 preflight --ref。"""
+    import repo_cleanup
+    from repo_task.integration import _preserve_worktree_e2e_evidence
+
+    owner = "owner-e2e-r2"
+    gi = git_repo / ".gitignore"
+    gi.write_text((gi.read_text(encoding="utf-8") if gi.exists() else "") + "\n.scratch/\n", encoding="utf-8")
+    (git_repo / "docs/blueprint/testing.md").write_text(
+        "## verification_policy\n\nproject_configured\n\n"
+        "## verification_notes\n\n启用实景 E2E 门禁。\n\n"
+        "## full_gate_cmd\n\n无\n\n"
+        "## live_verify_guide\n\n运行真实程序并写证据到 `.scratch/e2e_{tid}/`。\n",
+        encoding="utf-8",
+    )
+    (git_repo / "docs/specs").mkdir(exist_ok=True)
+    (git_repo / "docs/specs/old_s.md").write_text("---\nslug: old_s\nstatus: retired\n---\n\n# Old\n", encoding="utf-8")
+    git_in(git_repo, "add", ".gitignore", "docs/blueprint/testing.md", "docs/specs/old_s.md")
+    git_in(git_repo, "commit", "-m", "enable live_verify_guide and add retired spec")
+
+    # R2 #20：preflight --ref 必须校验分支快照中 spec 的存在性与 active 状态
+    git_in(git_repo, "checkout", "-b", "snap_bad_spec")
+    p2 = git_repo / "docs/tasks/t0002_beta/progress.md"
+    fm2, b2 = parse_front_matter(p2)
+    fm2["spec"] = "old_s"
+    write_front_matter(p2, fm2, b2)
+    git_in(git_repo, "add", str(p2))
+    git_in(git_repo, "commit", "-m", "link retired spec on branch")
+    git_in(git_repo, "checkout", "main")
+    pf_ref = _task_cli(git_repo, "preflight", "t0002", "--allow-todo", "--ref", "snap_bad_spec")
+    assert pf_ref.returncode != 0
+    assert "old_s" in (pf_ref.stdout + pf_ref.stderr)
+
+    begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", owner)
+    assert begun.returncode == 0, begun.stderr
+    wt = Path(json.loads(begun.stdout)["worktree"])
+
+    # R2 #17：docs/site/app.js 属于运行时脚本，不能按纯文档跳过 E2E 检查
+    (wt / "docs/site").mkdir(parents=True, exist_ok=True)
+    msg = prepare_finish(
+        wt, "t0001", "alpha",
+        mutate=lambda r: (r / "docs/site/app.js").write_text("console.log(1);\n", encoding="utf-8"),
+    )
+    res_js_puredoc = finish_cli(wt, "t0001", owner, msg)
+    assert res_js_puredoc.returncode != 0 and "纯文档" in res_js_puredoc.stderr
+
+    # R2 #14：黑盒声明引用 login.png 但目录只有 debug.log -> finish 必须拒
+    e2e_dir = wt / ".scratch/e2e_t0001"
+    e2e_dir.mkdir(parents=True)
+    (e2e_dir / "debug.log").write_text("debug=1\n", encoding="utf-8")
+    prog = wt / "docs/tasks/t0001_alpha/progress.md"
+    prog.write_text(
+        prog.read_text(encoding="utf-8").replace(
+            "无运行时变更（纯文档/测试夹具）",
+            "Playwright 登录通过，证据 .scratch/e2e_t0001/login.png",
+        ),
+        encoding="utf-8",
+    )
+    res_mismatch_claim = finish_cli(wt, "t0001", owner, msg)
+    assert res_mismatch_claim.returncode != 0
+    assert "login.png" in res_mismatch_claim.stderr
+
+    # 补齐 login.png -> 重新匹配 review_scope 并 finish 通过
+    (e2e_dir / "login.png").write_bytes(b"PNGDATA1")
+    task_dir = wt / "docs/tasks/t0001_alpha"
+    for name in ("review_code.md", "review_test.md"):
+        (task_dir / name).unlink(missing_ok=True)
+    anchor = parse_front_matter(prog)[0]["diff_anchor"]
+    from review_support import ensure_review_evidence
+    ensure_review_evidence(wt, task_dir, anchor)
+    res_ok = finish_cli(wt, "t0001", owner, msg)
+    assert res_ok.returncode == 0, res_ok.stdout + res_ok.stderr
+
+    # R2 #16：归档幂等复用 + 内容冲突拒绝覆盖
+    repo_primary = RepoContext.for_root(git_repo)
+    first_arch = _preserve_worktree_e2e_evidence(wt, "t0001", 1, repo=repo_primary)
+    assert first_arch == ".scratch/e2e_t0001/attempt_1"
+    # 同内容再次归档 -> 幂等通过
+    assert _preserve_worktree_e2e_evidence(wt, "t0001", 1, repo=repo_primary) == first_arch
+    # 目标目录内容被改动 -> 拒绝覆盖并保留双方
+    (git_repo / ".scratch/e2e_t0001/attempt_1/login.png").write_bytes(b"CORRUPT!")
+    with pytest.raises(TaskDataError, match="内容不一致"):
+        _preserve_worktree_e2e_evidence(wt, "t0001", 1, repo=repo_primary)
+    assert (git_repo / ".scratch/e2e_t0001/attempt_1/login.png").read_bytes() == b"CORRUPT!"
+    # 恢复一致后完成 run-close
+    (git_repo / ".scratch/e2e_t0001/attempt_1/login.png").write_bytes(b"PNGDATA1")
+    assert _task_cli(git_repo, "run-close", "t0001", "--owner-id", owner, "--result", "done").returncode == 0
+
+    # R2 #12：任务 done 但尚未 integrated -> repo_cleanup 默认扫描必须保护 .scratch/e2e_t0001/
+    scan = repo_cleanup.scan_repository(git_repo, ["scratch"], [])
+    hit_paths = [h["path"] for h in scan.hits]
+    assert not any(p.startswith(".scratch/e2e_t0001") for p in hit_paths)
+    assert any(p["path"].startswith(".scratch/e2e_t0001") for p in scan.protected)
+

@@ -54,6 +54,90 @@ REVIEW_PROCESS_FILES = (
 
 
 TASK_CORE_ASSET_NAMES = {ctx.PROGRESS_FILE, "task.md", "handoff.json"}
+_E2E_CLAIM_REF_RE = re.compile(r"\.scratch/(e2e_t\d{4})/([^\s`\"'()（）,，;；。]+)")
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def collect_e2e_evidence(e2e_dir: Path, *, repo_root: Path) -> dict:
+    """扫描 `.scratch/e2e_{tid}/` 真实文件并计算稳定 SHA-256 清单与汇总摘要（拒绝任何软链）。"""
+    scratch_parent = e2e_dir.parent
+    if scratch_parent.is_symlink():
+        raise ctx.TaskDataError(f"{scratch_parent.name} 不能是软链目录")
+    if e2e_dir.is_symlink() or not e2e_dir.is_dir():
+        rel_display = e2e_dir.relative_to(repo_root).as_posix() if e2e_dir.is_relative_to(repo_root) else str(e2e_dir)
+        raise ctx.TaskDataError(f"E2E 证据目录不存在或为软链：{rel_display.rstrip('/')}/")
+    files: list[dict] = []
+    for entry in sorted(e2e_dir.rglob("*"), key=lambda p: p.relative_to(e2e_dir).as_posix()):
+        if entry.is_symlink():
+            rel_display = entry.relative_to(repo_root).as_posix() if entry.is_relative_to(repo_root) else str(entry)
+            raise ctx.TaskDataError(f"E2E 证据目录禁止符号链接：{rel_display}")
+        if entry.is_file():
+            files.append({
+                "path": entry.relative_to(e2e_dir).as_posix(),
+                "size": entry.stat().st_size,
+                "sha256": _sha256_file(entry),
+            })
+    canonical = json.dumps(files, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {
+        "files": files,
+        "digest": hashlib.sha256(canonical).hexdigest()[:16],
+    }
+
+
+def extract_claimed_e2e_paths(blackbox_claim: str, tid: str) -> list[str]:
+    """提取 `- 黑盒：` 声明中显式引用的 `.scratch/e2e_{tid}/<file>` 相对路径；跨 task 引用直接拒绝。"""
+    expected_dir = f"e2e_{tid}"
+    refs: list[str] = []
+    for dir_token, sub_raw in _E2E_CLAIM_REF_RE.findall(blackbox_claim):
+        if dir_token != expected_dir:
+            raise ctx.TaskDataError(
+                f"`- 黑盒：` 引用了其他任务的证据目录 `.scratch/{dir_token}/`（当前任务为 {tid}）"
+            )
+        cleaned = sub_raw.rstrip("/.,;:。，；：")
+        if not cleaned or cleaned.endswith("/"):
+            continue
+        if cleaned not in refs:
+            refs.append(cleaned)
+    return refs
+
+
+def validate_e2e_evidence_dir(repo_root: Path, tid: str, blackbox_claim: str) -> dict:
+    """校验 `.scratch/e2e_{tid}/` 存在非空真实证据文件，且黑盒声明中引用的具体文件全部真实存在且非空。"""
+    e2e_dir = repo_root / ".scratch" / f"e2e_{tid}"
+    inventory = collect_e2e_evidence(e2e_dir, repo_root=repo_root)
+    files_by_path = {item["path"]: item for item in inventory["files"]}
+    if not any(item["size"] > 0 for item in inventory["files"]):
+        raise ctx.TaskDataError(
+            f".scratch/e2e_{tid}/ 不含任何非空证据文件；请落盘截图/日志/终端输出等真实实景验效证据"
+        )
+    claimed = extract_claimed_e2e_paths(blackbox_claim, tid)
+    for rel in claimed:
+        parts = Path(rel).parts
+        if ".." in parts or rel.startswith("/"):
+            raise ctx.TaskDataError(f"`- 黑盒：` 引用的证据路径非法：{rel!r}")
+        matched = files_by_path.get(rel)
+        if matched is None:
+            # 容错：若引用的是子目录前缀（例如 .scratch/e2e_t0001/screenshots），确认该子目录下有非空文件
+            sub_matches = [
+                item for p, item in files_by_path.items()
+                if p.startswith(rel + "/") and item["size"] > 0
+            ]
+            if not sub_matches:
+                raise ctx.TaskDataError(
+                    f"`- 黑盒：` 声明引用了 `.scratch/e2e_{tid}/{rel}`，但该证据文件不存在于 `.scratch/e2e_{tid}/`"
+                )
+        elif matched["size"] <= 0:
+            raise ctx.TaskDataError(
+                f"`- 黑盒：` 声明引用的证据文件 `.scratch/e2e_{tid}/{rel}` 为空文件（0 字节）"
+            )
+    return inventory
 
 
 def is_task_core_asset_name(filename: str) -> bool:

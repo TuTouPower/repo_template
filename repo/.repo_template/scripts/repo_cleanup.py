@@ -69,8 +69,10 @@ DEFAULT_CATEGORIES = ("pycache", "pytest", "logs", "os", "editor", "scratch")
 NAMED_CATEGORIES = ("node", "artifacts", "data")
 ALL_CATEGORIES = DEFAULT_CATEGORIES + NAMED_CATEGORIES
 BULK_CATEGORY_DIRS = {"scratch": ".scratch", "artifacts": "artifacts", "data": "data"}
-# 有主草稿的最后修改保留期。
+# 有主草稿的最后修改保留期；已合入/结案任务的 E2E 证据归档默认保留 7 天。
 OWNED_GRACE_SECONDS = 3 * 86400
+E2E_ARCHIVE_GRACE_SECONDS = 7 * 86400
+_E2E_SCRATCH_DIR_RE = re.compile(r"^e2e_(t\d{4})$")
 ISSUE_DIR = ".scratch/repo_template_issues"
 ISSUE_URL_RE = re.compile(r"^https://github\.com/[^/\s]+/[^/\s]+/issues/[1-9][0-9]*$")
 _REPORT_RE = re.compile(r"^(\d{8}-\d{6})(\.issue)?\.md$")
@@ -359,6 +361,85 @@ def open_scratch_references(repo_ctx: RepoContext) -> dict[str, str]:
     raise TaskDataError("当前不在主仓默认分支或登记 task worktree，跳过 .scratch/ 引用扫描")
 
 
+def _e2e_scratch_metadata(repo: Path) -> dict[str, dict]:
+    """为 `.scratch/e2e_tNNNN/` 归档目录建立独立保留策略：未合入任务永久保护，已合入/结案保留 7 天（#12）。"""
+    scratch_root = repo / ".scratch"
+    if not scratch_root.is_dir() or scratch_root.is_symlink():
+        return {}
+    candidates: list[tuple[Path, str]] = []
+    for entry in sorted(scratch_root.iterdir()):
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        match = _E2E_SCRATCH_DIR_RE.fullmatch(entry.name)
+        if match:
+            candidates.append((entry, match.group(1)))
+    if not candidates:
+        return {}
+
+    repo_ctx = RepoContext.for_root(repo)
+    e2e_owners: dict[str, dict] = {}
+    has_head = (
+        (repo / ".git").exists()
+        and run_repo_git(["rev-parse", "--verify", "HEAD"], repo=repo_ctx).returncode == 0
+    )
+    effective_tasks: dict[str, dict] = {}
+    ledger_events: list[dict] = []
+    if has_head and in_primary_worktree(repo=repo_ctx) and current_branch(repo=repo_ctx) == default_branch(repo=repo_ctx):
+        try:
+            effective_tasks, _ = discover_effective_bundle(repo=repo_ctx)
+        except Exception:
+            effective_tasks = {}
+        try:
+            from repo_task.ledger import ledger_read
+            ledger_events = ledger_read(repo=repo_ctx)
+        except Exception:
+            ledger_events = []
+    else:
+        for t in scan_tasks(repo=repo_ctx):
+            effective_tasks[t["tid"]] = t
+        if has_head:
+            try:
+                from repo_task.ledger import ledger_read
+                ledger_events = ledger_read(repo=repo_ctx)
+            except Exception:
+                ledger_events = []
+
+    from repo_task.attempts import current_attempt_record
+
+    for entry, tid in candidates:
+        rel = _rel(repo, entry)
+        mtime = _max_mtime(entry)
+        task = effective_tasks.get(tid)
+        record = current_attempt_record(tid, ledger_events) if ledger_events else None
+        status = task.get("status") if task else None
+        delivery_mode = task.get("delivery_mode") if task else ""
+        # 未终态任务、或 standard done 尚未 integrated 的任务 -> 永久保护（不按 mtime 过期）
+        unmerged_standard_done = (
+            status == "done"
+            and delivery_mode == "standard"
+            and (record is None or record.get("state") != "integrated")
+        )
+        if status not in TERMINAL_STATUSES and status is not None:
+            e2e_owners[rel] = {
+                "label": f"主人 {tid}（活跃任务 E2E 证据）",
+                "mtime": mtime,
+                "unconditional": True,
+            }
+        elif unmerged_standard_done:
+            e2e_owners[rel] = {
+                "label": f"主人 {tid}（待合并 E2E 证据，合并前保护）",
+                "mtime": mtime,
+                "unconditional": True,
+            }
+        elif task is not None:
+            e2e_owners[rel] = {
+                "label": f"已结案 {tid} E2E 证据归档",
+                "mtime": mtime,
+                "grace_seconds": E2E_ARCHIVE_GRACE_SECONDS,
+            }
+    return e2e_owners
+
+
 def _scratch_metadata(repo: Path) -> tuple[dict[str, dict], dict[str, str]]:
     """返回 (有主路径 → 元数据, 无主路径 → 说明)；有主路径含待判定修改时间。"""
     owners: dict[str, dict] = {}
@@ -368,6 +449,8 @@ def _scratch_metadata(repo: Path) -> tuple[dict[str, dict], dict[str, str]]:
         references = open_scratch_references(RepoContext.for_root(repo))
         for rel, owner in references.items():
             owners[rel] = {"label": f"主人 {owner}", "mtime": _max_mtime(repo / rel)}
+        for rel, meta in _e2e_scratch_metadata(repo).items():
+            owners[rel] = meta
     issue_dir = repo / ISSUE_DIR
     if issue_dir.is_dir() and not issue_dir.is_symlink():
         for path in sorted(issue_dir.glob("*.md")):
@@ -404,7 +487,10 @@ def _scratch_reason(
         owner = max(matches, key=len)
         meta = owners[owner]
         days = _days_ago(meta["mtime"], now)
-        if now - meta["mtime"] < OWNED_GRACE_SECONDS:
+        if meta.get("unconditional"):
+            return True, f"{meta['label']}，最后修改 {days} 天前"
+        grace = meta.get("grace_seconds", OWNED_GRACE_SECONDS)
+        if now - meta["mtime"] < grace:
             return True, f"{meta['label']}，最后修改 {days} 天前"
         return False, f"{meta['label']}，最后修改 {days} 天前，超期"
     for path, reason in unowned.items():

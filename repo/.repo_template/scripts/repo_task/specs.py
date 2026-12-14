@@ -215,14 +215,13 @@ def spec_tasks_map(
     }
 
 
-def validate_task_spec_refs(
-    root: Path | str, fm: dict, *, source: str, require_active: bool = True,
+def _validate_spec_slugs_against(
+    slugs: list[str],
+    all_specs: list[dict],
+    *,
+    source: str,
+    require_active: bool = True,
 ) -> list[str]:
-    """校验 progress.md front matter 声明的 spec slug 均指向现存 spec（默认须为 active）。"""
-    slugs = parse_spec_slug_list(fm.get("spec", ""), source=source)
-    if not slugs:
-        return []
-    all_specs = load_specs(root, include_retired=True)
     all_slugs = {spec["slug"]: spec["status"] for spec in all_specs}
     active = {slug for slug, status in all_slugs.items() if status == "active"}
     valid = active if require_active else set(all_slugs)
@@ -239,6 +238,41 @@ def validate_task_spec_refs(
             f"有效 active spec：{sorted(active) or '无'}"
         )
     return slugs
+
+
+def validate_task_spec_refs(
+    root: Path | str, fm: dict, *, source: str, require_active: bool = True,
+) -> list[str]:
+    """校验 progress.md front matter 声明的 spec slug 均指向现存 spec（默认须为 active）。"""
+    slugs = parse_spec_slug_list(fm.get("spec", ""), source=source)
+    if not slugs:
+        return []
+    return _validate_spec_slugs_against(
+        slugs,
+        load_specs(root, include_retired=True),
+        source=source,
+        require_active=require_active,
+    )
+
+
+def validate_task_spec_refs_at_ref(
+    ref: str,
+    fm: dict,
+    *,
+    source: str,
+    require_active: bool = True,
+    repo: ctx.RepoContext,
+) -> list[str]:
+    """在指定 Git ref 快照内校验 progress.md 声明的 spec slug 存在且满足 active 约束。"""
+    slugs = parse_spec_slug_list(fm.get("spec", ""), source=source)
+    if not slugs:
+        return []
+    return _validate_spec_slugs_against(
+        slugs,
+        load_specs_at_ref(ref, repo=repo, include_retired=True),
+        source=source,
+        require_active=require_active,
+    )
 
 
 def retired_spec_paths(root: Path | str) -> set[str]:

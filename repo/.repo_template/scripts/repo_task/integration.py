@@ -14,7 +14,7 @@ from pathlib import Path
 
 import repo_task.context as ctx
 
-from .locks import control_locked, file_lock
+from .locks import control_locked, file_lock, validation_environment
 
 from .attempts import (
     append_integrated,
@@ -47,6 +47,7 @@ from .git_ops import (
 from .handoff import validate_handoff
 from .ledger import _ledger_append_safely, ledger_read
 from .monitoring import (
+    collect_e2e_evidence,
     git_tree_entries,
     is_task_core_asset_name,
     validate_task_core_asset_changes,
@@ -56,6 +57,7 @@ from .store import (
     _local_task_branches,
     _resolve_commit_sha,
     _task_branch_names,
+    append_audit,
     discover_effective_tasks,
     git_text_at_ref,
     load_task_at_ref,
@@ -528,7 +530,7 @@ def _require_handoff_base_merged(
 def _preserve_worktree_e2e_evidence(
     worktree_path: Path, tid: str, attempt: int, *, repo: ctx.RepoContext,
 ) -> str | None:
-    """worktree 删除前，将 `.scratch/e2e_{tid}/` 安全归档到主仓 `.scratch/e2e_{tid}/attempt_{attempt}/`。"""
+    """worktree 删除前，以 SHA-256 完整性校验将 `.scratch/e2e_{tid}/` 幂等归档至主仓 `.scratch/e2e_{tid}/attempt_{attempt}/`。"""
     wt_scratch = worktree_path / ".scratch"
     if wt_scratch.is_symlink():
         raise ctx.TaskDataError(
@@ -537,18 +539,9 @@ def _preserve_worktree_e2e_evidence(
     e2e_src = wt_scratch / f"e2e_{tid}"
     if not e2e_src.exists() and not e2e_src.is_symlink():
         return None
-    if e2e_src.is_symlink() or not e2e_src.is_dir():
-        raise ctx.TaskDataError(
-            f"拒绝清理 worktree：{worktree_path.name}/.scratch/e2e_{tid} 不是常规目录（可能为符号链接）"
-        )
-    expected_files: list[tuple[Path, int]] = []
-    for entry in e2e_src.rglob("*"):
-        if entry.is_symlink():
-            raise ctx.TaskDataError(
-                f"拒绝清理 worktree：E2E 证据目录含符号链接 {entry.relative_to(worktree_path)}"
-            )
-        if entry.is_file():
-            expected_files.append((entry.relative_to(e2e_src), entry.stat().st_size))
+
+    src_inv = collect_e2e_evidence(e2e_src, repo_root=worktree_path)
+
     primary_scratch = repo.primary_root / ".scratch"
     if primary_scratch.is_symlink():
         raise ctx.TaskDataError("主仓 .scratch 为符号链接，无法安全归档 E2E 证据")
@@ -557,19 +550,27 @@ def _preserve_worktree_e2e_evidence(
         raise ctx.TaskDataError(f"主仓 .scratch/e2e_{tid} 为符号链接，无法安全归档 E2E 证据")
     dest_root.mkdir(parents=True, exist_ok=True)
     dest_dir = dest_root / f"attempt_{attempt}"
+
+    # #16：目标归档目录已存在时先比对 SHA-256 清单——一致则幂等复用，不一致则保留双方并阻断
+    if dest_dir.exists() or dest_dir.is_symlink():
+        if dest_dir.is_symlink() or not dest_dir.is_dir():
+            raise ctx.TaskDataError(f"主仓目标归档路径为软链或非目录：{dest_dir}")
+        existing_inv = collect_e2e_evidence(dest_dir, repo_root=repo.primary_root)
+        if existing_inv == src_inv:
+            return f".scratch/e2e_{tid}/attempt_{attempt}"
+        raise ctx.TaskDataError(
+            f"主仓已存在内容不一致的归档目录 .scratch/e2e_{tid}/attempt_{attempt}；"
+            "已保留已有归档与 worktree 双方现场，拒绝覆盖，请人工核对"
+        )
+
     tmp_dir = dest_root / f".attempt_{attempt}.tmp.{os.getpid()}"
     if tmp_dir.exists() or tmp_dir.is_symlink():
         shutil.rmtree(tmp_dir)
     try:
         shutil.copytree(e2e_src, tmp_dir, symlinks=False)
-        for rel_file, size in expected_files:
-            copied = tmp_dir / rel_file
-            if not copied.is_file() or copied.stat().st_size != size:
-                raise ctx.TaskDataError(f"E2E 证据归档完整性校验失败：{rel_file}")
-        if dest_dir.exists() or dest_dir.is_symlink():
-            if dest_dir.is_symlink():
-                raise ctx.TaskDataError(f"主仓目标路径为符号链接：{dest_dir}")
-            shutil.rmtree(dest_dir)
+        copied_inv = collect_e2e_evidence(tmp_dir, repo_root=repo.primary_root)
+        if copied_inv != src_inv:
+            raise ctx.TaskDataError("E2E 证据归档 SHA-256 完整性校验失败")
         tmp_dir.rename(dest_dir)
     except BaseException:
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -830,117 +831,6 @@ def _merge_head(*, repo: ctx.RepoContext) -> str:
     return result.stdout.strip()
 
 
-def _integrate_gate_receipt_path(repo: ctx.RepoContext) -> Path:
-    return _integration_lock_path(repo).parent / "integrate_gate.json"
-
-
-def _cmd_sha(cmd_text: str) -> str:
-    return hashlib.sha256(cmd_text.encode("utf-8")).hexdigest()
-
-
-def _verify_integrate_gate(tid: str, expected_head: str, *, repo: ctx.RepoContext) -> None:
-    """在 pending merge 状态下运行 full_gate_cmd，并将凭证绑定到当前 staged tree 与命令哈希。"""
-    from .documents import atomic_write_text
-    from .validation import ValidationError, load_policy
-
-    if not _merge_in_progress(repo=repo):
-        raise ctx.TaskDataError("当前无 pending merge；先执行 `task.py integrate <tid>` 准备合并")
-    conflicts = _conflicted_paths(repo=repo)
-    if conflicts:
-        raise ctx.TaskDataError(f"仍有未解决冲突：{', '.join(conflicts[:5])}；先解决并 git add")
-    if _merge_head(repo=repo) != expected_head:
-        raise ctx.TaskDataError("MERGE_HEAD 与目标分支 tip 不符")
-    try:
-        policy = load_policy(repo.root)
-    except ValidationError as error:
-        raise ctx.TaskDataError(str(error)) from error
-    tree_before = _git(["write-tree"], repo=repo)
-    if tree_before.returncode != 0 or not tree_before.stdout.strip():
-        raise ctx.TaskDataError("无法计算当前 staged tree")
-    tree_oid = tree_before.stdout.strip()
-    cmd_text = policy["full_gate_cmd"]
-    receipt_path = _integrate_gate_receipt_path(repo)
-    if cmd_text:
-        res = subprocess.run(
-            ["bash", "-e", "-o", "pipefail", "-c", cmd_text],
-            cwd=repo.root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if res.returncode != 0:
-            receipt_path.unlink(missing_ok=True)
-            tail = (res.stdout + "\n" + res.stderr).strip()[-1500:]
-            raise ctx.TaskDataError(
-                f"integrate --verify 失败（full_gate_cmd exit={res.returncode}）：\n{tail}"
-            )
-    tree_after = _git(["write-tree"], repo=repo)
-    if tree_after.returncode != 0 or tree_after.stdout.strip() != tree_oid:
-        receipt_path.unlink(missing_ok=True)
-        raise ctx.TaskDataError(
-            "full_gate_cmd 执行期间暂存树发生变化；请检查后重新执行 integrate --verify"
-        )
-    payload = {
-        "tid": tid,
-        "merge_head": expected_head,
-        "tree": tree_oid,
-        "cmd_sha": _cmd_sha(cmd_text),
-    }
-    atomic_write_text(receipt_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
-    print(f"integrate --verify PASS {tid} tree={tree_oid[:12]}")
-
-
-def _require_integrate_gate_receipt(
-    tid: str,
-    expected_head: str,
-    validated_tree: str,
-    *,
-    skip_gate: bool,
-    skip_reason: str,
-    repo: ctx.RepoContext,
-) -> None:
-    """commit 前核验 full_gate_cmd 凭证与当前 staged tree 一致；或校验显式 --skip-gate --reason。"""
-    from .validation import ValidationError, load_policy
-
-    try:
-        policy = load_policy(repo.root)
-    except ValidationError as error:
-        raise ctx.TaskDataError(str(error)) from error
-    cmd_text = policy["full_gate_cmd"]
-    if not cmd_text:
-        return
-    if skip_gate:
-        if not skip_reason.strip():
-            raise ctx.TaskDataError("使用 --skip-gate 必须提供非空 --reason（须经用户明确批准）")
-        print(
-            f"WARNING: 已按用户显式豁免跳过 full_gate_cmd（tid={tid}, reason={skip_reason.strip()}）",
-            file=sys.stderr,
-        )
-        return
-    receipt_path = _integrate_gate_receipt_path(repo)
-    if not receipt_path.is_file():
-        raise ctx.TaskDataError(
-            "合并前全量回归门禁尚未通过（缺少 full_gate_cmd 验证凭证）；"
-            f"先运行 `python3 .repo_template/scripts/task.py integrate {tid} --verify`，"
-            "或在用户明确批准后传 `--continue --skip-gate --reason <理由>`"
-        )
-    try:
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise ctx.TaskDataError(f"full_gate_cmd 验证凭证损坏：{error}；请重跑 integrate {tid} --verify") from error
-    if (
-        not isinstance(receipt, dict)
-        or receipt.get("merge_head") != expected_head
-        or receipt.get("tree") != validated_tree
-        or receipt.get("cmd_sha") != _cmd_sha(cmd_text)
-    ):
-        raise ctx.TaskDataError(
-            "full_gate_cmd 验证凭证与当前 pending merge 或 staged tree/门禁命令不匹配（疑似暂存树已变更）；"
-            f"请重跑 `python3 .repo_template/scripts/task.py integrate {tid} --verify`"
-        )
-
-
 def _integration_lock_path(repo) -> Path:
     result = _git(["rev-parse", "--absolute-git-dir"], repo=repo)
     if result.returncode != 0 or not result.stdout.strip():
@@ -967,6 +857,222 @@ def _chain_locked(func):
         with file_lock(lock_path):
             return func(*args, **kwargs)
     return wrapper
+
+
+INTEGRATE_VERIFY_TIMEOUT = 1800
+
+
+def _integrate_gate_receipt_path(repo: ctx.RepoContext) -> Path:
+    return _integration_lock_path(repo).parent / "integrate_gate.json"
+
+
+def _cmd_sha(cmd_text: str) -> str:
+    return hashlib.sha256(cmd_text.encode("utf-8")).hexdigest()
+
+
+def _load_policy_from_tree(tree_or_commit: str, *, repo: ctx.RepoContext) -> dict[str, str]:
+    """从目标 tree/commit 读取 docs/blueprint/testing.md，彻底杜绝未暂存工作区篡改门禁策略（#5）。"""
+    from .validation import ValidationError, parse_policy
+
+    show_res = _git(["show", f"{tree_or_commit}:docs/blueprint/testing.md"], repo=repo)
+    if show_res.returncode != 0:
+        raise ctx.TaskDataError(
+            f"目标快照 {tree_or_commit[:12]} 缺 docs/blueprint/testing.md，无法解析验证策略"
+        )
+    try:
+        return parse_policy(show_res.stdout)
+    except ValidationError as error:
+        raise ctx.TaskDataError(str(error)) from error
+
+
+def _require_worktree_matches_staged_tree(*, repo: ctx.RepoContext) -> None:
+    """要求主仓工作区与暂存区完全一致且无非忽略未跟踪文件，确保验证与提交执行同一快照（#4）。"""
+    diff_res = _git(["diff", "--name-only", "-z", "--"], repo=repo)
+    if diff_res.returncode != 0:
+        raise ctx.TaskDataError(f"无法检查工作区未暂存改动：{diff_res.stderr.strip()}")
+    unstaged = [p for p in diff_res.stdout.split("\0") if p]
+    if unstaged:
+        raise ctx.TaskDataError(
+            f"工作区存在未暂存改动（{', '.join(unstaged[:5])}），与待提交 staged tree 不一致；"
+            "请先 git add 或还原工作区后再运行 integrate --verify"
+        )
+    untracked_res = _git(["ls-files", "--others", "--exclude-standard", "-z"], repo=repo)
+    if untracked_res.returncode != 0:
+        raise ctx.TaskDataError(f"无法检查未跟踪文件：{untracked_res.stderr.strip()}")
+    untracked = [p for p in untracked_res.stdout.split("\0") if p]
+    if untracked:
+        raise ctx.TaskDataError(
+            f"工作区存在未跟踪文件（{', '.join(untracked[:5])}），可能干扰全量回归验证结果；"
+            "请移入 .scratch/ 或清理后再运行 integrate --verify"
+        )
+
+
+@_chain_locked
+@control_locked
+def _prepare_verify_snapshot(args) -> dict:
+    """短持锁阶段：校验 pending merge 与工作区一致性、废止旧凭证、按 staged tree 读取策略并锁定验证快照。"""
+    repo = args.repo
+    require_primary_worktree(repo=repo)
+    tid = args.tid
+    if not tid or not ctx.TID_RE.fullmatch(tid):
+        raise ctx.TaskDataError(f"tid 非法：{tid!r}")
+    _tail_branch, expected_head = _resolve_integrate_branch(tid, repo=repo)
+    if not _merge_in_progress(repo=repo):
+        raise ctx.TaskDataError("当前无 pending merge；先执行 `task.py integrate <tid>` 准备合并")
+    conflicts = _conflicted_paths(repo=repo)
+    if conflicts:
+        raise ctx.TaskDataError(f"仍有未解决冲突：{', '.join(conflicts[:5])}；先解决并 git add")
+    if _merge_head(repo=repo) != expected_head:
+        raise ctx.TaskDataError("MERGE_HEAD 与目标分支 tip 不符")
+    # 新验证开始前立即废止旧凭证（#8）
+    _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
+    _require_worktree_matches_staged_tree(repo=repo)
+    head_sha = _get_head(repo=repo)
+    tree_res = _git(["write-tree"], repo=repo)
+    if tree_res.returncode != 0 or not tree_res.stdout.strip():
+        raise ctx.TaskDataError("无法计算当前 staged tree")
+    tree_oid = tree_res.stdout.strip()
+    policy = _load_policy_from_tree(tree_oid, repo=repo)
+    return {
+        "tid": tid,
+        "head": head_sha,
+        "merge_head": expected_head,
+        "tree": tree_oid,
+        "cmd_text": policy["full_gate_cmd"],
+        "cmd_sha": _cmd_sha(policy["full_gate_cmd"]),
+    }
+
+
+@_chain_locked
+@control_locked
+def _finalize_verify_receipt(args, snapshot: dict) -> None:
+    """短持锁阶段：子进程完成后复验快照未被并发修改，再原子写入凭证与持久审计日志。"""
+    from .documents import atomic_write_text
+
+    repo = args.repo
+    if not _merge_in_progress(repo=repo):
+        raise ctx.TaskDataError("full_gate_cmd 执行期间 pending merge 已消失；拒绝写入凭证")
+    if _get_head(repo=repo) != snapshot["head"] or _merge_head(repo=repo) != snapshot["merge_head"]:
+        raise ctx.TaskDataError("full_gate_cmd 执行期间 HEAD 或 MERGE_HEAD 发生变化；请重跑 integrate --verify")
+    tree_after = _git(["write-tree"], repo=repo)
+    if tree_after.returncode != 0 or tree_after.stdout.strip() != snapshot["tree"]:
+        raise ctx.TaskDataError("full_gate_cmd 执行期间暂存树发生变化；请检查后重跑 integrate --verify")
+    _require_worktree_matches_staged_tree(repo=repo)
+    policy_after = _load_policy_from_tree(snapshot["tree"], repo=repo)
+    if _cmd_sha(policy_after["full_gate_cmd"]) != snapshot["cmd_sha"]:
+        raise ctx.TaskDataError("full_gate_cmd 策略在验证期间发生变化；请重跑 integrate --verify")
+    payload = {
+        "tid": snapshot["tid"],
+        "head": snapshot["head"],
+        "merge_head": snapshot["merge_head"],
+        "tree": snapshot["tree"],
+        "cmd_sha": snapshot["cmd_sha"],
+        "kind": "verified",
+        "ts": ctx.now_iso(),
+    }
+    atomic_write_text(_integrate_gate_receipt_path(repo), json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    append_audit(
+        "integrate_verify",
+        tid=snapshot["tid"],
+        fr=snapshot["head"][:12],
+        to=snapshot["merge_head"][:12],
+        reason=f"tree={snapshot['tree'][:12]}",
+        repo=repo,
+    )
+    print(f"integrate --verify PASS {snapshot['tid']} tree={snapshot['tree'][:12]}")
+
+
+def _run_integrate_verify(args) -> None:
+    """两段锁外验证流程：锁内锁定快照 → 锁外隔离执行 full_gate_cmd（防死锁+超时）→ 锁内复验落盘（#4/#5/#6/#8）。"""
+    repo = args.repo
+    snapshot = _prepare_verify_snapshot(args)
+    cmd_text = snapshot["cmd_text"]
+    if cmd_text:
+        try:
+            res = subprocess.run(
+                ["bash", "-e", "-o", "pipefail", "-c", cmd_text],
+                cwd=repo.root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=INTEGRATE_VERIFY_TIMEOUT,
+                env=validation_environment(repo.root),
+            )
+        except subprocess.TimeoutExpired as error:
+            _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
+            raise ctx.TaskDataError(
+                f"integrate --verify 超时（>{INTEGRATE_VERIFY_TIMEOUT}s）；已废止验证凭证"
+            ) from error
+        except BaseException:
+            _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
+            raise
+        if res.returncode != 0:
+            _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
+            tail = (res.stdout + "\n" + res.stderr).strip()[-1500:]
+            raise ctx.TaskDataError(
+                f"integrate --verify 失败（full_gate_cmd exit={res.returncode}）：\n{tail}"
+            )
+    _finalize_verify_receipt(args, snapshot)
+
+
+def _require_integrate_gate_receipt(
+    tid: str,
+    expected_head: str,
+    validated_tree: str,
+    *,
+    skip_gate: bool,
+    skip_reason: str,
+    repo: ctx.RepoContext,
+) -> None:
+    """commit 前从待提交 staged tree 读取策略并核验完整凭证；--skip-gate 强制落持久审计（#5/#8/#9）。"""
+    policy = _load_policy_from_tree(validated_tree, repo=repo)
+    cmd_text = policy["full_gate_cmd"]
+    if not cmd_text:
+        return
+    head_sha = _get_head(repo=repo)
+    cmd_sha = _cmd_sha(cmd_text)
+    if skip_gate:
+        reason_clean = skip_reason.strip()
+        if not reason_clean:
+            raise ctx.TaskDataError("使用 --skip-gate 必须提供非空 --reason（须经用户明确批准）")
+        append_audit(
+            "integrate_skip_gate",
+            tid=tid,
+            fr=head_sha[:12],
+            to=expected_head[:12],
+            reason=f"tree={validated_tree[:12]} {reason_clean}",
+            repo=repo,
+        )
+        print(
+            f"WARNING: 已按用户显式豁免跳过 full_gate_cmd 并写入审计（tid={tid}, reason={reason_clean}）",
+            file=sys.stderr,
+        )
+        return
+    receipt_path = _integrate_gate_receipt_path(repo)
+    if not receipt_path.is_file():
+        raise ctx.TaskDataError(
+            "合并前全量回归门禁尚未通过（缺少 full_gate_cmd 验证凭证）；"
+            f"先运行 `python3 .repo_template/scripts/task.py integrate {tid} --verify`，"
+            "或在用户明确批准后传 `--continue --skip-gate --reason <理由>`"
+        )
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ctx.TaskDataError(f"full_gate_cmd 验证凭证损坏：{error}；请重跑 integrate {tid} --verify") from error
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("tid") != tid
+        or receipt.get("head") != head_sha
+        or receipt.get("merge_head") != expected_head
+        or receipt.get("tree") != validated_tree
+        or receipt.get("cmd_sha") != cmd_sha
+        or receipt.get("kind") != "verified"
+    ):
+        raise ctx.TaskDataError(
+            "full_gate_cmd 验证凭证与当前合并身份（tid/HEAD/MERGE_HEAD/staged tree/门禁命令）不匹配；"
+            f"请重跑 `python3 .repo_template/scripts/task.py integrate {tid} --verify`"
+        )
 
 
 def _normalize_spec_checkboxes(text: str) -> str:
@@ -1177,6 +1283,8 @@ def _prepare_native_merge(
         _expected_auto_merge(branch, repo=repo)
     except ctx.TaskDataError as error:
         sys.exit(f"merge 尚未开始：{error}")
+    # 新一轮准备合并前废止任何旧凭证，防跨合并复用（#8）
+    _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
     result = _git(
         ["merge", "--no-ff", "--no-commit", "-m", message, branch], timeout=120, repo=repo
     )
@@ -1588,10 +1696,27 @@ def _integrate_chain_tail(
     )
 
 
+def cmd_integrate(args):
+    """集成单体分支或线性 task 链尾（--verify 锁外执行防死锁，其余阶段全程持双锁）。"""
+    verify_flag = getattr(args, "verify", False)
+    skip_gate_flag = getattr(args, "skip_gate", False)
+    continue_flag = getattr(args, "continue_merge", False)
+    if verify_flag and continue_flag:
+        sys.exit("--verify 与 --continue 不能同时使用；先运行 --verify，通过后再 --continue")
+    if skip_gate_flag and not continue_flag:
+        sys.exit("--skip-gate 仅能配合 --continue --reason <理由> 使用")
+    if verify_flag:
+        try:
+            _run_integrate_verify(args)
+        except ctx.TaskDataError as error:
+            sys.exit(str(error))
+        return
+    _cmd_integrate_locked(args)
+
+
 @_chain_locked
 @control_locked
-def cmd_integrate(args):
-    """集成单体分支或线性 task 链尾（自动判定单分支 / 线性链）。"""
+def _cmd_integrate_locked(args):
     repo = args.repo
     require_primary_worktree(repo=repo)
     if not getattr(args, "tid", None):
@@ -1607,18 +1732,6 @@ def cmd_integrate(args):
         tail_branch, tail_sha = _resolve_integrate_branch(args.tid, repo=repo)
     except ctx.TaskDataError as error:
         sys.exit(str(error))
-    verify_flag = getattr(args, "verify", False)
-    skip_gate_flag = getattr(args, "skip_gate", False)
-    if verify_flag and args.continue_merge:
-        sys.exit("--verify 与 --continue 不能同时使用；先运行 --verify，通过后再 --continue")
-    if skip_gate_flag and not args.continue_merge:
-        sys.exit("--skip-gate 仅能配合 --continue --reason <理由> 使用")
-    if verify_flag:
-        try:
-            _verify_integrate_gate(args.tid, tail_sha, repo=repo)
-        except ctx.TaskDataError as error:
-            sys.exit(str(error))
-        return
     if args.continue_merge:
         if _merge_in_progress(repo=repo):
             if _merge_head(repo=repo) != tail_sha:
