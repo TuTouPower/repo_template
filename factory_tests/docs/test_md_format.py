@@ -298,3 +298,135 @@ def test_restore_snapshots_catches_document_write_error_and_continues(tmp_path):
     assert good_path.read_text(encoding="utf-8") == "orig-good\n"
     assert (real_dir / "bad.md").read_text(encoding="utf-8") == "mutated\n"
 
+
+def test_table_inline_code_pipe_is_auto_escaped_losslessly_and_idempotent(tmp_path):
+    """审计回归（2026-12-10）：表格单元格内联代码中的裸 `|` 自动转义且无损幂等，不触发静默截断。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".md_kx.toml").write_text('table_mode = "compact"\n', encoding="utf-8")
+    md = repo / "table.md"
+    original = (
+        "# Table Pipe Test\n\n"
+        "| 文件 | 符号 | 说明 |\n"
+        "| --- | --- | --- |\n"
+        "| `src/a.ts` | `foo | bar` / `a \\| b` | 应保留全部内容 |\n"
+        "| `src/b.ts` | `` `x | y` `` | 双反引号同样保留 |\n"
+    )
+    md.write_text(original, encoding="utf-8")
+
+    mdf.format_file(md)
+    formatted = md.read_text(encoding="utf-8")
+    assert "应保留全部内容" in formatted
+    assert "双反引号同样保留" in formatted
+    assert r"`foo \| bar`" in formatted
+    assert r"`a \| b`" in formatted
+    assert r"`x \| y`" in formatted
+
+    # 第二次格式化完全幂等
+    mdf.format_file(md)
+    assert md.read_text(encoding="utf-8") == formatted
+
+
+def test_assert_table_lossless_fails_closed_when_tokens_truncated():
+    before = "| a | b | c |\n| --- | --- | --- |\n| x | `foo | bar` | 重要尾列 |\n"
+    truncated = "| a | b | c |\n| --- | --- | --- |\n| x | `foo |\n"
+    with pytest.raises(mdf.MdFormatError, match="受损|缺失词元"):
+        mdf._assert_table_lossless(before, truncated, label="table.md")
+
+
+def test_single_column_table_pipe_escape_and_unicode_symbol_lossless_guard(tmp_path):
+    """P2 #7：单列表格识别与自动转义 + 纯符号/日文假名截断守卫。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".md_kx.toml").write_text('table_mode = "compact"\n', encoding="utf-8")
+    md = repo / "one_col.md"
+    md.write_text(
+        "# One Col\n\n"
+        "| 表达式 |\n"
+        "| --- |\n"
+        "| `alpha | beta` |\n"
+        "| テスト -> !== |\n",
+        encoding="utf-8",
+    )
+    mdf.format_file(md)
+    out = md.read_text(encoding="utf-8")
+    assert r"`alpha \| beta`" in out
+    assert "テスト -> !==" in out
+
+    # 幂等
+    mdf.format_file(md)
+    assert md.read_text(encoding="utf-8") == out
+
+    # 纯符号尾列与日文假名截断必须被 _assert_table_lossless 检出
+    before_sym = "| col | tail |\n| --- | --- |\n| a | -> !== |\n"
+    trunc_sym = "| col | tail |\n| --- | --- |\n| a | |\n"
+    with pytest.raises(mdf.MdFormatError, match="受损|缺失词元"):
+        mdf._assert_table_lossless(before_sym, trunc_sym, label="sym.md")
+
+    before_jp = "| col | tail |\n| --- | --- |\n| a | テスト |\n"
+    trunc_jp = "| col | tail |\n| --- | --- |\n| a | |\n"
+    with pytest.raises(mdf.MdFormatError, match="受损|缺失词元"):
+        mdf._assert_table_lossless(before_jp, trunc_jp, label="jp.md")
+
+
+def test_cell_level_lossless_guard_catches_lost_pipe_and_column_shift():
+    # #51：丢失单元格内字面 \| 必须被检出
+    before_pipe = "| a | b |\n| --- | --- |\n| `foo \\| bar` | ok |\n"
+    lost_pipe = "| a | b |\n| --- | --- |\n| `foo  bar` | ok |\n"
+    with pytest.raises(mdf.MdFormatError, match="受损"):
+        mdf._assert_table_lossless(before_pipe, lost_pipe, label="pipe.md")
+
+    # #52：空单元格错列 |a||b| vs |a|b|| 必须被检出
+    before_shift = "| c1 | c2 | c3 |\n| --- | --- | --- |\n| a | | b |\n"
+    shifted = "| c1 | c2 | c3 |\n| --- | --- | --- |\n| a | b | |\n"
+    with pytest.raises(mdf.MdFormatError, match="受损"):
+        mdf._assert_table_lossless(before_shift, shifted, label="shift.md")
+
+
+def test_commonmark_backtick_escaping_exact_run_length_and_asymmetric_blockquote_tables():
+    # #53：转义反引号不开启代码跨度，不破坏列分隔符 |
+    escaped_tick = r"| \`foo | `a | b` |"
+    fixed_tick = mdf._escape_inline_code_pipes_in_line(escaped_tick)
+    assert fixed_tick == r"| \`foo | `a \| b` |"
+
+    # #54：精确匹配等长反引号（双反引号内含单反引号）
+    nested_ticks = "| ``x `y | z` w`` | tail |"
+    fixed_nested = mdf._escape_inline_code_pipes_in_line(nested_ticks)
+    assert fixed_nested == r"| ``x `y \| z` w`` | tail |"
+
+    # #55：非对称首尾管道 & 引用块内表格
+    asym = "h1 | h2\n---|---|\n`a | b` | c\n"
+    assert r"`a \| b`" in mdf._normalize_table_inline_pipes(asym)
+
+    bq = "> | h1 | h2 |\n> | --- | --- |\n> | `x | y` | z |\n"
+    assert r"`x \| y`" in mdf._normalize_table_inline_pipes(bq)
+
+
+def test_format_file_and_format_paths_rollback_on_unicode_error(repo, tmp_path, monkeypatch):
+    # #56/#57：md_kx 写出非法 UTF-8 字节时，format_file 与 format_paths 均须回滚原内容并抛 MdFormatError
+    bin_dir = tmp_path / "bin_bad_utf8"
+    bin_dir.mkdir()
+    exe = bin_dir / "md_kx"
+    exe.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "Path(sys.argv[-1]).write_bytes(b'\\xff\\xfeinvalid')\n",
+        encoding="utf-8",
+    )
+    exe.chmod(0o755)
+    monkeypatch.setattr(mdf, "find_md_kx", lambda: str(exe))
+
+    p = repo / "u.md"
+    orig = "# Title\n\n| a |\n| --- |\n| b |\n"
+    p.write_text(orig, encoding="utf-8")
+    with pytest.raises(mdf.MdFormatError):
+        mdf.format_file(p)
+    assert p.read_text(encoding="utf-8") == orig
+
+    with pytest.raises(mdf.MdFormatError):
+        mdf.format_paths(["u.md"], repo=RepoContext.for_root(repo))
+    assert p.read_text(encoding="utf-8") == orig
+
+
+

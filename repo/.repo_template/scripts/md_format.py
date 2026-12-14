@@ -19,12 +19,13 @@ require_python()
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from repo_task.context import RepoContext
+from repo_task.context import FenceState, RepoContext
 from repo_task.documents import DocumentWriteError, atomic_write_text
 from repo_task.git_ops import controlled_git_env
 
@@ -42,6 +43,248 @@ BLACKLIST_PREFIXES = (
 
 class MdFormatError(Exception):
     """格式化失败。"""
+
+
+_BQ_PREFIX_RE = re.compile(r"^[ \t]*(?:>[ \t]?)+")
+_SEP_CELL_RE = re.compile(r"^:?-{1,}:?$")
+_WS_RUN_RE = re.compile(r"\s+")
+
+
+def _strip_blockquote(line: str) -> tuple[int, str]:
+    """剥离行首可选引用前缀 `>`，返回 (引用层级深度, 剩余正文)。"""
+    match = _BQ_PREFIX_RE.match(line)
+    if not match:
+        return 0, line
+    prefix = match.group(0)
+    return prefix.count(">"), line[len(prefix):]
+
+
+def _is_table_separator(line: str) -> bool:
+    """判定是否为 GFM 表格分隔线（支持单列、对称/非对称首尾 `|` 与引用块内表格）。"""
+    _depth, rest = _strip_blockquote(line)
+    core = rest.strip()
+    if "|" not in core:
+        return False
+    if core.startswith("|"):
+        core = core[1:]
+    if core.endswith("|"):
+        core = core[:-1]
+    cells = core.split("|")
+    return bool(cells) and all(_SEP_CELL_RE.fullmatch(cell.strip()) for cell in cells)
+
+
+def _is_table_candidate_line(line: str, *, expected_depth: int | None = None) -> bool:
+    depth, rest = _strip_blockquote(line)
+    if expected_depth is not None and depth != expected_depth:
+        return False
+    return "|" in rest.strip()
+
+
+def _table_groups(lines: list[str]) -> list[list[int]]:
+    """识别非围栏代码块内的所有 Markdown 表格，按表格分组返回行索引列表。"""
+    fence = FenceState()
+    in_code = [fence.feed(line) for line in lines]
+    groups: list[list[int]] = []
+    i = 0
+    total = len(lines)
+    while i < total:
+        if not in_code[i] and i + 1 < total and not in_code[i + 1]:
+            depth_i, _ = _strip_blockquote(lines[i])
+            depth_next, _ = _strip_blockquote(lines[i + 1])
+            if (
+                depth_i == depth_next
+                and _is_table_candidate_line(lines[i], expected_depth=depth_i)
+                and _is_table_separator(lines[i + 1])
+            ):
+                group = [i, i + 1]
+                j = i + 2
+                while (
+                    j < total
+                    and not in_code[j]
+                    and _is_table_candidate_line(lines[j], expected_depth=depth_i)
+                ):
+                    group.append(j)
+                    j += 1
+                groups.append(group)
+                i = j
+                continue
+        i += 1
+    return groups
+
+
+def _table_line_indices(lines: list[str]) -> set[int]:
+    """识别非围栏代码块内的 Markdown 表格行索引集合。"""
+    return {idx for group in _table_groups(lines) for idx in group}
+
+
+def _find_exact_closing_ticks(line: str, start: int, tick_len: int) -> int:
+    """按 CommonMark 规则查找恰好连续 `tick_len` 个反引号的闭合位置（不匹配更长反引号串）。"""
+    n = len(line)
+    pos = start
+    while pos < n:
+        if line[pos] != "`":
+            pos += 1
+            continue
+        run_start = pos
+        while pos < n and line[pos] == "`":
+            pos += 1
+        if pos - run_start == tick_len:
+            return run_start
+    return -1
+
+
+def _escape_inline_code_pipes_in_line(line: str) -> str:
+    """将 Markdown 表格行内反引号代码跨度中的未转义竖线 `|` 转义为 `\\|`，防 md_kx 误拆列丢内容。
+
+    严格遵循 CommonMark 反引号词法：
+    - 代码跨度外，奇数个前导反斜杠转义紧邻反引号（不开启代码跨度）；
+    - 开启长度为 k 的反引号串，只与恰好长度为 k 的闭合反引号串配对；
+    - 未闭合的反引号串按字面保留，继续扫描后续内容。
+    """
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    bs_run = 0
+    while i < n:
+        ch = line[i]
+        if ch == "\\":
+            bs_run += 1
+            out.append(ch)
+            i += 1
+            continue
+        if ch != "`":
+            bs_run = 0
+            out.append(ch)
+            i += 1
+            continue
+        if bs_run % 2 == 1:
+            # 转义反引号：不开启代码跨度
+            bs_run = 0
+            out.append(ch)
+            i += 1
+            continue
+        bs_run = 0
+        tick_start = i
+        while i < n and line[i] == "`":
+            i += 1
+        tick_len = i - tick_start
+        delim = "`" * tick_len
+        close_idx = _find_exact_closing_ticks(line, i, tick_len)
+        if close_idx == -1:
+            out.append(delim)
+            continue
+        code_body = line[i:close_idx]
+        escaped_chars: list[str] = []
+        inner_bs = 0
+        for inner_ch in code_body:
+            if inner_ch == "\\":
+                inner_bs += 1
+                escaped_chars.append(inner_ch)
+            elif inner_ch == "|":
+                if inner_bs % 2 == 0:
+                    escaped_chars.append("\\|")
+                else:
+                    escaped_chars.append("|")
+                inner_bs = 0
+            else:
+                inner_bs = 0
+                escaped_chars.append(inner_ch)
+        out.append(delim)
+        out.append("".join(escaped_chars))
+        out.append(delim)
+        i = close_idx + tick_len
+    return "".join(out)
+
+
+def _split_table_row_cells(line: str) -> list[str]:
+    """将归一化后的表格行按未转义 `|` 拆分为结构化单元格列表（保留空单元格与字面 `|`）。"""
+    _depth, rest = _strip_blockquote(line)
+    normalized = _escape_inline_code_pipes_in_line(rest.strip())
+    parts: list[str] = []
+    buf: list[str] = []
+    bs_run = 0
+    for ch in normalized:
+        if ch == "\\":
+            bs_run += 1
+            buf.append(ch)
+        elif ch == "|":
+            if bs_run % 2 == 0:
+                parts.append("".join(buf))
+                buf = []
+            else:
+                # 还原转义管道 `\|` 为字面 `|`（去除该次转义反斜杠）
+                buf.pop()
+                buf.append("|")
+            bs_run = 0
+        else:
+            bs_run = 0
+            buf.append(ch)
+    parts.append("".join(buf))
+    if parts and parts[0].strip() == "":
+        parts = parts[1:]
+    if parts and parts[-1].strip() == "":
+        parts = parts[:-1]
+    return [_WS_RUN_RE.sub(" ", cell.strip()) for cell in parts]
+
+
+def _extract_table_structure(lines: list[str]) -> list[list[list[str]]]:
+    """提取全文表格的结构化网格：tables -> rows（不含分隔线）-> cells。"""
+    tables: list[list[list[str]]] = []
+    for group in _table_groups(lines):
+        rows: list[list[str]] = []
+        for idx in group:
+            if _is_table_separator(lines[idx]):
+                continue
+            rows.append(_split_table_row_cells(lines[idx]))
+        tables.append(rows)
+    return tables
+
+
+def _normalize_table_inline_pipes(text: str) -> str:
+    lines = text.splitlines(keepends=True)
+    raw_lines = [ln.rstrip("\r\n") for ln in lines]
+    table_idxs = _table_line_indices(raw_lines)
+    if not table_idxs:
+        return text
+    changed = False
+    for idx in table_idxs:
+        raw = raw_lines[idx]
+        if "`" not in raw or "|" not in raw:
+            continue
+        ending = lines[idx][len(raw):]
+        fixed = _escape_inline_code_pipes_in_line(raw)
+        if fixed != raw:
+            lines[idx] = fixed + ending
+            changed = True
+    return "".join(lines) if changed else text
+
+
+def _assert_table_lossless(before_text: str, after_text: str, *, label: str) -> None:
+    """按表格/行/单元格粒度校验格式化前后内容无损（保留空单元格边界与字面 `|`）。"""
+    before_tables = _extract_table_structure(before_text.splitlines())
+    if not before_tables:
+        return
+    after_tables = _extract_table_structure(after_text.splitlines())
+    if before_tables != after_tables:
+        detail = (
+            f"表格数变化（原 {len(before_tables)} → 现 {len(after_tables)}）"
+            if len(before_tables) != len(after_tables)
+            else "单元格结构或内容不一致"
+        )
+        for t_idx, (bt, at) in enumerate(zip(before_tables, after_tables), 1):
+            if bt == at:
+                continue
+            if len(bt) != len(at):
+                detail = f"第 {t_idx} 个表格行数变化（原 {len(bt)} → 现 {len(at)}）"
+                break
+            for r_idx, (br, ar) in enumerate(zip(bt, at), 1):
+                if br != ar:
+                    detail = f"第 {t_idx} 个表格第 {r_idx} 行受损（原 {br!r} → 现 {ar!r}）"
+                    break
+            break
+        raise MdFormatError(
+            f"md_kx 格式化导致 {label} 表格内容受损（{detail}）；已拒绝写入"
+        )
 
 
 def find_md_kx() -> str | None:
@@ -177,7 +420,12 @@ def format_paths(rel_paths: list[str], *, repo: RepoContext, check: bool = False
         for rel in rels:
             path = repo.root / rel
             if path.is_file():
-                snapshots[path] = path.read_bytes()
+                try:
+                    raw = path.read_bytes()
+                    raw.decode("utf-8")
+                except (OSError, UnicodeError) as error:
+                    raise MdFormatError(f"无法以 UTF-8 读取 {rel}：{error}") from error
+                snapshots[path] = raw
     changed: list[str] = []
     try:
         for rel in rels:
@@ -185,6 +433,10 @@ def format_paths(rel_paths: list[str], *, repo: RepoContext, check: bool = False
             if not path.is_file():
                 continue
             if check:
+                before_text = path.read_text(encoding="utf-8")
+                if _normalize_table_inline_pipes(before_text) != before_text:
+                    changed.append(rel)
+                    continue
                 result = subprocess.run(
                     [executable, "--check", str(path)], capture_output=True,
                     text=True, encoding="utf-8", errors="replace", timeout=30,
@@ -197,6 +449,10 @@ def format_paths(rel_paths: list[str], *, repo: RepoContext, check: bool = False
                     )
                 continue
             before = snapshots[path]
+            before_text = before.decode("utf-8")
+            normalized = _normalize_table_inline_pipes(before_text)
+            if normalized != before_text:
+                atomic_write_text(path, normalized)
             result = subprocess.run(
                 [executable, str(path)], capture_output=True, text=True,
                 encoding="utf-8", errors="replace", timeout=30,
@@ -204,9 +460,10 @@ def format_paths(rel_paths: list[str], *, repo: RepoContext, check: bool = False
             if result.returncode != 0:
                 raise MdFormatError(f"md_kx 失败（{rel}）：{result.stderr.strip()}")
             after = path.read_bytes()
+            _assert_table_lossless(before_text, after.decode("utf-8"), label=rel)
             if before != after:
                 changed.append(rel)
-    except (MdFormatError, OSError, subprocess.SubprocessError) as error:
+    except (MdFormatError, OSError, UnicodeError, subprocess.SubprocessError) as error:
         restored, failures = _restore_snapshots(snapshots)
         if failures:
             details = "；".join(
@@ -234,14 +491,27 @@ def format_file(path: Path) -> None:
             "一般已全局安装：uv tool install md-kx）"
         )
     try:
+        before_bytes = path.read_bytes()
+        before_text = before_bytes.decode("utf-8")
+    except (OSError, UnicodeError) as error:
+        raise MdFormatError(f"无法以 UTF-8 读取 {path.name}：{error}") from error
+    normalized = _normalize_table_inline_pipes(before_text)
+    if normalized != before_text:
+        atomic_write_text(path, normalized)
+    try:
         result = subprocess.run(
             [executable, str(path)], capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=30,
         )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise MdFormatError(f"md_kx 执行失败（{path.name}）：{error}") from error
-    if result.returncode != 0:
-        raise MdFormatError(f"md_kx 失败（{path.name}）：{result.stderr.strip()}")
+        if result.returncode != 0:
+            raise MdFormatError(f"md_kx 失败（{path.name}）：{result.stderr.strip()}")
+        after_text = path.read_text(encoding="utf-8")
+        _assert_table_lossless(before_text, after_text, label=path.name)
+    except (MdFormatError, OSError, UnicodeError, subprocess.SubprocessError) as error:
+        atomic_write_text(path, before_text)
+        if isinstance(error, MdFormatError):
+            raise
+        raise MdFormatError(f"md_kx 执行或结果校验失败（{path.name}）：{error}") from error
 
 
 def main(argv: list[str] | None = None, *, repo: RepoContext | None = None) -> None:
