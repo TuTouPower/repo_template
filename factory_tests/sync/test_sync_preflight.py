@@ -127,3 +127,66 @@ def test_legacy_only_state_points_to_source(env, capsys):
         output = capsys.readouterr().out
         assert "--source" in output
         assert "init --source" not in output
+
+
+def test_preflight_blocks_unmanaged_custom_skill_inside_template_mirror_and_unblocks_after_move(
+    env, capsys,
+):
+    """Issue #113：消费仓误把业务 skill 放入 .repo_template/skills/ 时，预检与 apply 必须阻断防误删；
+    迁出至 .agents/skills/<name>/ 真实目录后预检通过且 apply 原生保留该业务 skill。
+    """
+    import shutil
+
+    root = env["consumer"]
+    custom_in_mirror = root / ".repo_template/skills/obot-api"
+    custom_in_mirror.mkdir(parents=True)
+    (custom_in_mirror / "SKILL.md").write_text(
+        "---\nname: obot-api\ndescription: obot open api\n---\n# obot-api\n",
+        encoding="utf-8",
+    )
+    reg_path = root / ".repo_template/skills/registry.json"
+    reg = {"skills": {"obot-api": {"role": "public", "model_invocable": True}}, "calls": []}
+    reg_path.write_text(json.dumps(reg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    previews, error = _blocked_outputs(env, capsys)
+    for output in [*previews, error]:
+        assert "obot-api" in output
+        assert ".agents/skills/" in output
+    assert any("unmanaged" in out for out in previews)
+    assert (custom_in_mirror / "SKILL.md").is_file()
+
+    # 迁出至 .agents/skills/obot-api/ 真实目录并清理镜像内自定义项
+    custom_in_agents = root / ".agents/skills/obot-api"
+    shutil.move(str(custom_in_mirror), str(custom_in_agents))
+    del reg["skills"]["obot-api"]
+    reg_path.write_text(json.dumps(reg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _commit_consumer_baseline(root)
+
+    for command in (cmd_status, cmd_plan):
+        assert command(argparse.Namespace(sync=env["sync"], fetch=False)) == 0
+        output = capsys.readouterr().out
+        assert "同步预检通过" in output
+        assert "obot-api" in output and ("keep" in output or "consumer_only" in output)
+    assert cmd_apply(argparse.Namespace(sync=env["sync"], skip_tests=True, decisions={})) == 0
+    assert (custom_in_agents / "SKILL.md").read_text(encoding="utf-8").endswith("# obot-api\n")
+    assert not (root / ".repo_template/skills/obot-api").exists()
+
+
+def test_retired_template_skill_in_mirror_is_reported_as_retire_and_cleaned_by_apply(env, capsys):
+    """Issue #113：历史已退役模板 skill（如 task-preflight）不被误拦，status/plan 标 retire 且 apply 清理。"""
+    root = env["consumer"]
+    retired = root / ".repo_template/skills/task-preflight"
+    retired.mkdir(parents=True)
+    (retired / "SKILL.md").write_text("---\nname: task-preflight\ndescription: old\n---\n", encoding="utf-8")
+    reg_path = root / ".repo_template/skills/registry.json"
+    reg = {"skills": {"task-preflight": {"role": "public", "model_invocable": True}}, "calls": []}
+    reg_path.write_text(json.dumps(reg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _commit_consumer_baseline(root)
+
+    for command in (cmd_status, cmd_plan):
+        assert command(argparse.Namespace(sync=env["sync"], fetch=False)) == 0
+        output = capsys.readouterr().out
+        assert "同步预检通过" in output
+        assert "task-preflight" in output and ("retire" in output or "retired_template" in output)
+    assert cmd_apply(argparse.Namespace(sync=env["sync"], skip_tests=True, decisions={})) == 0
+    assert not retired.exists()

@@ -78,8 +78,15 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"  {item['state']:6s} {item['rel']}  ({mark})")
     print("\nskill:")
     for item in skill_status(src, sync=sync):
-        mark = {"override": "强制覆盖", "same": "一致", "keep": "保留", "stale": "旧真实目录待转软链"}[item["action"]]
-        print(f"  {item['action']:8s} {item['name']}  ({mark})")
+        mark = {
+            "override": "强制覆盖",
+            "same": "一致",
+            "keep": "保留",
+            "stale": "旧真实目录待转软链",
+            "retire": "已退役模板 skill（apply 清理）",
+            "unmanaged": "非模板未知目录（阻断同步，防硬同步误删）",
+        }[item["action"]]
+        print(f"  {item['action']:9s} {item['name']}  ({mark})")
     print("\n裁定单元:")
     for item in shared_status(src, sync=sync):
         print(f"  {item['cls']:14s} {item['unit']}")
@@ -147,6 +154,14 @@ def cmd_plan(args: argparse.Namespace) -> int:
     for item in skill_status(src, sync=sync):
         if item["action"] == "override":
             rows.append([f".repo_template/skills/{item['name']}", "both_differ", "强制覆盖（含 front matter）"])
+        elif item["action"] == "retire":
+            rows.append([f".repo_template/skills/{item['name']}", "retired_template", "已退役模板 skill（apply 清理）"])
+        elif item["action"] == "unmanaged":
+            rows.append([
+                f".repo_template/skills/{item['name']}",
+                "unmanaged_in_mirror",
+                "BLOCKED：先迁出为 .agents/skills/<name>/ 真实目录（防误删）",
+            ])
         elif item["action"] == "stale":
             rows.append([f".agents/skills/{item['name']}", "stale_dir", "旧真实目录转软链（备份原内容）"])
         elif item["action"] == "keep":

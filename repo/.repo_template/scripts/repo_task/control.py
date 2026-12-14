@@ -396,8 +396,8 @@ def cmd_ledger_tail(args):
             parts.append(label)
         for key in (
             "execution_id", "executor", "model", "host_worker_id", "status",
-            "class", "state", "reason", "text", "merge_sha", "fingerprint",
-            "head", "worktree", "dirty",
+            "class", "state", "reason", "text", "merge_sha", "reopened_from",
+            "target_base", "fingerprint", "head", "worktree", "dirty",
         ):
             if event.get(key):
                 parts.append(f"{key}={event[key]}")

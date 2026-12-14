@@ -161,8 +161,12 @@ def test_v4_cleanup_failure_rollback_restores_ledger_backups(tmp_path: Path, mon
     src = tmp_path / "src"
     (src / ".repo_template/scripts").mkdir(parents=True)
     (src / ".repo_template/scripts/task.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
-    (src / ".repo_template/skills").mkdir(parents=True)
-    (src / ".repo_template/skills/registry.json").write_text(json.dumps({"skills": {}, "calls": []}), encoding="utf-8")
+    (src / ".repo_template/skills/task-work").mkdir(parents=True)
+    (src / ".repo_template/skills/task-work/SKILL.md").write_text("---\nname: task-work\n---\n", encoding="utf-8")
+    (src / ".repo_template/skills/registry.json").write_text(
+        json.dumps({"skills": {"task-work": {"role": "internal", "model_invocable": False}}, "calls": []}),
+        encoding="utf-8",
+    )
     (src / ".gitignore").write_text("# repo-template:begin\n.scratch/\n# repo-template:end\n", encoding="utf-8")
     (src / "AGENTS.md").write_text("P\n\n<!-- repo-template:begin -->\nT\n<!-- repo-template:end -->\n", encoding="utf-8")
     _git(src, "init", "-b", "main")

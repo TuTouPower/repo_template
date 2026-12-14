@@ -44,7 +44,7 @@ disable-model-invocation: true
     - `## 收尾报告 / ### 验收与验证` 填写 `- 结果：全部满足`、`- 测试：<实际靶向测试与静态检查命令及结果>`、`- 黑盒：<真实运行载体 + 端到端操作与观测结果 + .scratch/e2e_{tid}/ 证据路径，或纯文档声明>`、`- review：无（delivery_mode=direct，跳过独立审阅）`、`- AC 判定：草稿直修不适用`；
     - `### 结果摘要` 填写修复要点。
 7. 将本次修复涉及的代码、测试、docs 与 `docs/tasks/tNNNN_{slug}/` 等全部明确路径 `git add`（**禁止 `git add -A`**；临时文件与实景证据留 `.scratch/` 不得暂存）；将提交说明（首行格式 `fix: {摘要} ({tid})`）写入仓外或 `.scratch/` 临时文件。
-8. 运行 `task.py finish {tid} --direct --message-file {path}`：脚本在单事务中完成门禁核验、改 `status=done` 与 `delivery_mode=direct`、机器生成含 `base_sha` 的 `handoff.json`，并创建唯一提交 `fix: {摘要} ({tid})`。提交失败即回滚自身写入，修复后重跑。
+8. 运行 `task.py finish {tid} --direct --message-file {path}`：脚本在单事务中完成门禁核验、改 `status=done` 与 `delivery_mode=direct`、机器生成含 `base_sha` 的 `handoff.json`，并创建唯一提交 `fix: {摘要} ({tid})`。提交失败即回滚自身写入，修复后重跑；若提交已落盘但因消费仓自动格式化钩子导致落盘 tree 漂移，按 `recovery inspect {tid}` 核验提交内容与测试无误后运行 `task.py recovery txn-clear {tid} --accept-tree-drift --reason <核验说明>` 审计清理（勿手工删除 `.git/` 私有目录）。
 
 ## 停止
 

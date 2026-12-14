@@ -85,9 +85,9 @@ merge 必须获得用户明确授权。内容门禁要求 Git 2.38 或更高版�
 
 ```text
 1. task.py integrate {tid}              → git merge --no-ff --no-commit <branch-or-tail>（成员目录原位保留）
-2. task.py integrate {tid} --verify     → 锁外运行 full_gate_cmd，写入绑定 staged tree 的凭证与审计
-3. task.py integrate {tid} --continue   → 核验凭证、核心资产所有权与内容一致性，提交 merge commit、写 integrated 并删除分支
-   失败则 git merge --abort（用户明确批准豁免门禁时可在阶段 3 加 --skip-gate --reason <理由>）
+2. task.py integrate {tid} --verify     → 先按与 --continue 同口径校验合并暂存树，再锁外运行 full_gate_cmd 并写入绑定 staged tree 的凭证与审计
+3. task.py integrate {tid} --continue   → 复验凭证、核心资产所有权与内容一致性，提交 merge commit、写 integrated 并删除分支
+   失败则 git merge --abort，通过 task.py recovery reopen [--onto <新基线>] 受控重开未合入分支修复重审（用户明确批准豁免门禁时可在阶段 3 加 --skip-gate --reason <理由>）
 ```
 
 最终 staged 检查严格验证两层不变量：存量非成员核心资产相对当前 HEAD 完全不变（仅放行合法纯新增 `draft` 旁支）；成员核心资产严格等于该成员已验证实现 tip 中的相应条目。

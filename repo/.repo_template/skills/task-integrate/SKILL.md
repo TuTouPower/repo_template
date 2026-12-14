@@ -26,14 +26,14 @@ description: 合并已完成的分支态 standard done 单 task 分支或线性�
 
 ```text
 1. task.py integrate {tid}              # git merge --no-ff --no-commit <branch-or-tail>，停在未提交 merge 状态
-2. task.py integrate {tid} --verify     # 锁外执行 full_gate_cmd 并写入绑定 staged tree 的验证凭证与审计记录
-3. task.py integrate {tid} --continue   # 核验凭证、核心资产与自动合并树，提交 merge commit、写 integrated 并删分支
+2. task.py integrate {tid} --verify     # 先按与 --continue 同口径校验合并暂存树，再锁外执行 full_gate_cmd 并写入绑定 staged tree 的验证凭证与审计记录
+3. task.py integrate {tid} --continue   # 复验凭证、核心资产与自动合并树，提交 merge commit、写 integrated 并删分支
 ```
 
-阶段 2 执行 `docs/blueprint/testing.md` `## full_gate_cmd` 声明的合并前全量回归与生产构建门禁（整条链合入默认分支前集中验证 1 次；不含 `.repo_template/tests` 模板自测）：
+阶段 2 先执行合并树合法性校验，再执行 `docs/blueprint/testing.md` `## full_gate_cmd` 声明的合并前全量回归与生产构建门禁（整条链合入默认分支前集中验证 1 次；不含 `.repo_template/tests` 模板自测）：
 
 - 通过：运行独立阶段 3 命令 `task.py integrate {tid} --continue`（**不得**同时传 `--verify`；若用户明确批准跳过门禁，可运行 `task.py integrate {tid} --continue --skip-gate --reason <理由>`，豁免理由将持久写入审计日志）；
-- 失败：`git merge --abort`，保留 task 分支继续修复；
+- 失败：`git merge --abort`，保留全部 task 分支；**严禁**在合并暂存区修改非冲突文件（`--verify` 与 `--continue` 均拒绝）。若为真实缺陷，经用户确认后对目标未合并成员运行 `task.py recovery reopen <tid> --owner-id <会话> --reason <原因>`（必要时加 `--onto <新基线>`）受控重开回 `active`，按 `task-work` 修复、重跑独立 review、重新 `finish` 与 `run-close --result done`（修复链前驱后，对其后继成员依次 `recovery reopen <后继tid> --onto <新前驱分支>` 重放重审），再重新执行三阶段合并；
 - 冲突：只在 Git 原始冲突路径中按双方语义解决并 `git add`，无法判断时停止请用户裁决；不要在主仓顺手修改非冲突文件。解决后依次重新运行 `task.py integrate {tid} --verify` 与 `task.py integrate {tid} --continue`。
 
 中断后用 `git status` 判断 pending merge。

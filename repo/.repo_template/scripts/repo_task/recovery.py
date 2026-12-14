@@ -28,6 +28,8 @@ def recovery_state(tid: str, *, repo) -> dict:
     record = current_attempt_record(tid, events)
     state = {"tid": tid, "phase": "needs_attention", "action": "停止并报告状态冲突"}
     txn_committed = False
+    txn_drifted_paths: list[str] = []
+    txn_committed_sha = ""
     if record:
         state.update({name: record[name] for name in ("attempt", "execution_id")})
         state["owner_id"] = record.get("owner_id", "")
@@ -52,7 +54,12 @@ def recovery_state(tid: str, *, repo) -> dict:
         return state
 
     if registered_branch and worktree.is_dir():
-        from .commit_txn import judge as judge_txn, load as load_txn
+        from .commit_txn import (
+            committed_tree_drift,
+            find_committed_sha,
+            judge as judge_txn,
+            load as load_txn,
+        )
 
         try:
             txn = load_txn(worktree)
@@ -61,9 +68,16 @@ def recovery_state(tid: str, *, repo) -> dict:
         if txn is not None:
             verdict, detail = judge_txn(worktree, txn)
             # committed 不短路：落入常规状态判定，给出 committed_unreported /
-            # reported_uncleaned / review_mismatch 等准确 phase（P1-2）。
+            # reported_uncleaned / review_mismatch / finish_txn_tree_drifted 等准确 phase（P1-2）。
             if verdict == "committed":
-                txn_committed = True
+                commit_sha, _ = find_committed_sha(worktree, txn)
+                txn_committed_sha = commit_sha or ""
+                if commit_sha:
+                    try:
+                        txn_drifted_paths = committed_tree_drift(worktree, txn, commit_sha)
+                    except ctx.TaskDataError:
+                        txn_drifted_paths = ["<unknown>"]
+                txn_committed = not txn_drifted_paths
             else:
                 actions = {
                     "rollback_safe": "HEAD 未前进且现场未变；重跑 finish 会先幂等回滚该事务再继续",
@@ -74,7 +88,12 @@ def recovery_state(tid: str, *, repo) -> dict:
         return phase("corrupt", corrupt_detail or task.get("note") or "现场数据损坏；人工核查后处理")
 
     if not registered_branch:
-        from .commit_txn import judge as judge_txn, load as load_txn
+        from .commit_txn import (
+            committed_tree_drift,
+            find_committed_sha,
+            judge as judge_txn,
+            load as load_txn,
+        )
 
         primary = repo.primary_root.resolve()
         try:
@@ -84,13 +103,33 @@ def recovery_state(tid: str, *, repo) -> dict:
         if primary_txn is not None and primary_txn.get("tid") == tid:
             verdict, detail = judge_txn(primary, primary_txn)
             if verdict == "committed":
-                tree_res = _git(["rev-parse", "HEAD^{tree}"], root=primary)
-                if tree_res.returncode == 0 and tree_res.stdout.strip() == primary_txn["expected_tree"]:
-                    txn_committed = True
-                else:
+                commit_sha, _ = find_committed_sha(primary, primary_txn)
+                if not commit_sha:
                     return phase(
                         "finish_txn_unknown",
-                        f"{detail}；落盘 tree 与事务期望不一致；保留 journal，人工核查后决定",
+                        f"{detail}；无法定位直修提交；保留 journal，人工核查后决定",
+                    )
+                try:
+                    drifted = committed_tree_drift(primary, primary_txn, commit_sha)
+                except ctx.TaskDataError as error:
+                    return phase(
+                        "finish_txn_unknown",
+                        f"{detail}；{error}；保留 journal，人工核查后决定",
+                    )
+                if not drifted:
+                    txn_committed = True
+                else:
+                    state["finish_txn"] = "committed_tree_drifted"
+                    state["committed_sha"] = commit_sha
+                    state["drifted_paths"] = drifted
+                    shown = ", ".join(drifted[:10]) + (f" 等共 {len(drifted)} 项" if len(drifted) > 10 else "")
+                    return phase(
+                        "finish_txn_tree_drifted",
+                        f"{detail}；落盘提交 {commit_sha[:12]} 的 tree 偏离事务期望"
+                        f"（漂移路径：{shown}；常见原因：消费仓自动格式化提交钩子改写文件）。"
+                        f"核验该提交内容与测试无误后，运行 "
+                        f"`python3 .repo_template/scripts/task.py recovery txn-clear {tid} "
+                        "--accept-tree-drift --reason <核验说明>` 确认并清理 journal",
                     )
             else:
                 rerun_cmd = "finish --direct" if primary_txn.get("delivery_mode") == "direct" else "finish"
@@ -107,7 +146,12 @@ def recovery_state(tid: str, *, repo) -> dict:
             )
             report = record.get("report") or {}
             if verdict == "ready" and record.get("terminal_status") == "completed" and report.get("status") == "done":
-                return phase("closed", "保留分支作下一 --base；整链完成后询问合并授权")
+                return phase(
+                    "closed",
+                    "保留分支作下一 --base；整链完成后询问合并授权；"
+                    f"若合并全量门禁检出真实缺陷，先 git merge --abort，再运行 "
+                    f"`python3 .repo_template/scripts/task.py recovery reopen {tid} --owner-id <会话> --reason <原因>` 受控重开修复",
+                )
             state["action"] = f"停止：无登记 worktree，{detail}"
             return state
         if task["status"] == "todo":
@@ -195,7 +239,33 @@ def recovery_state(tid: str, *, repo) -> dict:
         verdict, kind, gate_detail = verify_integrate_ready(
             tid, record["attempt"], record["execution_id"], repo=repo
         )
-        if verdict != "ready" and kind in {"review_scope_mismatch", "finish_tree_mismatch"}:
+        if verdict != "ready" and kind == "finish_tree_mismatch":
+            state["finish_txn"] = "committed_tree_drifted"
+            if txn_committed_sha:
+                state["committed_sha"] = txn_committed_sha
+            if txn_drifted_paths:
+                state["drifted_paths"] = txn_drifted_paths
+            if report_done:
+                state["action"] = (
+                    f"停止：report 已写入 done，但遗留 finish 事务落盘 tree 与期望不一致（{gate_detail}）；"
+                    "人工核查后按提示决定清理"
+                )
+                return state
+            if record["state"] != "running":
+                state["action"] = (
+                    f"停止：遗留 finish 事务落盘 tree 与期望不一致（{gate_detail}）；"
+                    f"attempt 已是 {record['state']}:{record.get('terminal_status')}，人工核查"
+                )
+                return state
+            return phase(
+                "finish_txn_tree_drifted",
+                f"实现 commit 的 review 指纹一致，但落盘 tree 与事务期望存在漂移（{gate_detail}）。"
+                f"若核验确认仅为提交钩子排版改写过程文档，运行 "
+                f"`python3 .repo_template/scripts/task.py recovery txn-clear {tid} "
+                "--accept-tree-drift --reason <核验说明>` 清理后继续 run-close；"
+                f"否则运行 `task.py recovery unwind {tid} --reason <原因>` 撤销重做。",
+            )
+        if verdict != "ready" and kind == "review_scope_mismatch":
             if report_done:
                 state["action"] = (
                     f"停止：report 已写入 done，但实现 commit 内容偏离 review 内容（{gate_detail}）；"
@@ -253,17 +323,23 @@ def recovery_state(tid: str, *, repo) -> dict:
     return state
 
 
-def _tip_has_successor(tip_sha: str, current_branch: str, *, repo: ctx.RepoContext) -> bool:
-    """tip 是否已被其它本地分支包含（后继分支或已合入）。"""
+def _successor_branches(tip_sha: str, current_branch: str, *, repo: ctx.RepoContext) -> list[str]:
+    """返回所有包含 tip_sha 的其它本地分支（后继分支或已合入主干）。"""
     result = _git(["branch", "--format=%(refname:short)"], repo=repo)
     if result.returncode != 0:
         raise ctx.TaskDataError(f"无法列出本地分支，后继判定失败：{result.stderr.strip()}")
+    found: list[str] = []
     for branch in [line.strip() for line in result.stdout.splitlines() if line.strip()]:
         if branch == current_branch:
             continue
         if is_ancestor(tip_sha, branch, repo=repo):
-            return True
-    return False
+            found.append(branch)
+    return found
+
+
+def _tip_has_successor(tip_sha: str, current_branch: str, *, repo: ctx.RepoContext) -> bool:
+    """tip 是否已被其它本地分支包含（后继分支或已合入）。"""
+    return bool(_successor_branches(tip_sha, current_branch, repo=repo))
 
 
 def _review_repair_action(
@@ -347,6 +423,344 @@ def cmd_recovery_unwind(args) -> None:
     cmd_finish_unwind(args)
 
 
+@control_locked
+def cmd_recovery_reopen(args) -> None:
+    """将已关闭（done）但尚未合入主干的标准通道分支受控重开为 active 新 attempt（支持 --onto 重放）。"""
+    import shutil
+    from pathlib import Path
+
+    from .attempts import reopen_attempt, resolve_identity
+    from .control import _bind_statusline, _print_json, _resolve_session_id
+    from .documents import parse_tid_list, write_front_matter
+    from .git_ops import default_branch, in_progress_git_operations
+    from .handoff import validate_handoff
+    from .integration import (
+        _dependency_implementations,
+        _normalize_spec_checkboxes,
+        _resolve_integrate_branch,
+    )
+    from .lifecycle import _append_impl_note_entry
+    from .store import _task_branch_names, append_audit, append_note
+    from .validation import ValidationError, parse_policy
+    from .worktrees import link_local_files, unlink_managed_links
+
+    repo = args.repo
+    require_primary_worktree(repo=repo)
+    tid = args.tid
+    owner_id = (getattr(args, "owner_id", None) or "").strip()
+    reason = (getattr(args, "reason", None) or "").strip()
+    if not ctx.TID_RE.fullmatch(tid):
+        sys.exit(f"reopen 拒绝：tid 非法：{tid!r}")
+    if not owner_id:
+        sys.exit("reopen 拒绝：必须提供非空 --owner-id")
+    if not reason:
+        sys.exit("reopen 拒绝：必须提供非空 --reason")
+
+    in_progress = in_progress_git_operations(root=repo.primary_root, repo=repo)
+    if in_progress:
+        sys.exit(
+            f"reopen 拒绝：主仓存在未完成的 Git 操作（{', '.join(in_progress)}）；"
+            "请先完成或 `git merge --abort` 后再执行 recovery reopen"
+        )
+
+    events = ledger_read(repo=repo)
+    if overlapping_attempts(tid, events):
+        sys.exit(f"reopen 拒绝：{tid} 存在 overlapping attempt，先排查 ledger")
+    try:
+        attempt, execution_id = resolve_identity(
+            tid, getattr(args, "attempt", None), getattr(args, "execution_id", None), repo=repo
+        )
+    except ctx.TaskDataError as error:
+        sys.exit(f"reopen 拒绝：{error}")
+    record = current_attempt_record(tid, events)
+    if record is None:
+        sys.exit(f"reopen 拒绝：{tid} 无 standard attempt 账本记录（直修 direct 任务不可重开）")
+    if record["state"] == "integrated":
+        sys.exit(f"reopen 拒绝：{tid} 已 integrated 合入主干，历史不可逆；请新建 task 修复")
+    report = record.get("report") or {}
+    if (
+        record["state"] != "terminal"
+        or record.get("terminal_status") != "completed"
+        or report.get("status") != "done"
+    ):
+        sys.exit(
+            f"reopen 拒绝：{tid} 当前 attempt={record['attempt']} state={record['state']!r} "
+            f"terminal={record.get('terminal_status')!r} report={report.get('status')!r}；"
+            "仅已完成关闭（completed/done）且未合入主干的标准分支支持 recovery reopen"
+        )
+
+    try:
+        branch, old_tip = _resolve_integrate_branch(tid, repo=repo)
+    except ctx.TaskDataError as error:
+        sys.exit(f"reopen 拒绝：{error}")
+    main_branch = default_branch(repo=repo)
+    if is_ancestor(old_tip, f"refs/heads/{main_branch}", repo=repo):
+        sys.exit(f"reopen 拒绝：分支 {branch!r} 已合入主干 {main_branch!r}，历史不可逆；请新建 task 修复")
+
+    worktree_rel = repo.worktree_rel(tid)
+    worktree = (repo.primary_root / worktree_rel).resolve()
+    wt_map = worktree_paths(repo=repo)
+    if str(worktree) in wt_map or worktree.exists():
+        sys.exit(
+            f"reopen 拒绝：worktree {worktree_rel} 已存在或仍处于登记状态；"
+            f"请先运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 排查现场"
+        )
+
+    try:
+        task, tip_fm, tip_body = load_task_at_ref(tid, old_tip, repo=repo)
+    except ctx.TaskDataError as error:
+        sys.exit(f"reopen 拒绝：无法读取分支 {branch!r} tip 的 task 状态（{error}）")
+    if tip_fm.get("status") != "done" or tip_fm.get("delivery_mode") != "standard":
+        sys.exit(
+            f"reopen 拒绝：分支 {branch!r} tip status={tip_fm.get('status')!r} "
+            f"delivery_mode={tip_fm.get('delivery_mode')!r}（须为 standard done）"
+        )
+    handoff_rel = f"{task['dir']}/handoff.json"
+    try:
+        handoff = json.loads(git_text_at_ref(old_tip, handoff_rel, repo=repo))
+        validate_handoff(handoff, source=f"{branch}:{handoff_rel}")
+    except (ValueError, ctx.TaskDataError) as error:
+        sys.exit(f"reopen 拒绝：分支 {branch!r} tip 执行回执无效（{error}）")
+    expected_handoff = {
+        "tid": tid,
+        "attempt": attempt,
+        "execution_id": execution_id,
+        "status": "done",
+        "delivery_mode": "standard",
+        "branch": branch,
+    }
+    for key, expected_val in expected_handoff.items():
+        if handoff.get(key) != expected_val:
+            sys.exit(
+                f"reopen 拒绝：{handoff_rel} {key}={handoff.get(key)!r} 与账本当前身份 {expected_val!r} 不符"
+            )
+    if not tip_fm.get("spec_source_sha"):
+        sys.exit(f"reopen 拒绝：分支 {branch!r} 缺 spec_source_sha")
+    try:
+        impl_sha, effective_base = resolve_implementation_commit(old_tip, handoff["base_sha"], repo=repo)
+    except ctx.TaskDataError as error:
+        sys.exit(f"reopen 拒绝：分支形状不符（{error}）")
+
+    # 检查后继分支：若任一后继分支仍挂有活跃 worktree，拒绝移动前驱以免破坏进行中工作区；
+    # 已关闭的后继分支允许保留原父提交对象（Git 历史安全不丢），重开完成后再以 --onto 依次重放。
+    downstream_branches = _successor_branches(old_tip, branch, repo=repo)
+    active_downstream = [
+        b for b in downstream_branches if b in set(wt_map.values())
+    ]
+    if active_downstream:
+        sys.exit(
+            f"reopen 拒绝：后继分支 {', '.join(active_downstream)} 仍登记有活跃 worktree；"
+            "请先关闭或处置活跃后继分支后再重开前驱"
+        )
+
+    explicit_onto = (getattr(args, "onto", None) or "").strip()
+    if explicit_onto:
+        onto_res = _git(["rev-parse", "--verify", "--end-of-options", f"{explicit_onto}^{{commit}}"], repo=repo)
+        if onto_res.returncode != 0 or not onto_res.stdout.strip():
+            sys.exit(f"reopen 拒绝：无法解析目标基线 --onto {explicit_onto!r}：{onto_res.stderr.strip()}")
+        target_base_sha = onto_res.stdout.strip()
+        onto_label = explicit_onto
+    else:
+        target_base_sha = effective_base
+        onto_label = effective_base[:12]
+
+    try:
+        parse_policy(git_text_at_ref(target_base_sha, "docs/blueprint/testing.md", repo=repo))
+    except (ValidationError, ctx.TaskDataError) as error:
+        sys.exit(f"reopen 拒绝：目标基线 {onto_label} 的验证策略未就绪（{error}）")
+
+    # 校验所有 depends_on 实现提交均已落入目标基线祖先链（防链前驱已重做却未传 --onto）。
+    effective_tasks = discover_effective_tasks(repo=repo)
+    depends_on = parse_tid_list(tip_fm.get("depends_on", ""), field=f"{tid}.depends_on")
+    for dep in depends_on:
+        dep_task = effective_tasks.get(dep)
+        if not dep_task or dep_task.get("status") != "done":
+            dep_st = dep_task.get("status") if dep_task else "缺失"
+            sys.exit(
+                f"reopen 拒绝：前置依赖 {dep} 当前有效状态为 {dep_st!r}（须为 done）；"
+                "若前置依赖正在修复重开中，请先完成其 finish 与 run-close"
+            )
+        dep_shas = _dependency_implementations(dep, repo=repo)
+        if not dep_shas or not any(is_ancestor(sha, target_base_sha, repo=repo) for sha in dep_shas):
+            dep_branches = _task_branch_names(dep, repo=repo)
+            hint = f"；请传 `--onto {dep_branches[0]}` 重放至修复后的前驱分支" if dep_branches else ""
+            sys.exit(
+                f"reopen 拒绝：目标基线 {onto_label}（{target_base_sha[:12]}）未包含前置依赖 {dep} 的最新实现{hint}"
+            )
+
+    def _wt_conflicts() -> list[str]:
+        res = _git(["diff", "--name-only", "--diff-filter=U", "-z"], root=worktree)
+        if res.returncode != 0:
+            raise ctx.TaskDataError(f"无法读取重放冲突清单：{res.stderr.strip()}")
+        return [p for p in res.stdout.split("\0") if p]
+
+    worktree_created = False
+    links_created = False
+    branch_moved = False
+    ledger_written = False
+
+    def _rollback_reopen() -> list[str]:
+        rb_errors: list[str] = []
+        if links_created:
+            try:
+                unlink_managed_links(worktree, repo=repo)
+            except Exception as err:
+                rb_errors.append(f"清理软链失败（{err}）")
+        if branch_moved:
+            restore = _git(["update-ref", f"refs/heads/{branch}", old_tip], repo=repo)
+            if restore.returncode != 0:
+                rb_errors.append(f"恢复分支 {branch!r} 至 {old_tip[:12]} 失败（{restore.stderr.strip()}）")
+        if worktree_created:
+            rm = _git(["worktree", "remove", "--force", str(worktree)], repo=repo)
+            if rm.returncode != 0 and worktree.exists():
+                try:
+                    shutil.rmtree(worktree)
+                except OSError as err:
+                    rb_errors.append(f"删除临时 worktree 失败（{err}）")
+            _git(["worktree", "prune"], repo=repo)
+        return rb_errors
+
+    conflicts: list[str] = []
+    linked: list[str] = []
+    reserved: dict = {}
+    try:
+        wt_add = _git(["worktree", "add", "--detach", str(worktree), target_base_sha], repo=repo)
+        if wt_add.returncode != 0:
+            raise ctx.TaskDataError(f"创建重开 worktree 失败：{wt_add.stderr.strip()}")
+        worktree_created = True
+
+        cp = _git(["cherry-pick", "--no-commit", impl_sha], root=worktree, timeout=120)
+        if cp.returncode != 0:
+            conflicts = _wt_conflicts()
+            if not conflicts:
+                raise ctx.TaskDataError(
+                    f"重放实现提交 {impl_sha[:12]} 至基线 {onto_label} 失败："
+                    f"{(cp.stderr or cp.stdout).strip()}"
+                )
+        # 清理 cherry-pick --no-commit 遗留的辅助文件（避免影响后续 commit 提示）
+        wt_git_dir_res = _git(["rev-parse", "--absolute-git-dir"], root=worktree)
+        if wt_git_dir_res.returncode == 0 and wt_git_dir_res.stdout.strip():
+            wt_git_dir = Path(wt_git_dir_res.stdout.strip())
+            for aux in ("AUTO_MERGE", "MERGE_MSG"):
+                (wt_git_dir / aux).unlink(missing_ok=True)
+
+        # 移除旧 attempt 的 handoff.json（finish 会按新 attempt 重新生成）
+        _git(["rm", "-f", "--ignore-unmatch", "--", handoff_rel], root=worktree)
+        (worktree / handoff_rel).unlink(missing_ok=True)
+
+        # 若自身 task.md 仅在 AC 勾选符号上产生 add/add 伪冲突，自动采用原实现版本
+        spec_rel = f"{task['dir']}/task.md"
+        if spec_rel in _wt_conflicts():
+            try:
+                base_spec = git_text_at_ref(target_base_sha, spec_rel, repo=repo)
+                impl_spec = git_text_at_ref(impl_sha, spec_rel, repo=repo)
+                if _normalize_spec_checkboxes(base_spec) == _normalize_spec_checkboxes(impl_spec):
+                    (worktree / spec_rel).write_text(impl_spec, encoding="utf-8")
+                    _git(["add", "--", spec_rel], root=worktree)
+            except ctx.TaskDataError:
+                pass
+
+        # 原子写回 active 状态与新 diff_anchor，保留历史 review/verify 上限与过程笔记
+        prog_rel = f"{task['dir']}/{ctx.PROGRESS_FILE}"
+        new_fm = dict(tip_fm)
+        new_fm["status"] = "active"
+        new_fm["branch"] = branch
+        new_fm["worktree"] = worktree_rel
+        new_fm["diff_anchor"] = target_base_sha
+        new_fm["delivery_mode"] = ""
+        append_note(new_fm, f"reopened from {old_tip[:12]} (onto={onto_label}): {reason}")
+        new_body = _append_impl_note_entry(
+            tip_body,
+            f"reopened from {old_tip[:12]} (attempt {attempt}, onto={onto_label}): {reason}",
+        )
+        write_front_matter(worktree / prog_rel, new_fm, new_body)
+        _git(["add", "--", prog_rel], root=worktree)
+        _git(["reset", "--", prog_rel], root=worktree)
+
+        conflicts = _wt_conflicts()
+        linked = link_local_files(worktree, repo=repo)
+        links_created = True
+
+        # 所有工作区与重放就绪后，以 CAS 方式移动分支引用并挂载到 worktree HEAD
+        upd = _git(["update-ref", f"refs/heads/{branch}", target_base_sha, old_tip], repo=repo)
+        if upd.returncode != 0:
+            raise ctx.TaskDataError(f"更新分支 {branch!r} 指针失败（可能发生并发修改）：{upd.stderr.strip()}")
+        branch_moved = True
+        sym = _git(["symbolic-ref", "HEAD", f"refs/heads/{branch}"], root=worktree)
+        if sym.returncode != 0:
+            raise ctx.TaskDataError(f"挂载分支 {branch!r} 到 worktree 失败：{sym.stderr.strip()}")
+
+        reserved = reopen_attempt(
+            tid,
+            owner_id=owner_id,
+            branch=branch,
+            worktree_rel=worktree_rel,
+            spec_source_sha=tip_fm["spec_source_sha"],
+            reopened_from=old_tip,
+            target_base=target_base_sha,
+            reason=reason,
+            model=getattr(args, "model", None),
+            repo=repo,
+        )
+        ledger_written = True
+    except (OSError, ctx.TaskDataError) as error:
+        if not ledger_written:
+            rb_errors = _rollback_reopen()
+            suffix = (
+                f"；回滚出现残留：{'；'.join(rb_errors)}"
+                if rb_errors
+                else "；已完整回滚分支与临时 worktree，零副作用退出"
+            )
+            sys.exit(f"reopen 失败：{error}{suffix}")
+        sys.exit(f"reopen 账本已写入，但后续步骤失败：{error}；请运行 recovery inspect {tid}")
+
+    try:
+        append_audit(
+            "recovery_reopen",
+            tid=tid,
+            fr=old_tip[:12],
+            to=target_base_sha[:12],
+            reason=f"attempt={attempt}->{reserved['attempt']} onto={onto_label} | {reason}",
+            repo=repo,
+        )
+    except ctx.TaskDataError as error:
+        print(f"WARNING: reopen 审计写入失败（{error}）；工作区与新 attempt 已建立，请人工补记审计", file=sys.stderr)
+
+    session_id = _resolve_session_id(getattr(args, "session_id", None))
+    if session_id:
+        _bind_statusline(repo, owner_id, tid, reserved["attempt"], reserved["execution_id"], session_id)
+
+    if linked:
+        print(f"已软链本地配置：{', '.join(linked)}", file=sys.stderr)
+    if conflicts:
+        print(
+            f"提示：重放至 {onto_label} 存在 {len(conflicts)} 个冲突路径，请进入 {worktree_rel} 解决并 git add："
+            + ", ".join(conflicts),
+            file=sys.stderr,
+        )
+    if downstream_branches:
+        print(
+            f"提示：以下后继分支原基于 {branch} 旧提交 {old_tip[:12]}："
+            + ", ".join(downstream_branches)
+            + f"。待 {tid} 修复 finish 并 run-close 后，请依次对后继成员执行 "
+            f"`python3 .repo_template/scripts/task.py recovery reopen <后继tid> --onto {branch} --owner-id <会话> --reason <原因>` 重放并重审。",
+            file=sys.stderr,
+        )
+
+    _print_json({
+        "tid": tid,
+        "attempt": reserved["attempt"],
+        "execution_id": reserved["execution_id"],
+        "branch": branch,
+        "worktree": str(worktree),
+        "owner_id": owner_id,
+        "reopened_from": old_tip,
+        "diff_anchor": target_base_sha,
+        "conflicts": conflicts,
+        "downstream_branches": downstream_branches,
+    })
+
+
 def cmd_recovery_ledger_tail(args) -> None:
     """recovery ledger-tail 统一入口：委托 control.cmd_ledger_tail。"""
     from .control import cmd_ledger_tail
@@ -410,7 +824,7 @@ def cmd_finish_txn_clear(args):
     finalize，避免清理掉唯一现场证据。与 finish
     共用同一 txn 锁，防止清理与提交并发交错。
     """
-    from .commit_txn import judge, load, txn_lock_path
+    from .commit_txn import find_committed_sha, judge, load, txn_lock_path
     from .git_ops import worktree_paths
     from .lifecycle import _accept_finish_txn
     from .locks import file_lock
@@ -419,6 +833,12 @@ def cmd_finish_txn_clear(args):
     repo = args.repo
     require_primary_worktree(repo=repo)
     tid = args.tid
+    accept_tree_drift = bool(getattr(args, "accept_tree_drift", False))
+    drift_reason = (getattr(args, "reason", None) or "").strip()
+    if accept_tree_drift and not drift_reason:
+        sys.exit("拒绝清理：--accept-tree-drift 必须提供非空 --reason 说明人工核验依据")
+    if drift_reason and not accept_tree_drift:
+        sys.exit("拒绝清理：--reason 仅能配合 --accept-tree-drift 使用")
     worktree = (repo.primary_root / repo.worktree_rel(tid)).resolve()
     primary = repo.primary_root.resolve()
     target_root: Path | None = None
@@ -433,20 +853,19 @@ def cmd_finish_txn_clear(args):
         if verdict == "rollback_safe":
             rerun_cmd = "finish --direct" if loaded_txn.get("delivery_mode") == "direct" else "finish"
             sys.exit(f"拒绝清理：HEAD 未前进（{detail}）；重跑 {rerun_cmd} 会幂等回滚该事务，无需手工清理")
-        head = _git(["rev-parse", "HEAD"], root=root_path)
-        if head.returncode != 0 or not head.stdout.strip():
-            sys.exit("拒绝清理：无法读取 HEAD")
-        head_sha = head.stdout.strip()
-        # 核对 journal 对应实现 commit：tip 的执行回执身份须与 journal 一致，
+        commit_sha, find_detail = find_committed_sha(root_path, loaded_txn)
+        if not commit_sha:
+            sys.exit(f"拒绝清理：无法定位实现 commit（{find_detail}）")
+        # 核对 journal 对应实现 commit：提交的执行回执身份须与 journal 一致，
         # 否则实现 commit 对应关系不明（被外部提交顶替），保留现场人工核查。
         try:
             committed_handoff = json.loads(
-                git_text_at_ref(head_sha, f"{loaded_txn['task_rel']}/handoff.json", repo=repo)
+                git_text_at_ref(commit_sha, f"{loaded_txn['task_rel']}/handoff.json", repo=repo)
             )
         except (ValueError, ctx.TaskDataError) as error:
             sys.exit(f"拒绝清理：实现 commit 缺少可核对的执行回执（{error}）；保留现场人工核查")
         from .handoff import validate_handoff
-        validate_handoff(committed_handoff, source=f"{head_sha}:{loaded_txn['task_rel']}/handoff.json")
+        validate_handoff(committed_handoff, source=f"{commit_sha}:{loaded_txn['task_rel']}/handoff.json")
         if loaded_txn.get("delivery_mode", "standard") == "direct":
             identity_ok = (
                 isinstance(committed_handoff, dict)
@@ -467,8 +886,19 @@ def cmd_finish_txn_clear(args):
                 "拒绝清理：tip 执行回执与该提交事务身份不符，实现 commit 对应关系不明；"
                 "保留 journal 与现场，按 recovery 人工核查"
             )
-        _accept_finish_txn(root_path, loaded_txn)
-        print(f"{tid} 已清理已完成的提交事务 journal")
+        _, drifted = _accept_finish_txn(
+            root_path,
+            loaded_txn,
+            accept_tree_drift=accept_tree_drift,
+            drift_reason=drift_reason,
+            repo=repo,
+        )
+        if drifted:
+            print(
+                f"{tid} 已按人工核验确认接受 tree 漂移（{len(drifted)} 项，已写审计）并清理提交事务 journal"
+            )
+        else:
+            print(f"{tid} 已清理已完成的提交事务 journal")
 
     if worktree.is_dir() and str(worktree) in worktree_paths(repo=repo):
         with file_lock(txn_lock_path(worktree)):

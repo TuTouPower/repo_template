@@ -1045,17 +1045,6 @@ def verify_integrate_ready(
         return "contract", "handoff", f"{handoff_path} base_sha 无法解析 commit"
     base = base_result.stdout.strip()
     tip = tip_result.stdout.strip()
-    worktree = (repo.primary_root / repo.worktree_rel(tid)).resolve()
-    if worktree_paths(repo=repo).get(str(worktree)) == branch:
-        from .commit_txn import load as load_finish_txn, verify_committed_tree
-        try:
-            transaction = load_finish_txn(worktree)
-            if transaction is not None:
-                if any(transaction[key] != value for key, value in (("tid", tid), ("attempt", attempt), ("execution_id", execution_id))):
-                    raise ctx.TaskDataError("遗留 finish 事务身份不匹配")
-                verify_committed_tree(worktree, transaction)
-        except ctx.TaskDataError as error:
-            return "contract", "finish_tree_mismatch", str(error)
     diff_anchor = fm.get("diff_anchor")
     if not isinstance(diff_anchor, str) or not diff_anchor:
         return "contract", "provenance", f"分支 {branch!r} task diff_anchor 缺失或非法"
@@ -1125,6 +1114,19 @@ def verify_integrate_ready(
             f"重算的 {scope!r} 不一致；提交内容偏离 review 内容，不能 amend——"
             f"无后继分支且 report 未 done 时用 `task.py recovery unwind {tid}` 撤销实现 commit 回到 active 重做"
         )
+    # 顺序约定：review_scope 优先于 finish_tree_mismatch 判定，确保钩子改写交付内容
+    # 始终归类为 review_scope_mismatch（必须 unwind），仅过程文件漂移才归类为 finish_tree_mismatch。
+    worktree = (repo.primary_root / repo.worktree_rel(tid)).resolve()
+    if worktree_paths(repo=repo).get(str(worktree)) == branch:
+        from .commit_txn import load as load_finish_txn, verify_committed_tree
+        try:
+            transaction = load_finish_txn(worktree)
+            if transaction is not None:
+                if any(transaction[key] != value for key, value in (("tid", tid), ("attempt", attempt), ("execution_id", execution_id))):
+                    raise ctx.TaskDataError("遗留 finish 事务身份不匹配")
+                verify_committed_tree(worktree, transaction)
+        except ctx.TaskDataError as error:
+            return "contract", "finish_tree_mismatch", str(error)
     if status == "done":
         from .review import ReviewDataError, evaluate_review, legacy_follow_up_refs
         from .store import scan_tasks, scan_tasks_at_ref

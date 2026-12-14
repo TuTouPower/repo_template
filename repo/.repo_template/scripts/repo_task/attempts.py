@@ -71,6 +71,8 @@ def project_attempts(events: list[dict]) -> dict[tuple[str, int, str], dict]:
             record["owner_id"] = event["owner_id"]
         elif kind == "report":
             record["report"] = event
+        elif kind == "attempt_reopened":
+            record["reopened"] = event
         elif kind == "integrated":
             record["state"] = "integrated"
             record["integrated"] = event
@@ -346,6 +348,108 @@ def reserve_attempt(
         atomic_write_text(execution_context_path(worktree),
                           json.dumps(event, ensure_ascii=False, indent=2) + "\n")
     return event
+
+
+def reopen_attempt(
+    tid: str,
+    *,
+    owner_id: str,
+    branch: str,
+    worktree_rel: str,
+    spec_source_sha: str,
+    reopened_from: str,
+    target_base: str,
+    reason: str,
+    model: str | None = None,
+    repo: ctx.RepoContext,
+) -> dict:
+    """将尚未 integrated 的 completed/done 标准任务受控重开为新 attempt 并原子 claim。
+
+    原 attempt 的 terminal/report 历史原样保留，追加显式 attempt_reopened 事件后
+    在同一锁内原子写入 start + attempt_reserved + execution_claimed，并落盘
+    worktree 私有 repo-task-execution.json。
+    """
+    if not ctx.TID_RE.fullmatch(tid):
+        raise ctx.TaskDataError(f"tid 非法：{tid!r}")
+    if not isinstance(owner_id, str) or not owner_id.strip():
+        raise ctx.TaskDataError("owner_id 必须是非空会话标识")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ctx.TaskDataError("reopen 必须提供非空 --reason")
+    worktree = (repo.primary_root / worktree_rel).resolve()
+    from .git_ops import worktree_paths
+    if str(worktree) not in worktree_paths(repo=repo):
+        raise ctx.TaskDataError(f"{tid} worktree {worktree_rel} 未登记；拒绝写入 reopen 账本")
+
+    new_execution_id = uuid.uuid4().hex
+
+    def build(events: list[dict]) -> list[dict]:
+        if overlapping_attempts(tid, events):
+            raise ctx.TaskDataError(f"{tid} 存在重叠 attempt，拒绝 reopen")
+        current = current_attempt_record(tid, events)
+        if current is None:
+            raise ctx.TaskDataError(f"{tid} 尚无 standard attempt 记录，不支持 reopen")
+        if current["state"] == "integrated":
+            raise ctx.TaskDataError(f"{tid} 已 integrated 合入主干，历史不可逆；请新建 task 修复")
+        report = current.get("report") or {}
+        if (
+            current["state"] != "terminal"
+            or current.get("terminal_status") != "completed"
+            or report.get("status") != "done"
+        ):
+            raise ctx.TaskDataError(
+                f"{tid} 当前 attempt={current['attempt']} state={current['state']!r} "
+                f"terminal={current.get('terminal_status')!r} report={report.get('status')!r}；"
+                "仅已完成关闭（completed/done）且未合入主干的标准任务可 reopen"
+            )
+        new_attempt = ledger_next_attempt(tid, events)
+        reserved_event = {
+            "event": "attempt_reserved",
+            "tid": tid,
+            "attempt": new_attempt,
+            "execution_id": new_execution_id,
+            "executor": "inline",
+            "state": "running",
+        }
+        if model:
+            reserved_event["model"] = model
+        return [
+            {
+                "event": "attempt_reopened",
+                "tid": tid,
+                "attempt": current["attempt"],
+                "execution_id": current["execution_id"],
+                "reopened_from": reopened_from,
+                "target_base": target_base,
+                "reason": reason.strip(),
+            },
+            {
+                "event": "start",
+                "tid": tid,
+                "branch": branch,
+                "worktree": worktree_rel,
+                "spec_source_sha": spec_source_sha,
+                "reopened": True,
+            },
+            reserved_event,
+            {
+                "event": "execution_claimed",
+                "tid": tid,
+                "attempt": new_attempt,
+                "execution_id": new_execution_id,
+                "owner_id": owner_id.strip(),
+                "previous_owner": "",
+                "confirmed_stopped": False,
+            },
+        ]
+
+    written = ledger_locked_append_many(build, repo=repo)
+    reserved = next(ev for ev in written if ev.get("event") == "attempt_reserved")
+    from .documents import atomic_write_text
+    atomic_write_text(
+        execution_context_path(worktree),
+        json.dumps(reserved, ensure_ascii=False, indent=2) + "\n",
+    )
+    return reserved
 
 
 def claim_execution(

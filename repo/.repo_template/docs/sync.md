@@ -24,6 +24,12 @@ python3 "$product/.repo_template/scripts/repo_sync.py" --consumer "$consumer" --
 
 开始前主仓工作区与暂存区必须完全干净（含未跟踪文件，忽略文件除外）；来源 clean 且 SHA 与 `plan` 一致；无登记 worktree、无未合入旧 task 分支、无未结束同步或遗留 `graph_transaction` 事务；`md_kx` 可用。
 
+## 技能目录所有权与防误删护栏
+
+`.repo_template/`（含 `.repo_template/skills/` 与 `registry.json`）属于模板到消费仓的**单向硬同步镜像**：模板内置 skill 由同步器强制覆盖，历史已退役模板 skill 由同步器按预期清理。消费仓自有的项目业务 skill **严禁**放入 `.repo_template/skills/`，必须作为真实目录直接放在 `.agents/skills/<skill-name>/`（同步器原生识别为 `consumer_only` 永久保留；`.opencode/commands/` 下不带自动生成标记的手写命令同样原样保留）。
+
+为防止消费仓误将自有业务 skill 放入 `.repo_template/skills/` 后被硬同步静默删除，`status` / `plan` 会显式标出镜像内不在目标模板源中的目录；`preflight` / `apply` 对既不在目标模板源、也不属于模板历史退役名单的未知目录执行 **fail-closed 阻断**，须先将其迁出为 `.agents/skills/<name>/` 真实目录并清理旧软链与自定义注册表条目后再同步。
+
 ## v4 升级与清理迁移（`v4-cleanup`）
 
 现行工具链要求消费仓先处于 v3（`entity_schema.json` `version: 3`；更早的 v1/v2 一次性历史迁移模块已退役，需先用 v3 版本升级后再升 v4）。`v4-cleanup` 在同一 `FileTransaction` 与全局 ID 锁内完成 v3 → v4 升级：

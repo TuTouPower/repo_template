@@ -95,10 +95,10 @@ def test_direct_cli_from_external_cwd_and_copied_toolchain(tmp_path):
         errors="replace",
     )
     assert recovery_help.returncode == 0, recovery_help.stderr
-    for sub in ("inspect", "resume", "unwind", "txn-clear", "ledger-import", "ledger-tail"):
+    for sub in ("inspect", "resume", "unwind", "reopen", "txn-clear", "ledger-import", "ledger-tail"):
         assert sub in recovery_help.stdout
 
-    for command in (("recovery", "resume"), ("recovery", "unwind"), ("integrate",)):
+    for command in (("recovery", "resume"), ("recovery", "unwind"), ("recovery", "reopen"), ("integrate",)):
         command_help = subprocess.run(
             [sys.executable, str(SCRIPTS_DIR / "task.py"), *command, "--help"],
             cwd=tmp_path,

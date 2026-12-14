@@ -533,3 +533,214 @@ def test_direct_fix_requires_e2e_evidence_when_live_verify_guide_configured(git_
     (e2e_dir / "cli_output.log").write_text("VAL=42 OK\n", encoding="utf-8")
     res_ok = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg))
     assert res_ok.returncode == 0, res_ok.stdout + res_ok.stderr
+
+
+def test_direct_finish_hook_format_drift_recovers_via_audited_txn_clear_even_after_main_advances(
+    git_repo: Path, tmp_path: Path,
+) -> None:
+    """Issue #112：直修提交期被自动格式化钩子改写致落盘 tree 漂移时：
+    - finish 明确列漂移路径且不误导走 recovery unwind；
+    - recovery inspect 判 finish_txn_tree_drifted（非 unknown）；
+    - 默认 txn-clear 仍拦截、缺 --reason 仍拦截；
+    - 即使主干随后又前进了无关提交，仍能沿第一父链追溯该直修提交；
+    - recovery txn-clear --accept-tree-drift --reason ... 校验核心不变量、写审计并清理，后续直修恢复通畅。
+    """
+    import os
+    from repo_task import commit_txn
+    from repo_task.context import RepoContext
+
+    assert _task_cli(git_repo, "add", "--title", "直修钩子漂移", "--slug", "hook_drift", "--draft", "--kind", "bug").returncode == 0
+    assert _task_cli(git_repo, "add", "--title", "后续直修", "--slug", "next_direct", "--draft", "--kind", "bug").returncode == 0
+    git_in(git_repo, "add", "-A")
+    git_in(git_repo, "commit", "-m", "add drafts for hook drift test")
+
+    (git_repo / "app_fix.py").write_text("FIXED = True\n", encoding="utf-8")
+    git_in(git_repo, "add", "app_fix.py")
+    _prepare_direct_finish_docs(git_repo, "t0004", "hook_drift")
+    msg = tmp_path / "drift_msg.txt"
+    msg.write_text("fix(app): direct fix with formatting hook (t0004)\n", encoding="utf-8")
+
+    # 模拟消费仓自动格式化提交钩子：改写 progress.md 与 handoff.json 格式并重新暂存
+    hook = git_repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\n"
+        "set -e\n"
+        "printf '\\n' >> docs/tasks/t0004_hook_drift/progress.md\n"
+        "python3 -c 'import json, pathlib; p = pathlib.Path(\"docs/tasks/t0004_hook_drift/handoff.json\"); "
+        "p.write_text(json.dumps(json.loads(p.read_text()), indent=4, ensure_ascii=False) + \"\\n\")'\n"
+        "git add docs/tasks/t0004_hook_drift/progress.md docs/tasks/t0004_hook_drift/handoff.json\n",
+        encoding="utf-8",
+    )
+    os.chmod(hook, 0o755)
+
+    res = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg))
+    hook.unlink()
+
+    assert res.returncode != 0
+    assert "落盘 tree 与事务期望不一致" in res.stderr
+    assert "docs/tasks/t0004_hook_drift/progress.md" in res.stderr
+    assert "docs/tasks/t0004_hook_drift/handoff.json" in res.stderr
+    assert "--accept-tree-drift" in res.stderr
+    assert "recovery unwind" not in res.stderr
+    direct_sha = git_in(git_repo, "rev-parse", "HEAD").stdout.strip()
+    assert commit_txn.load(git_repo) is not None
+
+    # recovery inspect 精准诊断为 finish_txn_tree_drifted
+    insp = json.loads(_task_cli(git_repo, "recovery", "inspect", "t0004").stdout)
+    assert insp["phase"] == "finish_txn_tree_drifted"
+    assert insp["finish_txn"] == "committed_tree_drifted"
+    assert insp["committed_sha"] == direct_sha
+    assert set(insp["drifted_paths"]) == {
+        "docs/tasks/t0004_hook_drift/progress.md",
+        "docs/tasks/t0004_hook_drift/handoff.json",
+    }
+
+    # 默认无参 txn-clear 与缺 reason 仍 fail-closed
+    assert _task_cli(git_repo, "recovery", "txn-clear", "t0004").returncode != 0
+    assert _task_cli(git_repo, "recovery", "txn-clear", "t0004", "--accept-tree-drift").returncode != 0
+    assert _task_cli(git_repo, "recovery", "txn-clear", "t0004", "--reason", "only-reason").returncode != 0
+
+    # 主干继续前进新提交：仍能沿第一父链精准定位 t0004 直修提交而不退化为 unknown
+    (git_repo / "later_main.txt").write_text("subsequent main commit\n", encoding="utf-8")
+    git_in(git_repo, "add", "later_main.txt")
+    git_in(git_repo, "commit", "-m", "chore: advance main after drifted direct fix")
+
+    insp_after_advance = json.loads(_task_cli(git_repo, "recovery", "inspect", "t0004").stdout)
+    assert insp_after_advance["phase"] == "finish_txn_tree_drifted"
+    assert insp_after_advance["committed_sha"] == direct_sha
+
+    # 人工核验后带 --accept-tree-drift --reason 清理并落审计
+    cleared = _task_cli(
+        git_repo, "recovery", "txn-clear", "t0004",
+        "--accept-tree-drift", "--reason", "人工核验仅格式化改写 Markdown/JSON，测试全绿",
+    )
+    assert cleared.returncode == 0, cleared.stdout + cleared.stderr
+    assert "已按人工核验确认接受 tree 漂移" in cleared.stdout
+    assert commit_txn.load(git_repo) is None
+    audit = RepoContext.for_root(git_repo).audit_path.read_text(encoding="utf-8")
+    assert "finish_txn_accept_drift" in audit and "人工核验仅格式化改写 Markdown/JSON" in audit
+
+    insp_final = json.loads(_task_cli(git_repo, "recovery", "inspect", "t0004").stdout)
+    assert insp_final["phase"] == "integrated_or_terminal"
+
+    # 后续直修 t0005 完全畅通
+    (git_repo / "next_fix.py").write_text("NEXT = 1\n", encoding="utf-8")
+    git_in(git_repo, "add", "next_fix.py")
+    _prepare_direct_finish_docs(git_repo, "t0005", "next_direct")
+    msg5 = tmp_path / "next_msg.txt"
+    msg5.write_text("fix(app): subsequent direct fix (t0005)\n", encoding="utf-8")
+    res5 = _task_cli(git_repo, "finish", "t0005", "--direct", "--message-file", str(msg5))
+    assert res5.returncode == 0, res5.stdout + res5.stderr
+
+
+def test_direct_txn_clear_accept_drift_still_blocks_hook_core_asset_tampering(
+    git_repo: Path, tmp_path: Path,
+) -> None:
+    """Issue #112 安全底线：若提交钩子篡改其它 task 核心资产，即使传 --accept-tree-drift 仍必须拒绝清理。"""
+    import os
+    from repo_task import commit_txn
+
+    assert _task_cli(git_repo, "add", "--title", "直修安全底线", "--slug", "hook_tamper", "--draft", "--kind", "bug").returncode == 0
+    git_in(git_repo, "add", "-A")
+    git_in(git_repo, "commit", "-m", "add draft for tamper test")
+
+    (git_repo / "ok.py").write_text("OK = 1\n", encoding="utf-8")
+    git_in(git_repo, "add", "ok.py")
+    _prepare_direct_finish_docs(git_repo, "t0004", "hook_tamper")
+    msg = tmp_path / "tamper_msg.txt"
+    msg.write_text("fix(app): direct fix (t0004)\n", encoding="utf-8")
+
+    hook = git_repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\n"
+        "printf '\\ntampered by hook\\n' >> docs/tasks/t0001_alpha/task.md\n"
+        "git add docs/tasks/t0001_alpha/task.md\n",
+        encoding="utf-8",
+    )
+    os.chmod(hook, 0o755)
+
+    res = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg))
+    hook.unlink()
+    assert res.returncode != 0
+
+    blocked = _task_cli(
+        git_repo, "recovery", "txn-clear", "t0004",
+        "--accept-tree-drift", "--reason", "试图绕过核心资产保护",
+    )
+    assert blocked.returncode != 0
+    assert "核心资产" in blocked.stderr
+    assert commit_txn.load(git_repo) is not None
+
+
+def test_standard_txn_clear_accept_drift_allows_process_format_but_blocks_review_scope_drift(
+    git_repo: Path, tmp_path: Path,
+) -> None:
+    """Issue #112 标准通道边界：
+    - 仅 process 文件（progress.md）被钩子改写且 review_scope 未变：允许 --accept-tree-drift 清理并继续 run-close；
+    - 业务文件/task.md 被钩子改写导致 review_scope 偏离：--accept-tree-drift 仍硬拒绝，强制 recovery unwind。
+    """
+    import os
+    from repo_task import commit_txn
+    from task_flow_support import finish_cli, prepare_finish
+
+    owner = "owner-std-drift"
+    # Case 1: t0001 仅 progress.md 被钩子排版改写（review_scope 保持一致）
+    begun1 = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", owner)
+    assert begun1.returncode == 0, begun1.stderr
+    wt1 = Path(json.loads(begun1.stdout)["worktree"])
+    msg1 = prepare_finish(wt1, "t0001", "alpha", mutate=lambda r: (r / "f1.py").write_text("X = 1\n"))
+
+    hook = git_repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\n"
+        "printf '\\n' >> docs/tasks/t0001_alpha/progress.md\n"
+        "git add docs/tasks/t0001_alpha/progress.md\n",
+        encoding="utf-8",
+    )
+    os.chmod(hook, 0o755)
+    fin1 = finish_cli(wt1, "t0001", owner, msg1)
+    hook.unlink()
+    assert fin1.returncode != 0
+    assert "progress.md" in fin1.stderr
+
+    insp1 = json.loads(_task_cli(git_repo, "recovery", "inspect", "t0001").stdout)
+    assert insp1["phase"] == "finish_txn_tree_drifted"
+    assert "docs/tasks/t0001_alpha/progress.md" in insp1["drifted_paths"]
+
+    clear1 = _task_cli(
+        git_repo, "recovery", "txn-clear", "t0001",
+        "--accept-tree-drift", "--reason", "仅 progress.md 末尾空行格式化，review_scope 一致",
+    )
+    assert clear1.returncode == 0, clear1.stdout + clear1.stderr
+    assert commit_txn.load(wt1) is None
+    close1 = _task_cli(git_repo, "run-close", "t0001", "--owner-id", owner, "--result", "done")
+    assert close1.returncode == 0, close1.stdout + close1.stderr
+
+    # Case 2: t0002 业务交付文件被钩子改写 -> review_scope 偏离 -> --accept-tree-drift 必须硬拒
+    begun2 = _task_cli(git_repo, "run-begin", "t0002", "--owner-id", owner)
+    assert begun2.returncode == 0, begun2.stderr
+    wt2 = Path(json.loads(begun2.stdout)["worktree"])
+    msg2 = prepare_finish(wt2, "t0002", "beta", mutate=lambda r: (r / "f2.py").write_text("Y = 1\n"))
+
+    hook.write_text(
+        "#!/bin/sh\n"
+        "printf 'Y = 999\\n' >> f2.py\n"
+        "git add f2.py\n",
+        encoding="utf-8",
+    )
+    os.chmod(hook, 0o755)
+    fin2 = finish_cli(wt2, "t0002", owner, msg2)
+    hook.unlink()
+    assert fin2.returncode != 0
+    assert "提交内容与 review 内容不一致" in fin2.stderr
+
+    blocked2 = _task_cli(
+        git_repo, "recovery", "txn-clear", "t0002",
+        "--accept-tree-drift", "--reason", "试图绕过 review_scope",
+    )
+    assert blocked2.returncode != 0
+    assert "提交内容与 review 内容不一致" in blocked2.stderr
+    assert commit_txn.load(wt2) is not None

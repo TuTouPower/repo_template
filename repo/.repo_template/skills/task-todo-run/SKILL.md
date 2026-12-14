@@ -37,11 +37,11 @@ disable-model-invocation: true
 
 用户补齐条件后，`task.py recovery inspect {tid}` 判定 phase 为 `retry_ready`，按 `recovery.md` 用 `task.py recovery resume {tid} --owner-id {owner_id}` 开新 attempt 继续；新 attempt 不重置 review/verify 历史。用户批准追加轮次上限时，主仓 `todo` 可用 `task.py edit {tid ...} --review-limit <N> --verify-limit <M> --reason ...` 单条或批量调整，`active` 任务须在自身 worktree 内单条执行 `task.py edit {tid} ...`。
 
-`recovery`（`inspect / resume / unwind / txn-clear / ledger-import / ledger-tail`）只在故障与异常中断恢复时使用；`running` 恢复先核 `owner_id`，跨会话接管规程见 `recovery.md`，原会话存活则停止，禁止复用他人 `owner_id`。`done` 后 `review stale` 按 `recovery.md` 的 review 修复规程处理。
+`recovery`（`inspect / resume / unwind / reopen / txn-clear / ledger-import / ledger-tail`）只在故障与异常中断恢复时使用（含合并全量门禁检出真实缺陷后的受控重开）；`running` 恢复先核 `owner_id`，跨会话接管规程见 `recovery.md`，原会话存活则停止，禁止复用他人 `owner_id`。`done` 后 `review stale` 按 `recovery.md` 的 review 修复规程处理。
 
 ## 合并
 
-所有可执行成员处理完并 cleanup 后，一次性向用户列出全部待合 `standard` `done` 分支并询问是否 merge：统一使用 `task.py integrate {tid}`（脚本自动识别单体分支或线性链尾 `queue_chains[].tail`）；被阻塞的链只列已完成的前缀，阻塞与跳过成员保留现场不列入。用户同意后按完成顺序逐项直接读取 `task-integrate` 正文合并（合并前统一运行 `docs/blueprint/testing.md` 的 `full_gate_cmd` 全量门禁）；不同意则保留分支。不 push。
+所有可执行成员处理完并 cleanup 后，一次性向用户列出全部待合 `standard` `done` 分支并询问是否 merge：统一使用 `task.py integrate {tid}`（脚本自动识别单体分支或线性链尾 `queue_chains[].tail`）；被阻塞的链只列已完成的前缀，阻塞与跳过成员保留现场不列入。用户同意后按完成顺序逐项直接读取 `task-integrate` 正文合并（合并前统一运行 `docs/blueprint/testing.md` 的 `full_gate_cmd` 全量门禁；若检出真实缺陷，中止合并并通过 `task.py recovery reopen` 受控重开修复重审）；不同意则保留分支。不 push。
 
 ## 停止
 

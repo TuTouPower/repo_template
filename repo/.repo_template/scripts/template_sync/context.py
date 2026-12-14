@@ -50,6 +50,27 @@ PRETTIERIGNORE_TEMPLATE_RULES = (
 # 已下线模板产物：b3e5c8f 起不再分发，残留消费仓时只警告不自动删（防丢消费定制）。
 RETIRED_TEMPLATE_PATHS = (".github/workflows/repo-template-ci.yml",)
 
+# 历史已退役或更名的模板内置 skill：硬同步按预期清理；其余出现在消费仓
+# .repo_template/skills/ 下且不在模板源中的目录视为消费仓误放的自定义资产，
+# 预检必须 fail-closed 阻断，防止硬同步静默删除（Issue #113）。
+RETIRED_TEMPLATE_SKILLS = frozenset({
+    "bug-to-pending",
+    "pending-fix",
+    "pending-record",
+    "pending-to-task",
+    "repo-hygiene",
+    "task-bug",
+    "task-combine",
+    "task-create",
+    "task-draft",
+    "task-fix",
+    "task-from-pending",
+    "task-merge",
+    "task-preflight",
+    "task-run",
+    "task-schedule",
+})
+
 
 class SyncError(Exception):
     pass

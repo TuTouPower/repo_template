@@ -1334,17 +1334,41 @@ def _finish_prechecks(args) -> dict:
     }
 
 
-def _accept_finish_txn(worktree: Path, transaction: dict) -> None:
+def _accept_finish_txn(
+    worktree: Path,
+    transaction: dict,
+    *,
+    accept_tree_drift: bool = False,
+    drift_reason: str = "",
+    repo=None,
+) -> tuple[str, list[str]]:
     """所有 committed 收尾共享验证顺序；任一验证失败都保留 journal 和快照。"""
     from .commit_txn import finalize, verify_committed_tree
+
+    worktree_repo = ctx.RepoContext.for_root(worktree)
     if transaction.get("delivery_mode", "standard") == "standard":
-        worktree_repo = ctx.RepoContext.for_root(worktree)
         _verify_post_commit_scope(
             transaction["review_scope"], transaction["diff_anchor"], transaction["task_rel"], transaction["tid"],
             repo=worktree_repo,
         )
-    verify_committed_tree(worktree, transaction)
+    commit_sha, drifted = verify_committed_tree(
+        worktree, transaction, accept_tree_drift=accept_tree_drift,
+    )
+    if accept_tree_drift and drifted:
+        clean_reason = drift_reason.strip()
+        if not clean_reason:
+            raise ctx.TaskDataError("--accept-tree-drift 必须提供非空 --reason 说明人工核验依据")
+        shown = ",".join(drifted[:10]) + (f"(+{len(drifted) - 10})" if len(drifted) > 10 else "")
+        append_audit(
+            "finish_txn_accept_drift",
+            tid=transaction["tid"],
+            fr=transaction["expected_tree"][:12],
+            to=commit_sha[:12],
+            reason=f"mode={transaction['delivery_mode']} paths={shown} | {clean_reason}",
+            repo=repo or worktree_repo,
+        )
     finalize(worktree)
+    return commit_sha, drifted
 
 
 def _settle_finish_txn_failure(worktree: Path, txn: dict, tid: str, reason: str) -> None:
@@ -1576,12 +1600,14 @@ def _finish_direct_locked(args) -> None:
             )
         mark_phase(primary, txn, "committed")
         try:
-            _accept_finish_txn(primary, txn)
+            _accept_finish_txn(primary, txn, repo=repo)
         except ctx.TaskDataError as error:
-            sys.exit(
-                f"finish=FAIL：直修提交已验证，事务清理失败（{error}）；"
-                f"运行 `python3 .repo_template/scripts/task.py recovery txn-clear {tid}`"
+            hint = (
+                ""
+                if "recovery txn-clear" in str(error)
+                else f"；运行 `python3 .repo_template/scripts/task.py recovery txn-clear {tid}`"
             )
+            sys.exit(f"finish=FAIL：直修提交已验证，事务清理失败（{error}）{hint}")
         print(f"finish=OK {tid} mode=direct commit={_get_head(repo=repo)}")
 
 
@@ -1652,12 +1678,14 @@ def _finish_standard_locked(args) -> None:
             sys.exit(f"finish=FAIL：提交无法认领（{detail}）；保留 journal 与快照，按 recovery inspect {tid} 核查")
         mark_phase(worktree, txn, "committed")
         try:
-            _accept_finish_txn(worktree, txn)
+            _accept_finish_txn(worktree, txn, repo=repo)
         except ctx.TaskDataError as error:
-            sys.exit(
-                f"finish=FAIL：实现提交已验证，事务清理失败（{error}）；"
-                f"运行 `python3 .repo_template/scripts/task.py recovery txn-clear {tid}`"
+            hint = (
+                ""
+                if "recovery txn-clear" in str(error)
+                else f"；运行 `python3 .repo_template/scripts/task.py recovery txn-clear {tid}`"
             )
+            sys.exit(f"finish=FAIL：实现提交已验证，事务清理失败（{error}）{hint}")
         print(f"finish=OK {tid} commit={_get_head(repo=repo)}")
 
 @control_locked

@@ -18,8 +18,8 @@
 |`$GIT_COMMON_DIR/repo_template/ledger.jsonl`|attempt 控制面（append-only；仅主仓）|`run-begin` / `run-close` / `recovery resume` 记录执行，`integrate` 写 `integrated`；`recovery ledger-tail` 只读；禁止手工编辑。身份解析与恢复命令见 `recovery.md`|
 |`.repo_template/docs/review_prompts/`|review prompt 模板|改审查标准时更新|
 |`.repo_template/docs/spike_report_template.md`|spike 报告模板|只改模板本身|
-|`.repo_template/skills/`|skill 正文|改 skill 走文档纪律；不放业务代码|
-|`.agents/skills/`|指向 `.repo_template/skills/` 的软链|只维护软链|
+|`.repo_template/skills/`|模板内置 skill 正文（单向硬同步镜像，严禁放项目业务 skill）|仅模板演进时修改；同步覆盖并清理已退役模板 skill（预检阻断镜像内未知自定义目录，防硬同步误删）|
+|`.agents/skills/`|模板 skill 软链与消费仓自有项目 skill 目录|模板 skill 维护指向 `.repo_template/skills/` 的软链；消费仓自有业务 skill 直接建为 `.agents/skills/<name>/` 真实目录，同步器原生识别为消费仓独有并永久保留|
 |`.opencode/commands/`|公开 skill 的 opencode `/` 触发器（由 SKILL.md description 生成，调 `skill` 工具执行）|只读（改 SKILL.md 后重跑 `link-skills`）；手写命令保留|
 |`.repo_template/scripts/`|模板自带工具链：`task.py`（20 个正交顶级命令，业务在 `repo_task/`），另含 `findings.py` / `spikes.py` / `repo_sync.py` / `repo_cleanup.py`|仅模板演进时修改；复制或维护必须保留 `task.py` 与完整 `repo_task/`|
 |`../{repo}_{tid}/`（仓库外）|标准通道 task 工作副本（git worktree）|`run-begin` 在主仓默认分支执行，保留主仓未提交改动；实施、测试、review、`finish`/`drop` 只在自身 worktree 执行；worktree 私有 Git 目录保存 `repo-task-execution.json` 执行上下文，不入库。`finish` 机器生成 `handoff.json`（不手写）并提交实现 commit；`run-close` 在主仓收尾与清理，`integrate` 负责合并；本地 `.env` 与 `.worktreeinclude` 命中的忽略路径软链回主仓|
@@ -34,7 +34,7 @@
 - **生命周期（7 个）**：`add`（支持 `--draft --kind entry|bug` 与 `--spec`）、`edit`（支持更新标题/依赖/冲突/关联 `--spec`，以及主仓 `todo` 多 `tid` 批量调增 `--review-limit/--verify-limit --reason`，与 `active` 期自身 worktree 单任务调增上限或升级 `--review-level full --reason`）、`promote`（`draft -> todo`，支持 `--scaffold` 原位追加契约骨架）、`park`（`draft -> parked --reason`）、`revive`（`parked -> draft`）、`drop`（非终态 -> `dropped --resolution obsolete|duplicate|combined|rejected --reason`）、`rewind`（`active -> todo`；`dropped -> draft|todo`）。
 - **执行、门禁与合并（7 个）**：`preflight`（只接受 `todo`/`active`）、`run-begin`、`rebase`（`active` 分支安全变基最新默认分支并推进 `diff_anchor`）、`review-status`、`finish`（standard worktree 事务提交，或 `--direct` 主仓默认分支 `draft` 直修单提交）、`run-close`、`integrate`（自动识别 `standard` `done` 单体分支或线性链尾）。
 - **只读查询、规划与视图（5 个）**：`list`（默认输出有效状态，支持 `--status` 与 `--ref`）、`show`、`plan`、`view`（终端文本视图）、`specs`（`[--all] [--json]`，从 task `progress.md` 的 `spec` 动态反查关联任务）。
-- **灾难恢复命名空间（1 个）**：`recovery`（`inspect` / `resume` / `unwind` / `txn-clear` / `ledger-import` / `ledger-tail`，详见 `recovery.md`）。
+- **灾难恢复命名空间（1 个）**：`recovery`（`inspect` / `resume` / `unwind` / `reopen` / `txn-clear` / `ledger-import` / `ledger-tail`，详见 `recovery.md`）。
 
 脚本与命令示例按 POSIX 环境书写（Linux/macOS/WSL/Git Bash）；Windows 原生 shell 下 `python3`/`command -v` 等不可直接用，经 WSL/Git Bash 执行或换成等价调用。运行前核对目标目录和 `git status --short`，保护已有改动；非零退出先检查报错与现场，不盲目重复写操作。
 
@@ -67,7 +67,7 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 - 全局互斥编号：`task.py add` / `findings.py new` / `spikes.py new` 共用 `$GIT_COMMON_DIR` 的 `TASK_ID_LOCK_NAME` 排他锁，锁内扫描本地所有分支、已保存远端跟踪分支、tag、可达历史、全部登记 worktree 磁盘与 index，取该类别最大已占编号加 1；进入过历史的编号永不复用。
 - **实体身份与创建时间**：`entity_schema.json`（**version 4**）只声明 `task`、`spike`、`finding` 三类实体，task 只认 `progress.md` / `task.md`，finding 认 `{entry}.md`，spike 认 `report.md`。`handoff.json`、`review_*.md` 不定义实体身份。三类实体创建命令写入一次 `created_at`（带时区 ISO 8601），`created_at_source` 仅用于历史同步迁移回填（`git-backfill` / `ledger-backfill` / `fs-mtime`）。
 - AC 勾选与 Review 核验：`AC-NNNN` 创建时均为 `- [ ]`，验证通过后由实施 Agent 就地改为 `- [x]`，Reviewer 在「AC 复验方式」逐条判 `TICK-VALID` / `TICK-VOID`，`task.py review-status` 机械阻断未打勾或 `TICK-VOID`；`finish` / `integrate` 检查全部 AC 已勾完成。
-- Markdown 嵌套缩进 4 空格，禁止 tab；统一用 `md_kx`（`md_format.py`）+ `.md_kx.toml` 维护 `compact` 表格。`.repo_template/hooks/pre-commit` 与 `commit-msg` 只读拦截格式漂移、非法 ID 形状与无效 merge 来源，使用 `repo_sync.py install-hooks` 安装。`pre-commit` 检查暂存内容，`repo_sync.py healthcheck` 检查当前工作区。受管 `task.md` 和 `docs/handoff.md` 必须是普通文件；前者保留 `# Task spec` 和 `## 背景`，后者保留非空内容。已有 `progress.md` 时，自检会报告缺失的 `task.md`。
+- Markdown 嵌套缩进 4 空格，禁止 tab；统一用 `md_kx`（`md_format.py`）+ `.md_kx.toml` 维护 `compact` 表格。`.repo_template/hooks/pre-commit` 与 `commit-msg` 只读拦截格式漂移、非法 ID 形状与无效 merge 来源，使用 `repo_sync.py install-hooks` 安装；消费仓自定义 `pre-commit` 钩子亦应保持只读并避免改写 `md_kx` 管理的 Markdown，否则会造成 `finish` 事务落盘 tree 漂移（人工核验后可用 `recovery txn-clear --accept-tree-drift --reason ...` 审计清理）。`pre-commit` 检查暂存内容，`repo_sync.py healthcheck` 检查当前工作区。受管 `task.md` 和 `docs/handoff.md` 必须是普通文件；前者保留 `# Task spec` 和 `## 背景`，后者保留非空内容。已有 `progress.md` 时，自检会报告缺失的 `task.md`。
 - `prettier` 豁免路径与 `sync.md` 一致：`/.repo_template/`、`docs/**/handoff.json`、`.opencode/package.json`、`.opencode/package-lock.json`。
 - front matter 注释独占整行；权威写入统一通过 `repo_task.documents.atomic_write_text`（tmp + fsync + `os.replace`）。
 

@@ -397,6 +397,83 @@ def _locks_present(worktree: Path) -> list[str]:
     return [name for name in LOCK_FILES if (git_dir / name).exists()]
 
 
+def _matches_committed_receipt(worktree: Path, commit_sha: str, data: dict) -> tuple[bool, str]:
+    """核验单个 commit 是否为本次 finish 事务产生的唯一实现提交（父提交 + 回执身份）。"""
+    result = _git(["rev-list", "--parents", "-n", "1", commit_sha], root=worktree)
+    tree = _git(["rev-parse", f"{commit_sha}^{{tree}}"], root=worktree)
+    if (
+        result.returncode != 0
+        or result.stdout.split() != [commit_sha, data["original_head"]]
+        or tree.returncode != 0
+    ):
+        return False, "HEAD 提交形状与该事务不符，保留快照"
+    handoff = _git(["show", f"{commit_sha}:{data['task_rel']}/handoff.json"], root=worktree)
+    try:
+        receipt = json.loads(handoff.stdout) if handoff.returncode == 0 else None
+    except ValueError:
+        receipt = None
+    if data["delivery_mode"] == "direct":
+        receipt_ok = (
+            isinstance(receipt, dict)
+            and receipt.get("tid") == data["tid"]
+            and receipt.get("status") == "done"
+            and receipt.get("delivery_mode") == "direct"
+            and receipt.get("base_sha") == data["original_head"]
+        )
+    else:
+        receipt_ok = (
+            isinstance(receipt, dict)
+            and receipt.get("delivery_mode") == "standard"
+            and all(receipt.get(key) == data[key] for key in ("tid", "attempt", "execution_id", "branch"))
+            and receipt.get("base_sha") == data["original_head"]
+        )
+    if not receipt_ok:
+        return False, "HEAD 执行回执与该事务身份不符，保留快照"
+    return True, ""
+
+
+def find_committed_sha(worktree: Path, data: dict) -> tuple[str | None, str]:
+    """定位本次事务落盘的唯一实现 commit；未落盘或无法确认归属返回 (None, 原因)。
+
+    - 标准通道要求 HEAD 本身即该实现提交（分支恰好一个实现 commit）。
+    - 主仓直修通道允许主干后续继续前进：当 HEAD 已越过直修提交时，沿主干
+      first-parent 链定位 original_head 的唯一直接子提交并核验回执身份，
+      防止残留 journal 因主干前移而永久退化为 unknown。
+    """
+    _validate_journal(data)
+    locks = _locks_present(worktree)
+    if locks:
+        return None, f"Git 锁仍在（{', '.join(locks)}），子进程可能未结束"
+    head = _head(worktree)
+    if head is None:
+        return None, "无法读取 HEAD，提交结果未知"
+    if head == data["original_head"]:
+        return None, ""
+    if data["phase"] not in {"committing", "committed"}:
+        return None, "提交阶段之前 HEAD 已前进，不能认领外部提交"
+    matched, detail = _matches_committed_receipt(worktree, head, data)
+    if matched:
+        return head, f"已核对实现提交 {head[:12]} 的父提交与执行身份；tree 是否一致须由 accept 验证"
+    if data["delivery_mode"] == "direct":
+        lineage = _git(
+            ["rev-list", "--first-parent", f"{data['original_head']}..{head}"],
+            root=worktree,
+        )
+        if lineage.returncode == 0:
+            commits = [line.strip() for line in lineage.stdout.splitlines() if line.strip()]
+            if commits:
+                candidate = commits[-1]
+                if candidate != head:
+                    c_matched, _ = _matches_committed_receipt(worktree, candidate, data)
+                    if c_matched:
+                        return (
+                            candidate,
+                            f"已核对历史直修提交 {candidate[:12]}（主干 HEAD 已前移至 {head[:12]}）"
+                            "的父提交与执行身份；tree 是否一致须由 accept 验证",
+                        )
+    return None, detail
+
+
 def judge(worktree: Path, data: dict) -> tuple[str, str]:
     """返回 (committed|rollback_safe|unknown, 说明)。只读；所有阶段统一比对现场。
 
@@ -411,36 +488,10 @@ def judge(worktree: Path, data: dict) -> tuple[str, str]:
     if head is None:
         return "unknown", "无法读取 HEAD，提交结果未知"
     if head != data["original_head"]:
-        if data["phase"] not in {"committing", "committed"}:
-            return "unknown", "提交阶段之前 HEAD 已前进，不能认领外部提交"
-        result = _git(["rev-list", "--parents", "-n", "1", head], root=worktree)
-        tree = _git(["rev-parse", f"{head}^{{tree}}"], root=worktree)
-        if (result.returncode != 0 or result.stdout.split() != [head, data["original_head"]]
-                or tree.returncode != 0):
-            return "unknown", "HEAD 提交形状与该事务不符，保留快照"
-        handoff = _git(["show", f"{head}:{data['task_rel']}/handoff.json"], root=worktree)
-        try:
-            receipt = json.loads(handoff.stdout) if handoff.returncode == 0 else None
-        except ValueError:
-            receipt = None
-        if data["delivery_mode"] == "direct":
-            receipt_ok = (
-                isinstance(receipt, dict)
-                and receipt.get("tid") == data["tid"]
-                and receipt.get("status") == "done"
-                and receipt.get("delivery_mode") == "direct"
-                and receipt.get("base_sha") == data["original_head"]
-            )
-        else:
-            receipt_ok = (
-                isinstance(receipt, dict)
-                and receipt.get("delivery_mode") == "standard"
-                and all(receipt.get(key) == data[key] for key in ("tid", "attempt", "execution_id", "branch"))
-                and receipt.get("base_sha") == data["original_head"]
-            )
-        if not receipt_ok:
-            return "unknown", "HEAD 执行回执与该事务身份不符，保留快照"
-        return "committed", f"已核对实现提交 {head[:12]} 的父提交与执行身份；tree 是否一致须由 accept 验证"
+        commit_sha, detail = find_committed_sha(worktree, data)
+        if commit_sha is not None:
+            return "committed", detail
+        return "unknown", detail
     if data["phase"] == "committed":
         return "unknown", "已记录提交完成但 HEAD 回到起点，禁止自动回滚外部改写"
     snapshot_problems = _snapshot_copy_problems(txn_dir(worktree), data["files"])
@@ -478,14 +529,97 @@ def judge(worktree: Path, data: dict) -> tuple[str, str]:
     return "rollback_safe", "HEAD 未前进且现场与事务期望一致"
 
 
-def verify_committed_tree(worktree: Path, data: dict) -> None:
-    """清理快照之前复验落盘 tree，hook 改写同样保留恢复证据。"""
-    verdict, detail = judge(worktree, data)
-    if verdict != "committed":
-        raise ctx.TaskDataError(f"无法认领提交：{detail}")
-    result = _git(["rev-parse", "HEAD^{tree}"], root=worktree)
-    if result.returncode != 0 or result.stdout.strip() != data["expected_tree"]:
-        raise ctx.TaskDataError("落盘 tree 与事务期望不一致；保留 journal，运行 recovery unwind")
+def committed_tree_drift(worktree: Path, data: dict, commit_sha: str) -> list[str]:
+    """比较落盘提交 tree 与事务 expected_tree，返回漂移文件路径列表（一致返回空列表）。"""
+    expected_tree = (data.get("expected_tree") or "").strip()
+    if not expected_tree:
+        raise ctx.TaskDataError("提交事务缺少 expected_tree，无法比对落盘 tree 差异")
+    expected_check = _git(["rev-parse", "--verify", "--quiet", f"{expected_tree}^{{tree}}"], root=worktree)
+    if expected_check.returncode != 0:
+        raise ctx.TaskDataError(f"提交事务 expected_tree {expected_tree[:12]} 不可读取，无法核对差异")
+    actual_res = _git(["rev-parse", f"{commit_sha}^{{tree}}"], root=worktree)
+    if actual_res.returncode != 0 or not actual_res.stdout.strip():
+        raise ctx.TaskDataError(f"无法读取提交 {commit_sha[:12]} 的 tree")
+    actual_tree = actual_res.stdout.strip()
+    if actual_tree == expected_tree:
+        return []
+    diff_res = _git(
+        ["diff-tree", "-r", "--name-only", "-z", "--no-renames", expected_tree, actual_tree],
+        root=worktree,
+    )
+    if diff_res.returncode != 0:
+        raise ctx.TaskDataError(f"无法计算落盘 tree 差异路径：{diff_res.stderr.strip()}")
+    drifted = sorted({p for p in diff_res.stdout.split("\0") if p})
+    return drifted or ["<tree>"]
+
+
+def validate_committed_invariants(worktree: Path, data: dict, commit_sha: str) -> None:
+    """接受 tree 漂移前机械核验全部核心不变量：回执合法、progress 终态合法、核心资产未被篡改。"""
+    from .documents import parse_front_matter_text
+    from .handoff import validate_handoff
+    from .monitoring import git_tree_entries, validate_task_core_asset_changes
+    from .store import git_text_at_ref
+
+    worktree_repo = ctx.RepoContext.for_root(worktree)
+    handoff_rel = f"{data['task_rel']}/handoff.json"
+    progress_rel = f"{data['task_rel']}/{ctx.PROGRESS_FILE}"
+    try:
+        receipt = json.loads(git_text_at_ref(commit_sha, handoff_rel, repo=worktree_repo))
+    except (ValueError, ctx.TaskDataError) as error:
+        raise ctx.TaskDataError(f"落盘提交 {commit_sha[:12]} 回执无法读取（{error}）；拒绝接受漂移") from error
+    validate_handoff(receipt, source=f"{commit_sha[:12]}:{handoff_rel}")
+    try:
+        fm, _ = parse_front_matter_text(
+            git_text_at_ref(commit_sha, progress_rel, repo=worktree_repo),
+            source=f"{commit_sha[:12]}:{progress_rel}",
+        )
+    except ctx.TaskDataError as error:
+        raise ctx.TaskDataError(f"落盘提交 {commit_sha[:12]} progress.md 损坏（{error}）；拒绝接受漂移") from error
+    if fm.get("tid") != data["tid"] or fm.get("status") != "done" or fm.get("delivery_mode") != data["delivery_mode"]:
+        raise ctx.TaskDataError(
+            f"落盘提交 {commit_sha[:12]} progress.md 状态异常"
+            f"（tid={fm.get('tid')!r}, status={fm.get('status')!r}, delivery_mode={fm.get('delivery_mode')!r}）；拒绝接受漂移"
+        )
+    before_entries = git_tree_entries(data["original_head"], repo=worktree_repo)
+    after_entries = git_tree_entries(commit_sha, repo=worktree_repo)
+    owner_name = Path(data["task_rel"]).name
+    validate_task_core_asset_changes(
+        before_entries,
+        after_entries,
+        {owner_name},
+        blob_reader=lambda rel, _oid: git_text_at_ref(commit_sha, rel, repo=worktree_repo),
+    )
+
+
+def verify_committed_tree(
+    worktree: Path, data: dict, *, accept_tree_drift: bool = False,
+) -> tuple[str, list[str]]:
+    """清理快照之前复验落盘 tree；hook 改写默认保留恢复证据，显式确认时复验全部安全不变量。"""
+    commit_sha, detail = find_committed_sha(worktree, data)
+    if commit_sha is None:
+        verdict, jdetail = judge(worktree, data)
+        raise ctx.TaskDataError(f"无法认领提交：{detail or jdetail}")
+    drifted = committed_tree_drift(worktree, data, commit_sha)
+    if drifted and not accept_tree_drift:
+        shown = ", ".join(drifted[:10]) + (f" 等共 {len(drifted)} 项" if len(drifted) > 10 else "")
+        if data["delivery_mode"] == "direct":
+            raise ctx.TaskDataError(
+                f"落盘 tree 与事务期望不一致（提交 {commit_sha[:12]}，漂移路径：{shown}；"
+                "常见原因：消费仓自动格式化提交钩子改写文件）；保留 journal。"
+                f"核验该提交内容与测试无误后，运行 `python3 .repo_template/scripts/task.py recovery txn-clear {data['tid']} "
+                "--accept-tree-drift --reason <核验说明>` 确认并清理"
+            )
+        raise ctx.TaskDataError(
+            f"落盘 tree 与事务期望不一致（提交 {commit_sha[:12]}，漂移路径：{shown}；"
+            "常见原因：消费仓自动格式化提交钩子改写文件）；保留 journal。"
+            f"若仅过程文档排版改写且 review 指纹一致，核验后可运行 "
+            f"`python3 .repo_template/scripts/task.py recovery txn-clear {data['tid']} "
+            "--accept-tree-drift --reason <核验说明>`；"
+            f"否则运行 `python3 .repo_template/scripts/task.py recovery unwind {data['tid']} --reason <原因>` 撤销重做"
+        )
+    if drifted and accept_tree_drift:
+        validate_committed_invariants(worktree, data, commit_sha)
+    return commit_sha, drifted
 
 
 def _restore_problems(worktree: Path, data: dict) -> list[str]:

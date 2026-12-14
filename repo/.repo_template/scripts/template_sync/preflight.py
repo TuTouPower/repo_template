@@ -7,6 +7,7 @@ from repo_task.specs import validate_specs
 
 from . import context as ctx
 from .migrations import MIGRATIONS
+from .skills_links import unmanaged_template_skills
 from .v4_cleanup_migration import (
     registered_worktrees,
     unmerged_task_branches,
@@ -40,6 +41,22 @@ def sync_preflight(src: Path, sync: ctx.SyncContext) -> SyncPreflight:
     else:
         if unmerged:
             blockers.append("仍有未合入的 task 分支；先完成 integrate 或清理：" + "、".join(unmerged))
+
+    if sync.skills_src.is_symlink():
+        blockers.append(
+            ".repo_template/skills 为软链目录，拒绝硬同步（防止越界或误删）"
+        )
+    else:
+        unknown_skills = unmanaged_template_skills(src, sync)
+        if unknown_skills:
+            blockers.append(
+                ".repo_template/skills/ 含非模板未知目录："
+                + "、".join(unknown_skills)
+                + "；.repo_template/ 为模板单向硬同步镜像，直接 apply 会将其整目录删除。"
+                "若为消费仓自有业务 skill，请先迁出为 .agents/skills/<name>/ 真实目录"
+                "（同步器原生保留），并清理对应的 .agents/skills/<name> 旧软链及"
+                " .repo_template/skills/registry.json 自定义条目后再同步"
+            )
 
     for migration in MIGRATIONS:
         try:

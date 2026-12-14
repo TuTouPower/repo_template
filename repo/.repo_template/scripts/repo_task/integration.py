@@ -769,9 +769,11 @@ def _validate_automated_merge_result(
     if unexpected:
         raise ctx.TaskDataError(
             "非冲突文件偏离 Git 自动合并结果"
-            "（被认领的 merge commit 内容与 Git 自动合并结果不一致）："
+            "（被认领的 merge commit 或暂存树内容与 Git 自动合并结果不一致）："
             + ", ".join(unexpected[:10])
-            + "；这些内容未被 task handoff/review 覆盖，请恢复后再继续或拒绝认领"
+            + "；这些内容未被 task handoff/review 覆盖，请恢复后再继续或拒绝认领。"
+            "若需修复全量门禁暴露的缺陷，请先 git merge --abort，再用 "
+            "`python3 .repo_template/scripts/task.py recovery reopen <tid> --owner-id <会话> --reason <原因>` 受控重开修复"
         )
 
 
@@ -907,16 +909,14 @@ def _require_worktree_matches_staged_tree(*, repo: ctx.RepoContext) -> None:
         )
 
 
-@_chain_locked
-@control_locked
-def _prepare_verify_snapshot(args) -> dict:
-    """短持锁阶段：校验 pending merge 与工作区一致性、废止旧凭证、按 staged tree 读取策略并锁定验证快照。"""
-    repo = args.repo
-    require_primary_worktree(repo=repo)
+def _resolve_pending_merge_scope(
+    args, *, repo: ctx.RepoContext,
+) -> tuple[str, list[str], dict[str, str]]:
+    """统一解析进行中 merge 的单体或链式成员边界与已验证 tips（--verify 与 --continue 同源）。"""
     tid = args.tid
     if not tid or not ctx.TID_RE.fullmatch(tid):
         raise ctx.TaskDataError(f"tid 非法：{tid!r}")
-    _tail_branch, expected_head = _resolve_integrate_branch(tid, repo=repo)
+    tail_branch, expected_head = _resolve_integrate_branch(tid, repo=repo)
     if not _merge_in_progress(repo=repo):
         raise ctx.TaskDataError("当前无 pending merge；先执行 `task.py integrate <tid>` 准备合并")
     conflicts = _conflicted_paths(repo=repo)
@@ -924,17 +924,55 @@ def _prepare_verify_snapshot(args) -> dict:
         raise ctx.TaskDataError(f"仍有未解决冲突：{', '.join(conflicts[:5])}；先解决并 git add")
     if _merge_head(repo=repo) != expected_head:
         raise ctx.TaskDataError("MERGE_HEAD 与目标分支 tip 不符")
+    chain = _collect_chain(tid, base_ref="HEAD", require_base_merged=False, repo=repo)
+    if len(chain) > 1:
+        members = _preflight_chain(tid, continue_merge=True, repo=repo)
+        tail = members[-1]
+        if getattr(args, "attempt", None) is not None and args.attempt != tail["attempt"]:
+            raise ctx.TaskDataError(
+                f"链尾 {tid} 当前 attempt={tail['attempt']}，与 --attempt {args.attempt} 不符"
+            )
+        if getattr(args, "execution_id", None) and args.execution_id != tail["execution_id"]:
+            raise ctx.TaskDataError(
+                f"链尾 {tid} 当前 execution_id={tail['execution_id']!r}，与指定不符"
+            )
+        names = [member["branch"] for member in members]
+        member_tips = {member["branch"]: member["sha"] for member in members}
+        return tail["sha"], names, member_tips
+    attempt, execution_id = resolve_identity(
+        tid, getattr(args, "attempt", None), getattr(args, "execution_id", None), repo=repo
+    )
+    _require_execution_gate(tid, attempt, execution_id, allow_integrated=True, repo=repo)
+    _verify_exact_handoff(tid, attempt, execution_id, repo=repo)
+    registered = _registered_for_branch(tail_branch, repo=repo)
+    if registered:
+        raise ctx.TaskDataError(
+            f"分支 {tail_branch!r} 仍登记 worktree：{', '.join(registered)}；先 run-close --result done"
+        )
+    return expected_head, [tail_branch], {tail_branch: expected_head}
+
+
+@_chain_locked
+@control_locked
+def _prepare_verify_snapshot(args) -> dict:
+    """短持锁阶段：校验 pending merge 与可合并树合法性、废止旧凭证、按 staged tree 读取策略并锁定验证快照。
+
+    与 --continue 共用 _validate_merge_staged_scope：任何偏离自动合并树或违反核心资产规则的
+    暂存树在 --verify 执行前即拒绝，绝不浪费全量门禁时间或为不可合并树签发 PASS 凭证（Issue #114）。
+    """
+    repo = args.repo
+    require_primary_worktree(repo=repo)
+    expected_head, names, member_tips = _resolve_pending_merge_scope(args, repo=repo)
     # 新验证开始前立即废止旧凭证（#8）
     _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
     _require_worktree_matches_staged_tree(repo=repo)
     head_sha = _get_head(repo=repo)
-    tree_res = _git(["write-tree"], repo=repo)
-    if tree_res.returncode != 0 or not tree_res.stdout.strip():
-        raise ctx.TaskDataError("无法计算当前 staged tree")
-    tree_oid = tree_res.stdout.strip()
+    tree_oid = _validate_merge_staged_scope(
+        expected_head, names, member_tips=member_tips, repo=repo
+    )
     policy = _load_policy_from_tree(tree_oid, repo=repo)
     return {
-        "tid": tid,
+        "tid": args.tid,
         "head": head_sha,
         "merge_head": expected_head,
         "tree": tree_oid,
@@ -1011,7 +1049,10 @@ def _run_integrate_verify(args) -> None:
             _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
             tail = (res.stdout + "\n" + res.stderr).strip()[-1500:]
             raise ctx.TaskDataError(
-                f"integrate --verify 失败（full_gate_cmd exit={res.returncode}）：\n{tail}"
+                f"integrate --verify 失败（full_gate_cmd exit={res.returncode}）：\n{tail}\n"
+                "提示：若为真实缺陷，请勿在合并暂存区修改非冲突文件；先执行 `git merge --abort`，"
+                "再运行 `python3 .repo_template/scripts/task.py recovery reopen <tid> --owner-id <会话> --reason <原因>` "
+                "受控重开修复（链前驱修复后可用 `--onto <新基线>` 重放后继成员）"
             )
     _finalize_verify_receipt(args, snapshot)
 

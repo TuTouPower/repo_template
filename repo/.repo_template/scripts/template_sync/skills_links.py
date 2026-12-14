@@ -298,18 +298,54 @@ def sync_opencode_commands(changed: set[Path], sync: ctx.SyncContext) -> list[st
     return reports
 
 
+def _is_skill_noise(name: str) -> bool:
+    return name in ctx.NOISE_NAMES or name in ctx.PROTECT_NAMES or name.endswith(".pyc")
+
+
+def unmanaged_template_skills(src: Path, sync: ctx.SyncContext) -> list[str]:
+    """返回消费仓 .repo_template/skills/ 下既不在模板源也不在退役名单中的未知条目名。"""
+    if sync.skills_src.is_symlink() or not sync.skills_src.is_dir():
+        return []
+    src_skills = src / ".repo_template/skills"
+    src_names = (
+        {entry.name for entry in src_skills.iterdir() if not _is_skill_noise(entry.name)}
+        if src_skills.is_dir()
+        else set()
+    )
+    unknown: list[str] = []
+    for entry in sorted(sync.skills_src.iterdir(), key=lambda p: p.name):
+        if _is_skill_noise(entry.name):
+            continue
+        if not (entry.is_dir() or entry.is_symlink()):
+            continue
+        if entry.name in src_names or entry.name in ctx.RETIRED_TEMPLATE_SKILLS:
+            continue
+        unknown.append(entry.name)
+    return unknown
+
+
 def skill_status(src: Path, sync: ctx.SyncContext) -> list[dict]:
-    """skill 状态：模板侧 override；消费侧独有 keep；旧真实目录 stale。"""
+    """skill 状态：模板侧 override/same；镜像内退役 retire、未知目录 unmanaged；宿主侧独有 keep、旧真实目录 stale。"""
     out: list[dict] = []
     src_skills = src / ".repo_template/skills"
+    src_names: set[str] = set()
     if src_skills.exists():
-        for s in src_skills.iterdir():
-            if s.is_dir():
+        for s in sorted(src_skills.iterdir(), key=lambda p: p.name):
+            if s.is_dir() and not _is_skill_noise(s.name):
+                src_names.add(s.name)
                 d = sync.skills_src / s.name
                 diff = not d.exists() or _dir_has_diff(s, d)
                 out.append({"name": s.name, "action": "override" if diff else "same"})
+    if sync.skills_src.is_dir() and not sync.skills_src.is_symlink():
+        for entry in sorted(sync.skills_src.iterdir(), key=lambda p: p.name):
+            if _is_skill_noise(entry.name) or not (entry.is_dir() or entry.is_symlink()):
+                continue
+            if entry.name in src_names:
+                continue
+            action = "retire" if entry.name in ctx.RETIRED_TEMPLATE_SKILLS else "unmanaged"
+            out.append({"name": entry.name, "action": action})
     if sync.skills_agents.exists():
-        for d in sync.skills_agents.iterdir():
+        for d in sorted(sync.skills_agents.iterdir(), key=lambda p: p.name):
             if not d.is_dir():
                 continue
             if d.is_symlink():
