@@ -12,6 +12,7 @@ from test_dispatch_integration import (
 )
 from repo_task import integration
 from repo_task.context import RepoContext, TaskDataError
+from repo_task.documents import parse_front_matter_text, write_front_matter
 
 ACTIVE = "docs/tasks/t0001_alpha"
 
@@ -259,3 +260,68 @@ def test_tamper_after_replant_still_rejected_by_review_scope(git_repo):
     assert result.returncode != 0
     assert "review_scope" in result.stderr
     assert not [e for e in _read_ledger(git_repo) if e["event"] == "integrated"]
+
+
+# --- review_20261110 F06：A06 merge-base 端解析失败 fail-closed ---
+
+
+def _commit_progress(repo, progress_path, message):
+    _git(repo, "add", progress_path)
+    _git(repo, "commit", "-m", message)
+    return _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def _write_done_progress(repo, progress_path, todo_text):
+    fm, body = parse_front_matter_text(todo_text, source=progress_path)
+    fm["status"] = "done"
+    fm["delivery_mode"] = "standard"
+    write_front_matter(repo / progress_path, fm, body)
+
+
+def test_merge_base_unparseable_progress_is_not_auto_resolved(git_repo):
+    """merge-base 处 progress.md 不可解析时，冲突不被自动消解。"""
+    progress_path = f"{ACTIVE}/progress.md"
+    branch = "f06_branch"
+    todo_text = _git(git_repo, "show", f"HEAD:{progress_path}").stdout
+
+    (git_repo / progress_path).write_text("这不是合法的 front matter\n", encoding="utf-8")
+    base_sha = _commit_progress(git_repo, progress_path, "base: unparseable progress")
+    _git(git_repo, "branch", branch, base_sha)
+
+    (git_repo / progress_path).write_text(todo_text, encoding="utf-8")
+    _commit_progress(git_repo, progress_path, "main: restore todo progress")
+
+    _git(git_repo, "checkout", branch)
+    _write_done_progress(git_repo, progress_path, todo_text)
+    _commit_progress(git_repo, progress_path, "branch: done")
+    _git(git_repo, "checkout", "main")
+
+    assert _git(git_repo, "merge-base", "HEAD", branch).stdout.strip() == base_sha
+    assert not integration._is_pure_todo_to_done_member_conflict(
+        branch, ["t0001_alpha"], progress_path, repo=RepoContext.for_root(git_repo),
+    )
+
+
+def test_merge_base_missing_progress_keeps_main_created_file_behavior(git_repo):
+    """分叉后主干新建 progress.md 的场景，行为不变（仍可自动消解）。"""
+    progress_path = f"{ACTIVE}/progress.md"
+    branch = "f06_branch"
+    todo_text = _git(git_repo, "show", f"HEAD:{progress_path}").stdout
+
+    _git(git_repo, "rm", progress_path)
+    _git(git_repo, "commit", "-m", "base: remove progress")
+    base_sha = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
+    _git(git_repo, "branch", branch, base_sha)
+
+    (git_repo / progress_path).write_text(todo_text, encoding="utf-8")
+    _commit_progress(git_repo, progress_path, "main: create todo progress")
+
+    _git(git_repo, "checkout", branch)
+    _write_done_progress(git_repo, progress_path, todo_text)
+    _commit_progress(git_repo, progress_path, "branch: create done progress")
+    _git(git_repo, "checkout", "main")
+
+    assert _git(git_repo, "merge-base", "HEAD", branch).stdout.strip() == base_sha
+    assert integration._is_pure_todo_to_done_member_conflict(
+        branch, ["t0001_alpha"], progress_path, repo=RepoContext.for_root(git_repo),
+    )

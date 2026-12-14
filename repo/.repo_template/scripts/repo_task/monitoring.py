@@ -20,7 +20,16 @@ from .documents import (
     parse_front_matter_text,
     validate_draft_task_documents,
 )
-from .git_ops import _git, _git_bytes, default_branch, has_unmerged_commits, is_ancestor, worktree_paths
+from .git_ops import (
+    _git,
+    _git_bytes,
+    batch_cat_file,
+    default_branch,
+    has_unmerged_commits,
+    is_ancestor,
+    resolve_local_branch,
+    worktree_paths,
+)
 from .store import _task_branch_names, git_text_at_ref, load_task_at_ref, task_record
 
 
@@ -289,28 +298,66 @@ def git_tree_entries(
     return entries
 
 
+def _batch_hash_regular_files(root: Path, paths: list[str]) -> dict[str, str]:
+    """批量调用 git hash-object 计算普通文件 blob OID（保留 .gitattributes 过滤语义）。"""
+    if not paths:
+        return {}
+    result: dict[str, str] = {}
+    idx = 0
+    total = len(paths)
+    while idx < total:
+        chunk: list[str] = []
+        chars = 0
+        while idx < total and len(chunk) < 200:
+            item = paths[idx]
+            if chunk and chars + len(item) + 1 > 16000:
+                break
+            chunk.append(item)
+            chars += len(item) + 1
+            idx += 1
+        out = _required_git_bytes(["hash-object", "--", *chunk], root)
+        oids = [line.decode("ascii").strip() for line in out.splitlines() if line.strip()]
+        if len(oids) != len(chunk):
+            raise ctx.TaskDataError(
+                f"git hash-object 输出条目数异常：期望 {len(chunk)}，实际 {len(oids)}"
+            )
+        for path, oid in zip(chunk, oids):
+            result[path] = oid
+    return result
+
+
 def git_worktree_entries(
     root: Path, *, repo: ctx.RepoContext | None = None,
 ) -> dict[str, tuple[str, str]]:
     """读取 worktree 当前真实物理/暂存文件的完整 entries：path -> (mode, oid)。
     未经过 review scope 过滤，反映交付候选真实内容。
     """
-    algorithm = _required_git_bytes(["rev-parse", "--show-object-format"], root).decode().strip()
     cached_out = _required_git_bytes(["ls-files", "--stage", "-z"], root)
     entries: dict[str, tuple[str, str]] = {}
+    unmerged: set[str] = set()
+    gitlinks: set[str] = set()
     for item in cached_out.split(b"\0"):
         if not item:
             continue
         meta, raw_p = item.split(b"\t", 1)
-        mode, oid, _stage = meta.decode("ascii").split()
-        entries[os.fsdecode(raw_p)] = (mode, oid)
+        mode, oid, stage = meta.decode("ascii").split()
+        rel = os.fsdecode(raw_p)
+        entries[rel] = (mode, oid)
+        if stage != "0":
+            unmerged.add(rel)
+        if mode == "160000":
+            gitlinks.add(rel)
 
-    modified_out = _required_git_bytes(["ls-files", "-m", "-d", "-z"], root)
-    modified_paths = [os.fsdecode(p) for p in modified_out.split(b"\0") if p]
-    others_out = _required_git_bytes(["ls-files", "--others", "--exclude-standard", "-z"], root)
-    untracked_paths = [os.fsdecode(p) for p in others_out.split(b"\0") if p]
+    dirty_out = _required_git_bytes(
+        ["ls-files", "-m", "-d", "-o", "--exclude-standard", "-z"], root
+    )
+    dirty_paths = {os.fsdecode(p) for p in dirty_out.split(b"\0") if p}
+    rehash_all = any(Path(p).name == ".gitattributes" for p in dirty_paths)
+    to_inspect = (set(entries) | dirty_paths) if rehash_all else (dirty_paths | unmerged | gitlinks)
 
-    for p in set(modified_paths) | set(untracked_paths):
+    algorithm: str | None = None
+    to_hash: list[tuple[str, str]] = []
+    for p in sorted(to_inspect):
         source = root / p
         try:
             st = source.lstat()
@@ -319,13 +366,14 @@ def git_worktree_entries(
             entries.pop(p, None)
             continue
         if stat.S_ISLNK(mode):
+            if algorithm is None:
+                algorithm = _required_git_bytes(["rev-parse", "--show-object-format"], root).decode().strip()
             content = os.fsencode(os.readlink(source))
             blob = f"blob {len(content)}\0".encode() + content
             entries[p] = ("120000", hashlib.new(algorithm, blob).hexdigest())
         elif stat.S_ISREG(mode):
             git_mode = "100755" if mode & 0o111 else "100644"
-            oid = _required_git_bytes(["hash-object", f"--path={p}", "--", p], root).decode("ascii").strip()
-            entries[p] = (git_mode, oid)
+            to_hash.append((p, git_mode))
         elif stat.S_ISDIR(mode):
             git_mode = "160000"
             try:
@@ -337,6 +385,11 @@ def git_worktree_entries(
             entries[p] = (git_mode, oid)
         else:
             raise ctx.TaskDataError(f"不支持的文件类型：{p}")
+
+    if to_hash:
+        hashed = _batch_hash_regular_files(root, [p for p, _ in to_hash])
+        for p, git_mode in to_hash:
+            entries[p] = (git_mode, hashed[p])
     return entries
 
 
@@ -457,16 +510,31 @@ SCOPE_FINGERPRINT_EXCLUDES = (
 )
 
 
+_SCOPE_EXCLUDED_PREFIXES = tuple(
+    item.removeprefix(":(exclude)") for item in SCOPE_FINGERPRINT_EXCLUDES
+)
+
+
 def _review_scope_path(path: str, task_name: str) -> str | None:
     # 当前 task 目录在执行分支内始终位于 docs/tasks/（原位保留；integrate 的 merge
     # commit 只把状态更新为 done/dropped/integrated，不做物理归档）：过程文件排除，spec/附件保留。
     prefix = f"docs/tasks/{task_name}/"
     if path.startswith(prefix):
         return None if path[len(prefix):] in REVIEW_PROCESS_FILES else path
-    excluded = [item.removeprefix(":(exclude)") for item in SCOPE_FINGERPRINT_EXCLUDES]
-    if any(path == item or path.startswith(item + "/") for item in excluded):
+    if any(path == item or path.startswith(item + "/") for item in _SCOPE_EXCLUDED_PREFIXES):
         return None
     return path
+
+
+def _filter_review_entries(
+    entries: Mapping[str, tuple[str, str]], task_name: str
+) -> dict[str, tuple[str, str]]:
+    filtered: dict[str, tuple[str, str]] = {}
+    for raw_path, value in entries.items():
+        scoped = _review_scope_path(raw_path, task_name)
+        if scoped is not None:
+            filtered[scoped] = value
+    return filtered
 
 
 def _review_tree(root: Path, ref: str, task_name: str) -> dict[str, tuple[str, str]]:
@@ -487,12 +555,26 @@ _REVIEW_MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB 单文件上限（Issue #50）
 
 
 def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
-    cached_data = _required_git_bytes(["ls-files", "--cached", "-z"], root)
-    others_data = _required_git_bytes(["ls-files", "--others", "--exclude-standard", "-z"], root)
-    algorithm = _required_git_bytes(["rev-parse", "--show-object-format"], root).decode().strip()
+    cached_out = _required_git_bytes(["ls-files", "--stage", "-z"], root)
+    cached_entries: dict[str, tuple[str, str]] = {}
+    unmerged: set[str] = set()
+    for item in cached_out.split(b"\0"):
+        if not item:
+            continue
+        meta, raw_p = item.split(b"\t", 1)
+        mode, oid, stage = meta.decode("ascii").split()
+        rel = os.fsdecode(raw_p)
+        cached_entries[rel] = (mode, oid)
+        if stage != "0":
+            unmerged.add(rel)
 
-    cached = {os.fsdecode(raw) for raw in cached_data.split(b"\0") if raw}
-    others = {os.fsdecode(raw) for raw in others_data.split(b"\0") if raw}
+    dirty_out = _required_git_bytes(
+        ["ls-files", "-m", "-d", "-o", "--exclude-standard", "-z"], root
+    )
+    dirty_and_others = {os.fsdecode(raw) for raw in dirty_out.split(b"\0") if raw}
+    others = dirty_and_others - set(cached_entries)
+    dirty_tracked = (dirty_and_others & set(cached_entries)) | unmerged
+    rehash_all = any(Path(p).name == ".gitattributes" for p in dirty_and_others)
 
     untracked_symlinks = [p for p in others if (root / p).is_symlink()]
     if untracked_symlinks:
@@ -508,30 +590,52 @@ def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
                 f"或在主仓 .worktreeinclude 中声明；若为代码交付物，请执行 git add 暂存该软链。"
             )
 
-    tree = {}
-    for physical in sorted(cached | others):
+    algorithm: str | None = None
+    tree: dict[str, tuple[str, str]] = {}
+    to_hash: list[tuple[str, str, str]] = []
+    for physical in sorted(set(cached_entries) | others):
         path = _review_scope_path(physical, task_name)
         if path is None:
             continue
         source = root / physical
         try:
-            mode = source.lstat().st_mode
+            st = source.lstat()
+            mode = st.st_mode
         except FileNotFoundError:
             continue  # tracked deletion
         if stat.S_ISLNK(mode):
-            content, git_mode = os.fsencode(os.readlink(source)), "120000"
-            blob = f"blob {len(content)}\0".encode() + content
-            tree[path] = (git_mode, hashlib.new(algorithm, blob).hexdigest())
+            cached_item = cached_entries.get(physical)
+            if (
+                not rehash_all
+                and cached_item is not None
+                and cached_item[0] == "120000"
+                and physical not in dirty_tracked
+            ):
+                tree[path] = cached_item
+            else:
+                if algorithm is None:
+                    algorithm = _required_git_bytes(["rev-parse", "--show-object-format"], root).decode().strip()
+                content = os.fsencode(os.readlink(source))
+                blob = f"blob {len(content)}\0".encode() + content
+                tree[path] = ("120000", hashlib.new(algorithm, blob).hexdigest())
         elif stat.S_ISREG(mode):
             git_mode = "100755" if mode & 0o111 else "100644"
-            size = source.stat().st_size
+            size = st.st_size
             if size > _REVIEW_MAX_FILE_SIZE:
                 raise ctx.TaskDataError(
                     f"review scope 文件过大（{physical} 达到 {size // (1024 * 1024)}MB，上限 50MB）；"
                     "请将其放入 .gitignore 或划入排除目录"
                 )
-            oid = _required_git_bytes(["hash-object", f"--path={physical}", "--", physical], root).decode("ascii").strip()
-            tree[path] = (git_mode, oid)
+            cached_item = cached_entries.get(physical)
+            if (
+                not rehash_all
+                and cached_item is not None
+                and cached_item[0] in ("100644", "100755")
+                and physical not in dirty_tracked
+            ):
+                tree[path] = (git_mode, cached_item[1])
+            else:
+                to_hash.append((path, physical, git_mode))
         elif stat.S_ISDIR(mode):
             # Gitlinks are opaque dependencies. Bind their checked-out commit.
             git_mode = "160000"
@@ -539,6 +643,11 @@ def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
             tree[path] = (git_mode, oid)
         else:
             raise ctx.TaskDataError(f"review scope 不支持文件类型：{physical}")
+
+    if to_hash:
+        hashed = _batch_hash_regular_files(root, [physical for _, physical, _ in to_hash])
+        for path, physical, git_mode in to_hash:
+            tree[path] = (git_mode, hashed[physical])
     return tree
 
 
@@ -564,6 +673,9 @@ def _extract_verification_claims(note_body: str) -> tuple[str, str]:
 def review_scope_fingerprint(
     diff_anchor: str, rel_task_dir: str, *, repo_root: Path | None = None,
     ref: str | None = None, repo: ctx.RepoContext | None = None,
+    before_entries: Mapping[str, tuple[str, str]] | None = None,
+    after_entries: Mapping[str, tuple[str, str]] | None = None,
+    progress_text: str | None = None,
 ) -> str:
     """Hash the delivered content delta, independent of staging/commit.
 
@@ -580,8 +692,15 @@ def review_scope_fingerprint(
     ).resolve()
     task_name = Path(rel_task_dir).name
     try:
-        before = _review_tree(root, diff_anchor, task_name)
-        after = _review_tree(root, ref, task_name) if ref else _review_worktree(root, task_name)
+        before = (
+            _filter_review_entries(before_entries, task_name)
+            if before_entries is not None
+            else _review_tree(root, diff_anchor, task_name)
+        )
+        if after_entries is not None:
+            after = _filter_review_entries(after_entries, task_name)
+        else:
+            after = _review_tree(root, ref, task_name) if ref else _review_worktree(root, task_name)
         def _scope_blob_reader(path: str, _oid: str) -> str:
             if ref:
                 return git_text_at_ref(ref, path, root=root, repo=repo)
@@ -597,13 +716,14 @@ def review_scope_fingerprint(
         recorded_anchor = ""
         tests_claim = ""
         blackbox_claim = ""
-        text = None
-        if ref:
-            result = _git(["show", f"{ref}:{task_path}"], root=root)
-            if result.returncode == 0:
-                text = result.stdout
-        elif (root / task_path).exists():
-            text = (root / task_path).read_text(encoding="utf-8")
+        text = progress_text
+        if text is None:
+            if ref:
+                result = _git(["show", f"{ref}:{task_path}"], root=root)
+                if result.returncode == 0:
+                    text = result.stdout
+            elif (root / task_path).exists():
+                text = (root / task_path).read_text(encoding="utf-8")
         if text is not None:
             from .specs import parse_spec_slug_list
 
@@ -960,6 +1080,57 @@ def build_direct_handoff(
     return handoff
 
 
+def _collect_task_progress_oids(
+    entries: Mapping[str, tuple[str, str]], template_name: str
+) -> list[tuple[str, str, str | None]]:
+    """从完整 tree entries 中定位全部 docs/tasks/<dir>/progress.md 的 (dir_rel, progress_rel, oid)。"""
+    discovered: set[str] = set()
+    for path in entries:
+        if path.startswith("docs/tasks/"):
+            rest = path[len("docs/tasks/"):]
+            if "/" in rest:
+                name = rest.split("/", 1)[0]
+                if name != template_name:
+                    discovered.add(name)
+    needed: list[tuple[str, str, str | None]] = []
+    for name in sorted(discovered):
+        directory = f"docs/tasks/{name}"
+        progress_path = f"{directory}/{ctx.PROGRESS_FILE}"
+        entry = entries.get(progress_path)
+        oid = entry[1] if (entry is not None and entry[0] != "160000") else None
+        needed.append((directory, progress_path, oid))
+    return needed
+
+
+def _parse_tasks_from_blobs(
+    needed_notes: list[tuple[str, str, str | None]],
+    blob_map: Mapping[str, bytes | None],
+    *,
+    display_ref: str,
+) -> tuple[dict[str, dict], dict[str, tuple[dict, str]]]:
+    """用已批量读取的 blob_map 解析并校验全部 task，保持与 load_task_at_ref 完全一致的校验语义。"""
+    from .store import _validate_task_records
+
+    documents: list[tuple[dict, dict, str]] = []
+    for directory, progress_path, oid in needed_notes:
+        source = f"{display_ref}:{progress_path}"
+        raw_content = blob_map.get(oid) if oid is not None else None
+        if raw_content is None:
+            raise ctx.TaskDataError(f"{display_ref}:{directory}: 缺 {ctx.PROGRESS_FILE}")
+        try:
+            text = raw_content.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ctx.TaskDataError(f"{source}: 不是有效的 UTF-8 文档") from error
+        fm, body = parse_front_matter_text(text, source=source)
+        record = task_record(fm, directory=directory, source=source)
+        documents.append((record, fm, body))
+    tasks = _validate_task_records([task for task, _, _ in documents])
+    return (
+        {task["tid"]: task for task in tasks},
+        {task["tid"]: (fm, body) for task, fm, body in documents},
+    )
+
+
 def verify_integrate_ready(
     tid: str,
     attempt: int,
@@ -991,34 +1162,87 @@ def verify_integrate_ready(
         return "contract", "branch", f"存在多个分支：{', '.join(branches)}"
     branch = branches[0]
     try:
-        task, fm, _ = load_task_at_ref(tid, branch, repo=repo)
+        _, tip = resolve_local_branch(branch, repo=repo)
+    except ctx.TaskDataError:
+        return "contract", "branch", f"分支 {branch!r} tip 无法解析 commit"
+    try:
+        after_entries = git_tree_entries(tip, repo=repo)
     except ctx.TaskDataError as error:
         return "incomplete", "incomplete", str(error)
+
+    template_name = repo.template_dir.name
+    needed_notes = _collect_task_progress_oids(after_entries, template_name)
+    oid_list: list[str] = [oid for _, _, oid in needed_notes if oid is not None]
+
+    schema_rel = ".repo_template/entity_schema.json"
+    schema_entry = after_entries.get(schema_rel)
+    if schema_entry is not None and schema_entry[0] != "160000":
+        oid_list.append(schema_entry[1])
+
+    # 预收集目标 task 目录下所有需要的文件 OID，单次 batch_cat_file 一次性取齐。
+    target_dir_prefix = f"docs/tasks/{tid}_"
+    review_files = (ctx.PROGRESS_FILE, "task.md", "review_code.md", "review_test.md", "review_general.md")
+    extra_names = ("handoff.json",) + review_files
+    for path, (mode, oid) in after_entries.items():
+        if path.startswith(target_dir_prefix) and mode != "160000":
+            tail = path[len(target_dir_prefix):]
+            if "/" in tail and tail.split("/", 1)[1] in extra_names:
+                oid_list.append(oid)
+
     try:
-        from _id_scan import IdScanError, branch_uses_current_schema, validate_snapshot_ids
-        if not branch_uses_current_schema(repo.root, branch):
+        blob_map = batch_cat_file(oid_list, repo=repo) if oid_list else {}
+        task_by_tid, doc_by_tid = _parse_tasks_from_blobs(
+            needed_notes, blob_map, display_ref=branch
+        )
+        task = task_by_tid.get(tid)
+        if task is None:
+            raise ctx.TaskNotFoundError(f"{branch}: 找不到 {tid}")
+        fm, _ = doc_by_tid[tid]
+    except ctx.TaskDataError as error:
+        return "incomplete", "incomplete", str(error)
+
+    try:
+        from _id_scan import IdScanError, schema_text_is_current, validate_snapshot_ids
+        if schema_entry is None or schema_entry[0] == "160000":
             return "contract", "provenance", "执行分支未完成当前实体 schema 切换，禁止合入"
-        validate_snapshot_ids(repo.root, branch)
+        raw_schema = blob_map.get(schema_entry[1])
+        if raw_schema is None or not schema_text_is_current(
+            raw_schema.decode("utf-8", errors="replace"), source=f"{branch}:{schema_rel}"
+        ):
+            return "contract", "provenance", "执行分支未完成当前实体 schema 切换，禁止合入"
+        validate_snapshot_ids(repo.root, branch, tree_entries=after_entries)
     except IdScanError as error:
         return "contract", "provenance", str(error)
+
     status = fm.get("status")
     if status not in ctx.TERMINAL_STATUSES:
         return "incomplete", "incomplete", f"分支 {branch!r} tip status={status!r} 非终态"
+
+    def _read_after_blob(rel_path: str) -> str | None:
+        entry = after_entries.get(rel_path)
+        if entry is None or entry[0] == "160000":
+            return None
+        raw = blob_map.get(entry[1])
+        if raw is None:
+            return None
+        return raw.decode("utf-8", errors="replace")
+
     handoff_path = f"{task['dir']}/handoff.json"
-    try:
-        handoff = json.loads(git_text_at_ref(branch, handoff_path, repo=repo))
-    except ctx.TaskDataError:
+    handoff_text = _read_after_blob(handoff_path)
+    if handoff_text is None:
         return "contract", "handoff", f"分支 {branch!r} tip 缺 {handoff_path}"
+    try:
+        handoff = json.loads(handoff_text)
     except json.JSONDecodeError:
         return "contract", "handoff", f"分支 {branch!r} tip {handoff_path} 无法解析"
     try:
         validate_handoff(handoff, source=handoff_path)
     except ctx.TaskDataError as error:
         return "contract", "handoff", str(error)
+
     spec_path = f"{task['dir']}/task.md"
-    try:
-        spec_text = git_text_at_ref(branch, spec_path, repo=repo)
-    except ctx.TaskDataError:
+    spec_text = _read_after_blob(spec_path)
+    if spec_text is None:
         return "contract", "spec", f"分支 {branch!r} tip 缺 {spec_path}"
     ac_statuses = extract_ac_statuses(spec_text)
     if not ac_statuses:
@@ -1026,6 +1250,7 @@ def verify_integrate_ready(
     uncompleted = [ac_id for ac_id, checked in ac_statuses if not checked]
     if uncompleted:
         return "contract", "spec", f"{spec_path} 存在未完成 AC（未打勾）：{', '.join(uncompleted)}"
+
     expected_values = {
         "tid": tid,
         "attempt": attempt,
@@ -1037,14 +1262,28 @@ def verify_integrate_ready(
     for key, expected in expected_values.items():
         if handoff.get(key) != expected:
             return "contract", "handoff", f"{handoff_path} {key}={handoff.get(key)!r} 与当前 {expected!r} 不符"
-    tip_result = _git(["rev-parse", f"refs/heads/{branch}^{{commit}}"], repo=repo)
-    base_result = _git(["rev-parse", f"{handoff['base_sha']}^{{commit}}"], repo=repo)
-    if tip_result.returncode != 0:
-        return "contract", "branch", f"分支 {branch!r} tip 无法解析 commit"
-    if base_result.returncode != 0:
-        return "contract", "handoff", f"{handoff_path} base_sha 无法解析 commit"
-    base = base_result.stdout.strip()
-    tip = tip_result.stdout.strip()
+
+    # 先读取 tip 的 parents：绝大多数正常分支满足 parents == [handoff["base_sha"]]，
+    # 一次 rev-parse 即可同时确认 base 有效且为唯一实现 commit 的父提交。
+    parents_res = _git(["rev-parse", f"{tip}^@"], repo=repo)
+    tip_parents = (
+        [line.strip() for line in parents_res.stdout.splitlines() if line.strip()]
+        if parents_res.returncode == 0
+        else None
+    )
+    direct_parent_match = (
+        tip_parents is not None
+        and len(tip_parents) == 1
+        and tip_parents[0] == handoff["base_sha"]
+    )
+    if direct_parent_match:
+        base = tip_parents[0]
+    else:
+        base_result = _git(["rev-parse", f"{handoff['base_sha']}^{{commit}}"], repo=repo)
+        if base_result.returncode != 0:
+            return "contract", "handoff", f"{handoff_path} base_sha 无法解析 commit"
+        base = base_result.stdout.strip()
+
     diff_anchor = fm.get("diff_anchor")
     if not isinstance(diff_anchor, str) or not diff_anchor:
         return "contract", "provenance", f"分支 {branch!r} task diff_anchor 缺失或非法"
@@ -1056,14 +1295,32 @@ def verify_integrate_ready(
             f"{handoff_path} spec_source_sha={handoff.get('spec_source_sha')!r} "
             f"与 task spec_source_sha={spec_source_sha!r} 不一致"
         )
-    source_result = _git(["rev-parse", f"{spec_source_sha}^{{commit}}"], repo=repo)
-    if source_result.returncode != 0:
-        return "contract", "provenance", f"{handoff_path} spec_source_sha 无法解析 commit"
-    source_sha = source_result.stdout.strip()
-    try:
-        _, source_fm, _ = load_task_at_ref(tid, source_sha, repo=repo)
-    except ctx.TaskDataError as error:
-        return "contract", "provenance", f"spec_source_sha {source_sha[:12]} 处 task 无法读取或损坏：{error}"
+
+    shape = "执行分支必须恰好一个实现 commit"
+    before_entries: dict[str, tuple[str, str]] | None = None
+    if spec_source_sha == base:
+        source_sha = base
+        try:
+            before_entries = git_tree_entries(base, repo=repo)
+            base_notes = _collect_task_progress_oids(before_entries, template_name)
+            base_oids = [oid for _, _, oid in base_notes if oid is not None]
+            base_blobs = batch_cat_file(base_oids, repo=repo) if base_oids else {}
+            _, base_docs = _parse_tasks_from_blobs(base_notes, base_blobs, display_ref=source_sha)
+            if tid not in base_docs:
+                raise ctx.TaskNotFoundError(f"{source_sha}: 找不到 {tid}")
+            source_fm, _ = base_docs[tid]
+        except ctx.TaskDataError as error:
+            return "contract", "provenance", f"spec_source_sha {source_sha[:12]} 处 task 无法读取或损坏：{error}"
+    else:
+        source_result = _git(["rev-parse", f"{spec_source_sha}^{{commit}}"], repo=repo)
+        if source_result.returncode != 0:
+            return "contract", "provenance", f"{handoff_path} spec_source_sha 无法解析 commit"
+        source_sha = source_result.stdout.strip()
+        try:
+            _, source_fm, _ = load_task_at_ref(tid, source_sha, repo=repo)
+        except ctx.TaskDataError as error:
+            return "contract", "provenance", f"spec_source_sha {source_sha[:12]} 处 task 无法读取或损坏：{error}"
+
     if source_fm.get("status") != "todo":
         return "contract", "provenance", (
             f"spec_source_sha {source_sha[:12]} 处 task status={source_fm.get('status')!r} 非 todo"
@@ -1079,16 +1336,20 @@ def verify_integrate_ready(
             f"分支 {branch!r} review_level 被降级：{base_level} -> {tip_level}；"
             "review_level 只能保持不变或 single -> full"
         )
-    shape = "执行分支必须恰好一个实现 commit"
+
+    if direct_parent_match:
+        impl_sha, effective_base = tip, base
+    else:
+        try:
+            impl_sha, effective_base = resolve_implementation_commit(tip, base, repo=repo)
+        except ctx.TaskDataError as error:
+            return "contract", "provenance", (
+                f"{handoff_path} base_sha={handoff['base_sha']!r} 与分支 {branch!r} tip 不符：{error}；{shape}"
+            )
+
     try:
-        impl_sha, effective_base = resolve_implementation_commit(tip, base, repo=repo)
-    except ctx.TaskDataError as error:
-        return "contract", "provenance", (
-            f"{handoff_path} base_sha={handoff['base_sha']!r} 与分支 {branch!r} tip 不符：{error}；{shape}"
-        )
-    try:
-        before_entries = git_tree_entries(effective_base, repo=repo)
-        after_entries = git_tree_entries(impl_sha, repo=repo)
+        if before_entries is None or effective_base != base:
+            before_entries = git_tree_entries(effective_base, repo=repo)
         validate_task_core_asset_changes(
             before_entries,
             after_entries,
@@ -1102,8 +1363,22 @@ def verify_integrate_ready(
             f"{handoff_path} base_sha={handoff['base_sha']!r}、task diff_anchor="
             f"{diff_anchor!r} 与记录 base_sha {base!r} 不一致；{shape}"
         )
+
+    review_texts: dict[str, str] = {}
+    for name in review_files:
+        text = _read_after_blob(f"{task['dir']}/{name}")
+        if text is not None:
+            review_texts[name] = text
     try:
-        scope = review_scope_fingerprint(effective_base, task["dir"], ref=tip, repo=repo)
+        scope = review_scope_fingerprint(
+            effective_base,
+            task["dir"],
+            ref=tip,
+            repo=repo,
+            before_entries=before_entries,
+            after_entries=after_entries,
+            progress_text=review_texts.get(ctx.PROGRESS_FILE),
+        )
     except ctx.TaskDataError as error:
         return "contract", "provenance", (
             f"无法计算分支 {branch!r} tip 的 review scope：{error}；{shape}"
@@ -1133,12 +1408,11 @@ def verify_integrate_ready(
         try:
             with tempfile.TemporaryDirectory(prefix="repo-task-review-") as tmp:
                 target = Path(tmp)
-                for name in (ctx.PROGRESS_FILE, "task.md", "review_code.md", "review_test.md", "review_general.md"):
-                    try:
-                        text = git_text_at_ref(branch, f"{task['dir']}/{name}", repo=repo)
-                    except ctx.TaskDataError:
+                for name in review_files:
+                    text = review_texts.get(name)
+                    if text is None:
                         if name in (ctx.PROGRESS_FILE, "task.md"):
-                            raise
+                            raise ctx.TaskDataError(f"{branch}:{task['dir']}/{name} 不存在或无法读取")
                         continue
                     (target / name).write_text(text, encoding="utf-8")
                 result = evaluate_review(target, fm, scope)
@@ -1151,18 +1425,21 @@ def verify_integrate_ready(
                         blob_reader=lambda path, _oid: git_text_at_ref(impl_sha, path, repo=repo),
                     )
                     allowed_draft_tids = {name.split("_", 1)[0] for name in allowed_drafts}
-                    base_tasks = {t["tid"]: t for t in scan_tasks_at_ref(effective_base, repo=repo)}
-                    primary_tasks = {
-                        t["tid"]: t
-                        for t in scan_tasks(repo=ctx.RepoContext.for_root(repo.primary_root))
-                    }
-                    validated_legacy = validate_legacy_disposition_refs(
-                        tid,
-                        legacy_refs,
-                        allowed_new_draft_tids=allowed_draft_tids,
-                        existing_tasks={**base_tasks, **primary_tasks},
-                        allow_existing_done=True,
-                    )
+                    if legacy_refs:
+                        base_tasks = {t["tid"]: t for t in scan_tasks_at_ref(effective_base, repo=repo)}
+                        primary_tasks = {
+                            t["tid"]: t
+                            for t in scan_tasks(repo=repo.primary_context)
+                        }
+                        validated_legacy = validate_legacy_disposition_refs(
+                            tid,
+                            legacy_refs,
+                            allowed_new_draft_tids=allowed_draft_tids,
+                            existing_tasks={**base_tasks, **primary_tasks},
+                            allow_existing_done=True,
+                        )
+                    else:
+                        validated_legacy = []
                     expected_follow_ups = sorted(
                         allowed_draft_tids | set(validated_legacy),
                         key=lambda item: int(item[1:]),

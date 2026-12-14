@@ -12,7 +12,7 @@ from repo_task.context import RepoContext
 from repo_task.documents import parse_front_matter
 from repo_task.ledger import ledger_read
 from review_support import pass_report
-from task_flow_support import finish_cli, git_in, prepare_finish
+from task_flow_support import finish_cli, git_in, prepare_finish, run_task_cli
 
 
 @pytest.fixture
@@ -21,15 +21,7 @@ def git_repo(tmp_path: Path, workflow_three_tasks_seed: Path, monkeypatch) -> Pa
 
 
 def _task_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(cwd / ".repo_template/scripts/task.py"), *args],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=120,
-    )
+    return run_task_cli(cwd, *args)
 
 
 def _configure_full_gate(repo: Path, cmd_text: str) -> None:

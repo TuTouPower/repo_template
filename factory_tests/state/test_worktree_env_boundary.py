@@ -25,7 +25,7 @@ from test_dispatch_integration import git_repo, _git, _task_cli, _worktree
 from repo_task import context as ctx
 from repo_task import monitoring, worktrees
 from repo_task.documents import parse_front_matter
-from task_flow_support import finish_cli, prepare_finish
+from task_flow_support import finish_cli, prepare_finish, run_task_cli
 
 OWNER = "session_c91"
 
@@ -42,15 +42,7 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def _task_cli(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    cmd = [sys.executable, str(repo / ".repo_template/scripts/task.py"), *args]
-    return subprocess.run(
-        cmd,
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    return run_task_cli(repo, *args)
 
 
 def _worktree(repo: Path, tid: str = "t0001") -> Path:

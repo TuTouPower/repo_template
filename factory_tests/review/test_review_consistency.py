@@ -1,5 +1,7 @@
 """2026-11-09 合并审阅回归：入口一致性、迁移模型与事务恢复。"""
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from factory_paths import FACTORY_ROOT
@@ -9,9 +11,11 @@ import pytest
 from git_repo_support import get_controlled_git_env, git_run
 from git_repo_support import entity_schema_text
 from git_repo_support import state_file
-from repo_task import commit_txn, statusline
+from repo_task import commit_txn, review_status as crs, statusline
 from repo_task.context import RepoContext, TaskDataError
 from repo_task.monitoring import git_tree_entries, git_worktree_entries, review_scope_fingerprint, validate_task_core_asset_changes
+from review_support import ac_review_section
+from task_flow_support import run_task_cli
 
 
 SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
@@ -176,3 +180,83 @@ def test_dependency_git_failure_preserves_cause(consumer, monkeypatch):
     monkeypatch.setattr(integration, "_git", fail_log)
     with pytest.raises(TaskDataError, match="object database unavailable"):
         integration._dependency_implementations("t0001", repo=RepoContext.for_root(consumer))
+
+
+# --- Issue #82 / A12：task.py review-status 真实指纹接线与单入口 ---
+
+_REVIEW_STATUS_SPEC = "# task\n\n## 契约区\n\n### 验收标准\n\n- [x] AC-0001：甲\n"
+
+
+def test_main_real_fingerprint_pass_then_stale(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_run(repo, "init", "-b", "main")
+    git_run(repo, "config", "user.email", "t@t")
+    git_run(repo, "config", "user.name", "t")
+    task_dir = repo / "docs/tasks/t0001_alpha"
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.md").write_text(_REVIEW_STATUS_SPEC, encoding="utf-8")
+    git_run(repo, "add", "-A")
+    git_run(repo, "commit", "-m", "base")
+    anchor = git_run(repo, "rev-parse", "HEAD").stdout.strip()
+    (task_dir / "progress.md").write_text(
+        "---\ntid: t0001\nreview_level: single\ndiff_anchor: "
+        + anchor + "\n---\n## Review 处置\n",
+        encoding="utf-8",
+    )
+    repo_ctx = RepoContext.for_root(repo)
+    scope = crs.current_scope_fingerprint(task_dir, anchor, repo=repo_ctx)
+    assert scope
+    (task_dir / "review_general.md").write_text(
+        f"verdict: PASS\n\nreviewed_scope: {scope}\n\n{ac_review_section(_REVIEW_STATUS_SPEC)}",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", ["task.py", "--task-dir", str(task_dir)])
+    crs.main()
+    out = capsys.readouterr().out
+    assert "overall=PASS" in out
+    assert "review_scope=ok" in out
+    assert "ac_review=ok" in out
+
+    (task_dir / "task.md").write_text(_REVIEW_STATUS_SPEC + "\n# changed\n", encoding="utf-8")
+    crs.main()
+    out = capsys.readouterr().out
+    assert "overall=INCOMPLETE" in out
+    assert "review_scope=stale" in out
+
+
+def test_task_cli_review_status_is_single_entry_without_legacy_param(git_repo):
+    """A12：review 状态门禁只经 task.py review-status 暴露，旧脚本与 --max-review-round 清零。"""
+    assert not (SCRIPTS / "check_review_status.py").exists()
+
+    help_result = subprocess.run(
+        [sys.executable, str(SCRIPTS / "task.py"), "review-status", "--help"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert "--task-dir" in help_result.stdout
+    assert "--max-review-round" not in help_result.stdout
+
+    task_dir = git_repo / "docs/tasks/t0001_alpha"
+    (task_dir / "task.md").write_text(_REVIEW_STATUS_SPEC, encoding="utf-8")
+    git_run(git_repo, "add", "-A")
+    git_run(git_repo, "commit", "-m", "base")
+    anchor = git_run(git_repo, "rev-parse", "HEAD").stdout.strip()
+    (task_dir / "progress.md").write_text(
+        "---\ntid: t0001\nreview_level: single\nreview_limit: 8\nverify_limit: 7\n"
+        "diff_anchor: " + anchor + "\n---\n## Review 处置\n",
+        encoding="utf-8",
+    )
+    scope = crs.monitoring_scope_fingerprint(
+        anchor, "docs/tasks/t0001_alpha", repo_root=git_repo
+    )
+    (task_dir / "review_general.md").write_text(
+        f"verdict: PASS\n\nreviewed_scope: {scope}\n\n{ac_review_section(_REVIEW_STATUS_SPEC)}",
+        encoding="utf-8",
+    )
+
+    result = run_task_cli(git_repo, "review-status", "--task-dir", "docs/tasks/t0001_alpha")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "max_review_round=8" in result.stdout
+    assert "max_verify_round=7" in result.stdout
+    assert "overall=PASS" in result.stdout

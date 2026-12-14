@@ -2,6 +2,7 @@
 
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
+import inspect
 from pathlib import Path
 import re
 import subprocess
@@ -444,3 +445,56 @@ def test_allocate_dir_rejects_paths_escaping_target(tmp_path):
             )
     assert not (repo / "docs/escape.txt").exists()
     assert not (repo.parent / "escape.txt").exists()
+
+
+# --- 开发铁律整合回归：唯一实体路径表、统一编号锁与扫描不变量 ---
+
+
+def test_dead_allocation_helpers_removed() -> None:
+    import _id_scan
+
+    for dead in (
+        "scan_occupied_max_id", "_numbers_from_branch",
+        "_numbers_from_index", "_effective_history_dirs",
+    ):
+        assert not hasattr(_id_scan, dead), f"dead helper still present: {dead}"
+    assert "extra_specs" not in inspect.signature(_id_scan.scan_occupied_max_ids).parameters
+    assert list(inspect.signature(_id_scan.scan_max_id).parameters) == ["repo_root", "prefix"]
+
+
+def test_scan_max_id_prefix_lookup_is_equivalent(tmp_path: Path) -> None:
+    root = _init_repo(tmp_path)
+    (root / "docs/findings").mkdir(parents=True, exist_ok=True)
+    (root / "docs/findings/d0001_a.md").write_text(
+        "# d0001 a\n\n- 结论：fact\n- 证据：data\n- 影响：无\n- 现状：有效\n",
+        encoding="utf-8",
+    )
+    _git(root, "add", "-A")
+    _git(root, "commit", "-m", "one finding")
+
+    assert scan_max_id(root, "d") == 1
+    assert scan_max_id(root, "s") == 0
+    assert scan_max_id(root, "t") == 0
+
+
+def test_task_add_uses_unified_id_lock() -> None:
+    from repo_task import lifecycle
+
+    src = inspect.getsource(lifecycle.cmd_add)
+    assert "id_lock" in src, "task.py add must use id_lock (scrubs GIT_* redirects)"
+    assert "git_common_lock" not in src
+
+
+def test_single_entity_description_is_only_path_source() -> None:
+    import _id_scan
+
+    assert hasattr(_id_scan, "ENTITIES"), "missing single entity table"
+    assert not hasattr(_id_scan, "HISTORY_SCAN_DIRS"), "history dirs must come from ENTITIES"
+    for prefix, spec in _id_scan.ENTITIES.items():
+        assert spec.prefix == prefix
+        assert spec.current_dir in spec.history_dirs
+    assert _id_scan.ENTRY_KINDS == tuple(
+        (p, s.current_dir, s.kind) for p, s in _id_scan.ENTITIES.items()
+    )
+    assert "dirs" not in inspect.signature(_id_scan.allocate).parameters
+    assert "dirs" not in inspect.signature(_id_scan.allocate_dir).parameters

@@ -45,7 +45,7 @@ def _add_identity(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--execution-id", help="与 --attempt 同时提供或同时省略")
 
 
-def main():
+def main(argv: list[str] | None = None, *, repo: ctx.RepoContext | None = None):
     parser = argparse.ArgumentParser(
         description=f"task 状态入口（状态权威 = {ctx.PROGRESS_FILE}；执行权威 = exact attempt identity）"
     )
@@ -308,9 +308,9 @@ def main():
     rec_tail.add_argument("-n", type=int, default=20)
     rec_tail.set_defaults(func=cmd_recovery_ledger_tail)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     # 入口构造不可变仓库身份，所有子命令显式接收；不再依赖模块级路径。
-    args.repo = ctx.RepoContext.from_code_location(Path(__file__))
+    args.repo = repo if repo is not None else ctx.RepoContext.from_code_location(Path(__file__))
     try:
         args.func(args)
     except ctx.TaskDataError as error:

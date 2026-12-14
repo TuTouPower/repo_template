@@ -30,10 +30,13 @@ from .documents import (
     write_front_matter,
 )
 from .git_ops import (
+    _HEX_OID_RE,
     _get_head,
     _get_head_short,
     _git,
     _git_bytes,
+    _read_ref_sha,
+    _standard_git_dirs,
     batch_cat_file,
     default_branch,
     has_unmerged_commits,
@@ -54,6 +57,7 @@ from .monitoring import (
     verify_integrate_ready,
 )
 from .store import (
+    CommitSnapshotCache,
     _local_task_branches,
     _resolve_commit_sha,
     _task_branch_names,
@@ -455,7 +459,7 @@ def cmd_start(args):
 
 
 def _resolve_integrate_branch(
-    tid: str, *, repo: ctx.RepoContext,
+    tid: str, *, repo: ctx.RepoContext, cache: CommitSnapshotCache | None = None,
 ) -> tuple[str, str]:
     branches = _task_branch_names(tid, repo=repo)
     if not branches:
@@ -463,7 +467,7 @@ def _resolve_integrate_branch(
     if len(branches) > 1:
         raise ctx.TaskDataError(f"{tid} 存在多个本地 task 分支：{', '.join(branches)}；请先处理")
     branch, sha = resolve_local_branch(branches[0], repo=repo)
-    _, fm, _ = load_task_at_ref(tid, sha, repo=repo)
+    _, fm, _ = load_task_at_ref(tid, sha, repo=repo, cache=cache)
     expected = f"{tid}_{fm.get('slug', '')}"
     if branch != expected:
         raise ctx.TaskDataError(f"分支 {branch!r} 与 {tid} slug 不符（应为 {expected!r}）")
@@ -512,10 +516,11 @@ def _verify_exact_handoff(
 
 def _require_handoff_base_merged(
     tid: str, ref: str, base_ref: str, *, repo: ctx.RepoContext,
+    cache: CommitSnapshotCache | None = None,
 ) -> None:
     """handoff.base_sha 必须是 base_ref 的祖先；否则前驱会被单 task merge 夹带进主干。"""
     try:
-        task, _, _ = load_task_at_ref(tid, ref, repo=repo)
+        task, _, _ = load_task_at_ref(tid, ref, repo=repo, cache=cache)
         handoff = json.loads(git_text_at_ref(ref, f"{task['dir']}/handoff.json", repo=repo))
         base_sha = handoff["base_sha"]
     except (ctx.TaskDataError, ValueError, KeyError, TypeError) as error:
@@ -579,13 +584,21 @@ def _preserve_worktree_e2e_evidence(
 
 
 def _cleanup_worktree(
-    tid: str, attempt: int, execution_id: str, *, repo: ctx.RepoContext,
+    tid: str,
+    attempt: int,
+    execution_id: str,
+    *,
+    repo: ctx.RepoContext,
+    _verified_branch: str | None = None,
 ) -> str:
     """Exact cleanup of one terminal attempt's worktree; returns the result line."""
     try:
         _require_execution_gate(tid, attempt, execution_id, repo=repo)
-        branch, _ = _resolve_integrate_branch(tid, repo=repo)
-        _verify_exact_handoff(tid, attempt, execution_id, repo=repo)
+        if _verified_branch is not None:
+            branch = _verified_branch
+        else:
+            branch, _ = _resolve_integrate_branch(tid, repo=repo)
+            _verify_exact_handoff(tid, attempt, execution_id, repo=repo)
     except ctx.TaskDataError as error:
         sys.exit(str(error))
     rel = repo.worktree_rel(tid)
@@ -620,10 +633,11 @@ def _cleanup_worktree(
 
 
 def _merge_in_progress(*, repo: ctx.RepoContext) -> bool:
-    result = _git(["rev-parse", "--absolute-git-dir"], repo=repo)
-    if result.returncode != 0 or not result.stdout.strip():
-        raise ctx.TaskDataError("无法解析 git 目录，无法判断 merge 状态")
-    return (Path(result.stdout.strip()) / "MERGE_HEAD").exists()
+    try:
+        git_dir = ctx.require_git_private_dir(repo.root)
+    except ctx.TaskDataError as error:
+        raise ctx.TaskDataError("无法解析 git 目录，无法判断 merge 状态") from error
+    return (git_dir / "MERGE_HEAD").exists()
 
 
 def _conflicted_paths(*, repo: ctx.RepoContext) -> list[str]:
@@ -648,15 +662,19 @@ def _ensure_primary_merge_ready(*, repo: ctx.RepoContext) -> None:
 
 def _delete_branches(branches: list[str], *, repo: ctx.RepoContext) -> None:
     base = default_branch(repo=repo)
+    dirs = _standard_git_dirs(repo.root)
+    existing: list[str] = []
     for branch in branches:
-        if _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode != 0:
+        if dirs is not None:
+            if _read_ref_sha(dirs[1], f"refs/heads/{branch}") is None:
+                continue
+        elif _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode != 0:
             continue
         if not is_ancestor(f"refs/heads/{branch}", "HEAD", repo=repo):
             raise ctx.TaskDataError(f"分支 {branch!r} 未完全合入 {base}；保留分支")
+        existing.append(branch)
     # Delete the tail last so an interrupted cleanup can be re-entered by tail tid.
-    for branch in branches:
-        if _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode != 0:
-            continue
+    for branch in existing:
         result = _git(["branch", "-d", "--", branch], repo=repo)
         if result.returncode != 0:
             raise ctx.TaskDataError(f"删除分支 {branch!r} 失败：{result.stderr.strip()}；已保留")
@@ -745,10 +763,12 @@ def _merge_tree_result(
     return tree, {path for path in fields[1:end] if path}
 
 
-def _validate_entry_snapshot(ref: str, *, repo: ctx.RepoContext) -> None:
+def _validate_entry_snapshot(
+    ref: str, *, repo: ctx.RepoContext, tree_entries: dict[str, tuple[str, str]] | None = None,
+) -> None:
     from _id_scan import IdScanError, validate_snapshot_ids
     try:
-        validate_snapshot_ids(repo.root, ref)
+        validate_snapshot_ids(repo.root, ref, tree_entries=tree_entries)
     except IdScanError as error:
         raise ctx.TaskDataError(f"合并条目编号校验失败：{error}") from error
 
@@ -819,7 +839,7 @@ def _validate_claimed_merge_commit(
             main_touched - conflict_paths, resolved_names, tips, merge_entries, repo=repo
         )
         _validate_member_core_from_tips(merge_entries, resolved_names, tips, repo=repo)
-    _validate_entry_snapshot(merge_sha, repo=repo)
+    _validate_entry_snapshot(merge_sha, repo=repo, tree_entries=merge_entries)
     LOGGER.debug(
         "claimed merge validated: merge=%s first=%s second=%s conflicts=%d",
         merge_sha[:12], first_parent[:12], second_parent[:12], len(conflict_paths),
@@ -827,6 +847,14 @@ def _validate_claimed_merge_commit(
 
 
 def _merge_head(*, repo: ctx.RepoContext) -> str:
+    try:
+        merge_head_file = ctx.require_git_private_dir(repo.root) / "MERGE_HEAD"
+        if merge_head_file.is_file():
+            raw = merge_head_file.read_text(encoding="utf-8", errors="strict").splitlines()
+            if raw and _HEX_OID_RE.fullmatch(raw[0].strip()):
+                return raw[0].strip()
+    except (ctx.TaskDataError, OSError, UnicodeError):
+        pass
     result = _git(["rev-parse", "MERGE_HEAD"], repo=repo)
     if result.returncode != 0 or not result.stdout.strip():
         raise ctx.TaskDataError("当前无进行中的 merge")
@@ -834,10 +862,11 @@ def _merge_head(*, repo: ctx.RepoContext) -> str:
 
 
 def _integration_lock_path(repo) -> Path:
-    result = _git(["rev-parse", "--absolute-git-dir"], repo=repo)
-    if result.returncode != 0 or not result.stdout.strip():
-        raise ctx.TaskDataError("无法解析 git 目录")
-    return Path(result.stdout.strip()) / "repo-task" / "integrate.lock"
+    try:
+        git_dir = ctx.require_git_private_dir(repo.root)
+    except ctx.TaskDataError as error:
+        raise ctx.TaskDataError("无法解析 git 目录") from error
+    return git_dir / "repo-task" / "integrate.lock"
 
 
 def _repo_from_decorator(args, kwargs):
@@ -1035,7 +1064,7 @@ def _run_integrate_verify(args) -> None:
                 encoding="utf-8",
                 errors="replace",
                 timeout=INTEGRATE_VERIFY_TIMEOUT,
-                env=validation_environment(repo.root),
+                env=validation_environment(repo.root, common_dir=repo.common_dir),
             )
         except subprocess.TimeoutExpired as error:
             _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
@@ -1268,12 +1297,17 @@ def _member_paths_changed_between(
 def _main_touched_member_paths(
     branch: str, names: list[str], *, repo: ctx.RepoContext,
     main_ref: str = "HEAD",
+    merge_base_sha: str | None = None,
 ) -> list[str]:
     """返回主干 main_ref 相对 merge-base(main_ref, branch) 在成员 task 目录下新增或修改的路径。"""
-    mb = _git(["merge-base", main_ref, branch], repo=repo)
-    if mb.returncode != 0 or not mb.stdout.strip():
-        raise ctx.TaskDataError("无法解析 merge-base，不能判定主干独立改写")
-    return _member_paths_changed_between(mb.stdout.strip(), main_ref, names, repo=repo)
+    if merge_base_sha is None:
+        mb = _git(["merge-base", main_ref, branch], repo=repo)
+        if mb.returncode != 0 or not mb.stdout.strip():
+            raise ctx.TaskDataError("无法解析 merge-base，不能判定主干独立改写")
+        merge_base_sha = mb.stdout.strip()
+    if main_ref == "HEAD" and merge_base_sha == _get_head(repo=repo):
+        return []
+    return _member_paths_changed_between(merge_base_sha, main_ref, names, repo=repo)
 
 
 def _owner_of_member_path(path: str, names: list[str]) -> str | None:
@@ -1303,7 +1337,7 @@ def _resolve_todo_member_conflicts(
         checkout = _git(["checkout", "--theirs", "--", path], repo=repo)
         if checkout.returncode == 0:
             _git(["add", "--", path], repo=repo)
-    native = set(_conflicted_paths(repo=repo))
+    native = set(_conflicted_paths(repo=repo)) if conflicts else set()
     main_rewrites = []
     for path in _main_touched_member_paths(branch, names, repo=repo):
         if path in native:
@@ -1381,6 +1415,7 @@ def _validate_core_assets(
     tips: dict[str, str],
     *, repo: ctx.RepoContext,
     blob_reader=None,
+    tip_trees: dict[str, dict[str, tuple[str, str]]] | None = None,
 ) -> None:
     """核心资产门禁两层严格保护（方案第 212 行），供进行中 merge 提交前校验：
     第一层：非成员核心资产相对 before 必须完全不变（worktree 纯新增合法 draft 除外）；
@@ -1392,7 +1427,10 @@ def _validate_core_assets(
     validate_task_core_asset_changes(
         head_entries, after_entries, set(names), blob_reader=blob_reader
     )
-    _validate_member_core_from_tips(after_entries, names, tips, repo=repo)
+    if tip_trees is not None:
+        _validate_member_core_from_tips(after_entries, names, tips, repo=repo, tip_trees=tip_trees)
+    else:
+        _validate_member_core_from_tips(after_entries, names, tips, repo=repo)
 
 
 def _validate_member_core_from_tips(
@@ -1400,6 +1438,7 @@ def _validate_member_core_from_tips(
     names: list[str],
     tips: dict[str, str],
     *, repo: ctx.RepoContext,
+    tip_trees: dict[str, dict[str, tuple[str, str]]] | None = None,
 ) -> None:
     """核心资产第二层（成员核心资产必须等于已验证 tip），预检与认领共用。
 
@@ -1407,11 +1446,14 @@ def _validate_member_core_from_tips(
     已清理成员的合法核心资产误报为「夹带」。篡改拦截由自动合并一致性承担
     （非冲突路径必须等于 merge-tree 重算结果），认领路径单独调用本层。
     """
+    cache = tip_trees if tip_trees is not None else {}
     for name in names:
         tip_sha = tips.get(name)
         if not tip_sha:
             continue
-        member_tip_entries = git_tree_entries(tip_sha, repo=repo)
+        member_tip_entries = cache.get(tip_sha)
+        if member_tip_entries is None:
+            member_tip_entries = cache[tip_sha] = git_tree_entries(tip_sha, repo=repo)
         prefix = f"docs/tasks/{name}/"
         core_paths = {
             p for p in set(member_tip_entries) | set(after_entries)
@@ -1431,17 +1473,24 @@ def _validate_main_touched_from_tip(
     tips: dict[str, str],
     after_entries: dict[str, tuple[str, str]],
     *, repo: ctx.RepoContext,
+    tip_trees: dict[str, dict[str, tuple[str, str]]] | None = None,
 ) -> None:
     """A06：主干独立改写的成员路径必须取成员已验证实现 tip 的内容（L219）。"""
-    tip_trees = {
-        name: git_tree_entries(tips[name], repo=repo)
-        for name in names if tips.get(name)
-    }
+    if not main_touched:
+        return
+    cache = tip_trees if tip_trees is not None else {}
     for path in sorted(main_touched):
         owner = _owner_of_member_path(path, names)
         if owner is None:
             continue
-        expected = tip_trees.get(owner, {}).get(path)
+        tip_sha = tips.get(owner)
+        if not tip_sha:
+            expected = None
+        else:
+            owner_tree = cache.get(tip_sha)
+            if owner_tree is None:
+                owner_tree = cache[tip_sha] = git_tree_entries(tip_sha, repo=repo)
+            expected = owner_tree.get(path)
         if after_entries.get(path) != expected:
             raise ctx.TaskDataError(
                 f"主干独立改写成员路径 {path} 未取分支实现内容；"
@@ -1460,10 +1509,11 @@ def _validate_merge_staged_scope(
     merge_base = _git(["merge-base", "HEAD", expected_head], repo=repo)
     if merge_base.returncode != 0 or not merge_base.stdout.strip():
         raise ctx.TaskDataError("无法解析 merge-base，不能校验 staged 范围")
+    merge_base_sha = merge_base.stdout.strip()
     # Only paths changed by the task side are allowed. A direct HEAD..tail diff
     # would also include main-only changes and make the whitelist too broad.
     expected_result = _git([
-        "diff", "--no-renames", "--name-only", "-z", merge_base.stdout.strip(), expected_head,
+        "diff", "--no-renames", "--name-only", "-z", merge_base_sha, expected_head,
     ], repo=repo)
     staged_result = _git(
         ["diff", "--no-renames", "--cached", "--name-only", "-z"], repo=repo
@@ -1487,22 +1537,30 @@ def _validate_merge_staged_scope(
     if current_tree.returncode != 0 or not current_tree.stdout.strip():
         raise ctx.TaskDataError("无法读取当前 staged tree，不能校验 merge 内容")
     current_tree_oid = current_tree.stdout.strip()
-    changed_result = _git([
-        "diff", "--no-renames", "--name-only", "-z", auto_tree, current_tree_oid,
-    ], repo=repo)
-    if changed_result.returncode != 0:
-        raise ctx.TaskDataError("无法比较 staged tree 与 Git 自动合并结果")
-    changed = {path for path in changed_result.stdout.split("\0") if path}
-    main_touched = set(_main_touched_member_paths(expected_head, names, repo=repo))
+    if auto_tree == current_tree_oid:
+        changed: set[str] = set()
+    else:
+        changed_result = _git([
+            "diff", "--no-renames", "--name-only", "-z", auto_tree, current_tree_oid,
+        ], repo=repo)
+        if changed_result.returncode != 0:
+            raise ctx.TaskDataError("无法比较 staged tree 与 Git 自动合并结果")
+        changed = {path for path in changed_result.stdout.split("\0") if path}
+    main_touched = set(
+        _main_touched_member_paths(
+            expected_head, names, repo=repo, merge_base_sha=merge_base_sha,
+        )
+    )
     _validate_automated_merge_result(changed, conflict_paths, main_touched)
 
     head_entries = git_tree_entries("HEAD", repo=repo)
     staged_entries = git_tree_entries(current_tree_oid, repo=repo)
     tips = member_tips or {name: expected_head for name in names}
+    tip_trees: dict[str, dict[str, tuple[str, str]]] = {}
     # 原生冲突路径（Git merge-tree 报告）由核心资产第二层把关；仅对「Git 可干净合并
     # 却被主干独立改写」的成员路径要求显式取分支 tip，并给出可执行修复命令（L219）。
     _validate_main_touched_from_tip(
-        main_touched - conflict_paths, names, tips, staged_entries, repo=repo
+        main_touched - conflict_paths, names, tips, staged_entries, repo=repo, tip_trees=tip_trees,
     )
     _validate_core_assets(
         head_entries,
@@ -1511,8 +1569,9 @@ def _validate_merge_staged_scope(
         tips,
         repo=repo,
         blob_reader=lambda path, _oid: git_text_at_ref(current_tree_oid, path, repo=repo),
+        tip_trees=tip_trees,
     )
-    _validate_entry_snapshot(current_tree_oid, repo=repo)
+    _validate_entry_snapshot(current_tree_oid, repo=repo, tree_entries=staged_entries)
     return current_tree_oid
 
 
@@ -1602,7 +1661,9 @@ def _list_integrate_candidates(repo) -> None:
             print(f"- {branch}")
 
 
-def _integrate_single(args, repo: ctx.RepoContext) -> None:
+def _integrate_single(
+    args, repo: ctx.RepoContext, *, cache: CommitSnapshotCache | None = None,
+) -> None:
     try:
         attempt, execution_id = resolve_identity(
             args.tid, args.attempt, args.execution_id, repo=repo
@@ -1613,7 +1674,7 @@ def _integrate_single(args, repo: ctx.RepoContext) -> None:
         if record["state"] == "integrated" and not _task_branch_names(args.tid, repo=repo):
             print(f"{args.tid} 已 integrated，分支已清理（幂等）")
             return
-        branch, sha = _resolve_integrate_branch(args.tid, repo=repo)
+        branch, sha = _resolve_integrate_branch(args.tid, repo=repo, cache=cache)
         _verify_exact_handoff(args.tid, attempt, execution_id, repo=repo)
         registered = _registered_for_branch(branch, repo=repo)
         if registered:
@@ -1677,18 +1738,20 @@ def _integrate_single(args, repo: ctx.RepoContext) -> None:
         print(f"{branch} 已合入，跳过 merge；integrate 完成：merge={merge_sha[:12]}")
         return
     try:
-        _require_handoff_base_merged(args.tid, sha, "HEAD", repo=repo)
+        _require_handoff_base_merged(args.tid, sha, "HEAD", repo=repo, cache=cache)
     except ctx.TaskDataError as error:
         sys.exit(str(error))
     _prepare_native_merge(branch, f"merge({args.tid}): {branch}", [branch], repo=repo)
 
 
 def _integrate_chain_tail(
-    args, repo: ctx.RepoContext, *, continue_merge: bool, claimed_merge: str | None = None
+    args, repo: ctx.RepoContext, *, continue_merge: bool, claimed_merge: str | None = None,
+    cache: CommitSnapshotCache | None = None,
 ) -> None:
     try:
         members = _preflight_chain(
-            args.tid, continue_merge=(continue_merge or claimed_merge is not None), repo=repo
+            args.tid, continue_merge=(continue_merge or claimed_merge is not None), repo=repo,
+            cache=cache,
         )
     except ctx.TaskDataError as error:
         sys.exit(str(error))
@@ -1765,12 +1828,13 @@ def _cmd_integrate_locked(args):
         return
     if not ctx.TID_RE.fullmatch(args.tid):
         sys.exit(f"tid 非法：{args.tid!r}")
+    cache = CommitSnapshotCache()
     branches = _task_branch_names(args.tid, repo=repo)
     if not branches:
-        _integrate_single(args, repo)
+        _integrate_single(args, repo, cache=cache)
         return
     try:
-        tail_branch, tail_sha = _resolve_integrate_branch(args.tid, repo=repo)
+        tail_branch, tail_sha = _resolve_integrate_branch(args.tid, repo=repo, cache=cache)
     except ctx.TaskDataError as error:
         sys.exit(str(error))
     if args.continue_merge:
@@ -1778,42 +1842,49 @@ def _cmd_integrate_locked(args):
             if _merge_head(repo=repo) != tail_sha:
                 sys.exit("MERGE_HEAD 与目标分支 tip 不符")
             try:
-                chain = _collect_chain(args.tid, base_ref="HEAD", require_base_merged=False, repo=repo)
+                chain = _collect_chain(
+                    args.tid, base_ref="HEAD", require_base_merged=False, repo=repo, cache=cache,
+                )
             except ctx.TaskDataError as error:
                 sys.exit(str(error))
             if len(chain) > 1:
-                _integrate_chain_tail(args, repo, continue_merge=True)
+                _integrate_chain_tail(args, repo, continue_merge=True, cache=cache)
             else:
-                _integrate_single(args, repo)
+                _integrate_single(args, repo, cache=cache)
             return
         chain_merge = _find_merge_commit(tail_sha, f"merge-chain({args.tid}):", repo=repo)
         if chain_merge is not None:
-            _integrate_chain_tail(args, repo, continue_merge=True)
+            _integrate_chain_tail(args, repo, continue_merge=True, cache=cache)
         else:
-            _integrate_single(args, repo)
+            _integrate_single(args, repo, cache=cache)
         return
     if is_ancestor(tail_sha, "HEAD", repo=repo):
         chain_merge = _find_merge_commit(tail_sha, f"merge-chain({args.tid}):", repo=repo)
         if chain_merge is not None:
-            _integrate_chain_tail(args, repo, continue_merge=False, claimed_merge=chain_merge)
+            _integrate_chain_tail(
+                args, repo, continue_merge=False, claimed_merge=chain_merge, cache=cache,
+            )
         else:
-            _integrate_single(args, repo)
+            _integrate_single(args, repo, cache=cache)
         return
     try:
-        chain = _collect_chain(args.tid, base_ref="HEAD", require_base_merged=False, repo=repo)
+        chain = _collect_chain(
+            args.tid, base_ref="HEAD", require_base_merged=False, repo=repo, cache=cache,
+        )
     except ctx.TaskDataError as error:
         sys.exit(str(error))
     if len(chain) > 1:
-        _integrate_chain_tail(args, repo, continue_merge=False)
+        _integrate_chain_tail(args, repo, continue_merge=False, cache=cache)
     else:
-        _integrate_single(args, repo)
+        _integrate_single(args, repo, cache=cache)
 
 
 def _collect_chain(
     tail_tid: str, *, base_ref: str = "HEAD", require_base_merged: bool = True,
     repo: ctx.RepoContext,
+    cache: CommitSnapshotCache | None = None,
 ) -> list[tuple[str, str, str]]:
-    tail_branch, tail_sha = _resolve_integrate_branch(tail_tid, repo=repo)
+    tail_branch, tail_sha = _resolve_integrate_branch(tail_tid, repo=repo, cache=cache)
     candidates = []
     for branch in _local_task_branches(repo=repo):
         _, sha = resolve_local_branch(branch, repo=repo)
@@ -1845,7 +1916,9 @@ def _collect_chain(
     if candidates[-1][1] != tail_branch:
         raise ctx.TaskDataError("链尾不是线性 ancestry 的最后成员")
     if require_base_merged:
-        _require_handoff_base_merged(candidates[0][0], candidates[0][2], base_ref, repo=repo)
+        _require_handoff_base_merged(
+            candidates[0][0], candidates[0][2], base_ref, repo=repo, cache=cache,
+        )
     for previous, current in zip(candidates, candidates[1:]):
         parent = _git(["rev-parse", f"{current[2]}^1"], repo=repo)
         if parent.returncode != 0 or parent.stdout.strip() != previous[2]:
@@ -1872,15 +1945,17 @@ def _chain_continue_base(
 
 def _preflight_chain(
     tail_tid: str, *, continue_merge: bool = False, repo: ctx.RepoContext,
+    cache: CommitSnapshotCache | None = None,
 ) -> list[dict]:
-    _, tail_sha = _resolve_integrate_branch(tail_tid, repo=repo)
+    _, tail_sha = _resolve_integrate_branch(tail_tid, repo=repo, cache=cache)
     base_ref = (
         _chain_continue_base(tail_tid, tail_sha, repo=repo) if continue_merge else "HEAD"
     )
     # 已完成的 chain merge 重入只做清理/补记，不再准备新 merge，基座祖先检查无防护对象。
     require_base_merged = not (continue_merge and not _merge_in_progress(repo=repo))
     chain = _collect_chain(
-        tail_tid, base_ref=base_ref, require_base_merged=require_base_merged, repo=repo
+        tail_tid, base_ref=base_ref, require_base_merged=require_base_merged,
+        repo=repo, cache=cache,
     )
     events = ledger_read(repo=repo)
     members = []

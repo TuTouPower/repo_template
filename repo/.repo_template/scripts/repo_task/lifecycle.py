@@ -1063,7 +1063,8 @@ def _check_markdown_format(task_dir: Path, *, repo) -> None:
 
 
 def _verify_post_commit_scope(
-    review_scope: str, diff_anchor: str, task_rel: str, tid: str, *, repo
+    review_scope: str, diff_anchor: str, task_rel: str, tid: str, *, repo,
+    before_entries=None,
 ) -> None:
     """提交后统一核对 review scope 重算（正常路径与所有 committed 分支共用，P1-2）。
 
@@ -1072,7 +1073,9 @@ def _verify_post_commit_scope(
     from .monitoring import review_scope_fingerprint
 
     try:
-        actual_scope = review_scope_fingerprint(diff_anchor, task_rel, ref="HEAD", repo=repo)
+        actual_scope = review_scope_fingerprint(
+            diff_anchor, task_rel, ref="HEAD", repo=repo, before_entries=before_entries,
+        )
     except ctx.TaskDataError as error:
         sys.exit(
             f"finish=FAIL：提交后 review 指纹重算失败（{error}）；HEAD 已前移不回滚，"
@@ -1269,7 +1272,9 @@ def _finish_prechecks(args) -> dict:
     _validate_live_e2e_evidence(tid, task["dir"], summary["blackbox"], policy, repo=repo)
 
     # 6. review 门禁
-    scope = review_scope_fingerprint(fm.get("diff_anchor", ""), task["dir"], repo=repo)
+    scope = review_scope_fingerprint(
+        fm.get("diff_anchor", ""), task["dir"], repo=repo, before_entries=before_entries,
+    )
     try:
         review = evaluate_review(task_dir, fm, scope or None)
     except (ReviewDataError, ctx.TaskDataError) as error:
@@ -1300,24 +1305,27 @@ def _finish_prechecks(args) -> dict:
     # 8. 校验最后一轮遗留 fix_ref 并机器生成 handoff.json（progress.md 验证摘要为空或仍是占位时拒绝）
     try:
         legacy_refs = legacy_follow_up_refs(path)
-        staged_entries = git_index_entries(repo.root)
-        allowed_drafts = allowed_new_draft_task_dirs(
-            before_entries,
-            staged_entries,
-            {task_dir.name},
-            blob_reader=lambda rel, _oid: (repo.root / rel).read_text(encoding="utf-8"),
-        )
-        base_tasks = {t["tid"]: t for t in scan_tasks_at_ref(head, repo=repo)}
-        primary_tasks = {
-            t["tid"]: t for t in scan_tasks(repo=ctx.RepoContext.for_root(repo.primary_root))
-        }
-        validated_legacy = validate_legacy_disposition_refs(
-            tid,
-            legacy_refs,
-            allowed_new_draft_tids={name.split("_", 1)[0] for name in allowed_drafts},
-            existing_tasks={**base_tasks, **primary_tasks},
-            allow_existing_done=False,
-        )
+        if legacy_refs:
+            staged_entries = git_index_entries(repo.root)
+            allowed_drafts = allowed_new_draft_task_dirs(
+                before_entries,
+                staged_entries,
+                {task_dir.name},
+                blob_reader=lambda rel, _oid: (repo.root / rel).read_text(encoding="utf-8"),
+            )
+            base_tasks = {t["tid"]: t for t in scan_tasks_at_ref(head, repo=repo)}
+            primary_tasks = {
+                t["tid"]: t for t in scan_tasks(repo=repo.primary_context)
+            }
+            validated_legacy = validate_legacy_disposition_refs(
+                tid,
+                legacy_refs,
+                allowed_new_draft_tids={name.split("_", 1)[0] for name in allowed_drafts},
+                existing_tasks={**base_tasks, **primary_tasks},
+                allow_existing_done=False,
+            )
+        else:
+            validated_legacy = []
         handoff = build_handoff(
             tid=tid, attempt=attempt, execution_id=execution_id, branch=fm["branch"],
             base_sha=head, spec_source_sha=fm["spec_source_sha"],
@@ -1330,7 +1338,7 @@ def _finish_prechecks(args) -> dict:
     return {
         "args": args, "message_path": message_path, "note_path": path, "task_dir": task_dir,
         "task_rel": task["dir"], "handoff": handoff, "diff_anchor": head,
-        "review_scope": scope,
+        "review_scope": scope, "before_entries": before_entries,
     }
 
 
@@ -1341,18 +1349,29 @@ def _accept_finish_txn(
     accept_tree_drift: bool = False,
     drift_reason: str = "",
     repo=None,
+    before_entries=None,
+    _verified_commit_sha: str | None = None,
 ) -> tuple[str, list[str]]:
     """所有 committed 收尾共享验证顺序；任一验证失败都保留 journal 和快照。"""
     from .commit_txn import finalize, verify_committed_tree
 
-    worktree_repo = ctx.RepoContext.for_root(worktree)
+    worktree_resolved = worktree.resolve()
+    worktree_repo = (
+        repo
+        if repo is not None and repo.root.resolve() == worktree_resolved
+        else ctx.RepoContext.for_root(worktree)
+    )
     if transaction.get("delivery_mode", "standard") == "standard":
         _verify_post_commit_scope(
             transaction["review_scope"], transaction["diff_anchor"], transaction["task_rel"], transaction["tid"],
             repo=worktree_repo,
+            before_entries=before_entries,
         )
     commit_sha, drifted = verify_committed_tree(
-        worktree, transaction, accept_tree_drift=accept_tree_drift,
+        worktree,
+        transaction,
+        accept_tree_drift=accept_tree_drift,
+        _verified_commit_sha=_verified_commit_sha,
     )
     if accept_tree_drift and drifted:
         clean_reason = drift_reason.strip()
@@ -1676,9 +1695,16 @@ def _finish_standard_locked(args) -> None:
         verdict, detail = judge(worktree, txn)
         if verdict != "committed":
             sys.exit(f"finish=FAIL：提交无法认领（{detail}）；保留 journal 与快照，按 recovery inspect {tid} 核查")
+        committed_head = _get_head(repo=repo)
         mark_phase(worktree, txn, "committed")
         try:
-            _accept_finish_txn(worktree, txn, repo=repo)
+            _accept_finish_txn(
+                worktree,
+                txn,
+                repo=repo,
+                before_entries=plan["before_entries"],
+                _verified_commit_sha=committed_head,
+            )
         except ctx.TaskDataError as error:
             hint = (
                 ""

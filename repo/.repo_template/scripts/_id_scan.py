@@ -492,19 +492,23 @@ def require_current_schema(repo_root: Path) -> None:
         raise IdScanError("未建立当前实体 schema；先从固定来源运行 repo_sync.py apply 完成内置迁移，批准后单次提交同步结果")
 
 
+def schema_text_is_current(text: str, *, source: str) -> bool:
+    try:
+        data = json.loads(text)
+    except ValueError as error:
+        raise IdScanError(f"{source} 损坏：{error}") from error
+    try:
+        return is_current_schema(data, source=source)
+    except TaskDataError as error:
+        raise IdScanError(str(error)) from error
+
+
 def branch_uses_current_schema(repo_root: Path, ref: str) -> bool:
     listed = _run_git(repo_root, ["ls-tree", "--name-only", ref, "--", SCHEMA_PATH])
     if not listed.strip():
         return False
     text = _run_git(repo_root, ["show", f"{ref}:{SCHEMA_PATH}"])
-    try:
-        data = json.loads(text)
-    except ValueError as error:
-        raise IdScanError(f"{ref}:{SCHEMA_PATH} 损坏：{error}") from error
-    try:
-        return is_current_schema(data, source=f"{ref}:{SCHEMA_PATH}")
-    except TaskDataError as error:
-        raise IdScanError(str(error)) from error
+    return schema_text_is_current(text, source=f"{ref}:{SCHEMA_PATH}")
 
 
 def validate_merge_sources(repo_root: Path) -> bool:
@@ -539,13 +543,51 @@ def _check_canonical_entry_shape(
 
 
 def validate_snapshot_ids(
-    repo_root: Path, ref: str | None = None, *, preserve_index: bool = False
+    repo_root: Path,
+    ref: str | None = None,
+    *,
+    preserve_index: bool = False,
+    tree_entries: dict[str, tuple[str, str]] | None = None,
 ) -> None:
     """合并/提交边界校验当前布局编号唯一性，不加载历史解析器。
 
     hook 校验 `git commit --only` 时传 preserve_index=True，按 Git 设置的
-    GIT_INDEX_FILE 读取实际待提交树，而非主 index。
+    GIT_INDEX_FILE 读取实际待提交树，而非主 index。调用方已有完整
+    git_tree_entries(ref) 时可传入 tree_entries，避免重复执行 ls-tree。
     """
+    if tree_entries is not None:
+        scope = ref or "tree"
+        for prefix, directory, kind in ENTRY_KINDS:
+            found: dict[int, list[str]] = {}
+            dir_prefix = directory + "/"
+            seen_dirs: set[str] = set()
+            for rel, (mode, _oid) in tree_entries.items():
+                if not rel.startswith(dir_prefix):
+                    continue
+                tail = rel[len(dir_prefix):].split("/")
+                if kind == "file":
+                    if mode == "160000":
+                        continue
+                    if len(tail) != 1:
+                        raise IdScanError(f"当前实体布局禁止嵌套条目：{rel}；先从固定来源运行 repo_sync.py plan / apply 完成内置迁移")
+                    number = _entry_number(prefix, tail[0], kind="file")
+                else:
+                    if len(tail) < 2:
+                        continue
+                    dir_name = tail[0]
+                    if dir_name in seen_dirs:
+                        continue
+                    seen_dirs.add(dir_name)
+                    number = _entry_number(prefix, dir_name, kind="dir")
+                if number is None:
+                    _check_canonical_entry_shape(scope, directory, prefix, tail[0], kind)
+                    continue
+                identity = directory + "/" + tail[0]
+                bucket = found.setdefault(number, [])
+                if identity not in bucket:
+                    bucket.append(identity)
+            _check_duplicates(scope, found, prefix)
+        return
     if ref is None:
         files = _run_git(
             repo_root, ["ls-files", "-z"], preserve_index=preserve_index

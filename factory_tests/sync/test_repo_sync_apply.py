@@ -18,6 +18,7 @@ import pytest
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
 from template_sync import context as ctx
 from template_sync.agents_merge import _apply_agents_sectioned, agents_section_status
 from template_sync.apply import _assert_distributable_tree, cmd_apply
@@ -197,3 +198,36 @@ def test_sync_dir_rejects_file_target(env):
     with pytest.raises(ctx.SyncError, match="类型不符"):
         sync_dir(src / ".repo_template/docs", target, set(), env["sync"])
     assert target.read_text() == "i am a file\n"
+
+
+def test_apply_then_cli_rollback_restores_common_dir_state_and_tool_files(env):
+    """P1-2 回归：apply 成功后 CLI rollback 恢复 common-dir state 与工作区工具文件。"""
+    src = env["src"]
+    consumer = env["consumer"]
+    state_path = env["sync"].state_path
+    old_toolkit = consumer / ".repo_template/scripts/task.py"
+    old_toolkit.parent.mkdir(parents=True, exist_ok=True)
+    old_toolkit.write_text("OLD TASK TOOL\n", encoding="utf-8")
+
+    def cli(*argv: str) -> int:
+        with pytest.raises(SystemExit) as raised:
+            repo_sync_main(["--consumer", str(consumer), *argv])
+        return raised.value.code
+
+    assert cli("init", "--source", str(src)) == 0
+    state_before = state_path.read_bytes()
+    assert json.loads(state_before)["last_synced_commit"] is None
+
+    _commit_consumer_baseline(consumer)
+    assert cli("apply", "--skip-tests") == 0
+    assert json.loads(state_path.read_bytes())["last_synced_commit"] == env["head"]
+    assert not (old_toolkit.is_file() and old_toolkit.read_text(encoding="utf-8") == "OLD TASK TOOL\n")
+
+    data = state_transaction(consumer, SYNC_TRANSACTION_DIR).read()
+    assert "sync_state.json" in data["state_paths"]
+
+    assert cli("transaction", "rollback", "--confirm-restore") == 0
+
+    assert state_path.read_bytes() == state_before
+    assert json.loads(state_path.read_bytes())["last_synced_commit"] is None
+    assert old_toolkit.read_text(encoding="utf-8") == "OLD TASK TOOL\n"

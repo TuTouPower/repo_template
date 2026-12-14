@@ -69,12 +69,20 @@ def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
     )
 
 
-from git_repo_support import copy_seed_repo, state_file as repo_state_file, state_dir as repo_state_dir
-from git_repo_support import entity_schema_text
+from git_repo_support import (
+    copy_seed_repo,
+    entity_schema_text,
+    install_fake_md_kx,
+    state_dir as repo_state_dir,
+    state_file as repo_state_file,
+)
 
 
 @pytest.fixture
-def env(tmp_path: Path, sync_source_seed: Path) -> dict:
+def env(tmp_path: Path, sync_source_seed: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    install_fake_md_kx(tmp_path, monkeypatch)
     src = tmp_path / "src"
     copy_seed_repo(sync_source_seed, src)
     # 工厂种子只含 skills/task-run 目录；真实产物必带 registry.json。
@@ -90,6 +98,10 @@ def env(tmp_path: Path, sync_source_seed: Path) -> dict:
     consumer = tmp_path / "consumer"
     consumer.mkdir()
     _git(consumer, "init", "-b", "main")
+    _git(consumer, "config", "user.email", "test@example.com")
+    _git(consumer, "config", "user.name", "test")
+    _git(consumer, "config", "commit.gpgsign", "false")
+    _git(consumer, "config", "gc.auto", "0")
     configure_project_verification(consumer)
     state_file = repo_state_file(consumer, "sync_state.json")
     state_file.write_text(json.dumps({

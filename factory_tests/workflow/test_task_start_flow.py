@@ -22,7 +22,7 @@ TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
-from task_flow_support import mark_done, finish_cli, prepare_finish
+from task_flow_support import mark_done, finish_cli, prepare_finish, run_task_cli
 
 from repo_task import context as ctx
 from repo_task import attempts, control, integration, lifecycle, store
@@ -61,14 +61,7 @@ def _start(repo, tid="t0001", base=None):
 
 
 def _task_cli(repo, *args):
-    return subprocess.run(
-        [sys.executable, str(repo / ".repo_template" / "scripts" / "task.py"), *args],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        encoding="utf-8", errors="replace",
-        timeout=120,
-    )
+    return run_task_cli(repo, *args)
 
 
 def _worktree_path(repo, tid="t0001"):

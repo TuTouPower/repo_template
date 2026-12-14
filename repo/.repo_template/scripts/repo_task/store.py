@@ -15,8 +15,12 @@ import repo_task.context as ctx
 
 from .documents import atomic_write_text, parse_front_matter, parse_front_matter_text, parse_tid_list
 from .git_ops import (
+    _HEX_OID_RE,
     _get_head_short,
     _git,
+    _list_local_branches_fast,
+    _read_ref_sha,
+    _standard_git_dirs,
     batch_cat_file,
     default_branch,
     has_unmerged_commits,
@@ -506,6 +510,12 @@ def find_task(tid: str, tasks: list[dict]) -> dict | None:
 
 def _task_branch_names(tid: str, *, repo: ctx.RepoContext) -> list[str]:
     """本地属于该 tid 的 task 分支名列表（形如 {tid}_{slug}）。"""
+    dirs = _standard_git_dirs(repo.root)
+    if dirs is not None:
+        fast = _list_local_branches_fast(dirs[1])
+        if fast is not None:
+            prefix = f"{tid}_"
+            return [b for b in fast if b.startswith(prefix) and ctx.TASK_BRANCH_RE.fullmatch(b)]
     r = _git(["branch", "--format=%(refname:short)", "--list", f"{tid}_*"], repo=repo)
     if r.returncode != 0:
         return []
@@ -652,6 +662,11 @@ def _unmerged_task_branches(*, repo: ctx.RepoContext) -> list[str]:
 
 
 def _local_task_branches(*, repo: ctx.RepoContext) -> list[str]:
+    dirs = _standard_git_dirs(repo.root)
+    if dirs is not None:
+        fast = _list_local_branches_fast(dirs[1])
+        if fast is not None:
+            return [b for b in fast if ctx.TASK_BRANCH_RE.fullmatch(b)]
     r = _git(["branch", "--format=%(refname:short)", "--list", "t[0-9]*_*"], repo=repo)
     if r.returncode != 0:
         return []
@@ -780,7 +795,7 @@ def resolve_task_location(tid: str, *, repo: ctx.RepoContext) -> TaskLocation:
     """
     if not ctx.TID_RE.fullmatch(tid):
         raise ctx.TaskDataError(f"tid 非法：{tid!r}")
-    primary = ctx.RepoContext.for_root(repo.primary_root)
+    primary = repo.primary_context
     start = _latest_start_event(tid, repo=primary)
     if start is None:
         return _main_copy_location(tid, primary=primary)
@@ -933,9 +948,12 @@ def _discover_effective_entries(*, repo: ctx.RepoContext) -> list[tuple[str, dic
         effective[owner_tid] = branch_task
         sources[owner_tid] = ("branch", branch)
 
-    primary = primary_worktree_path(repo=repo)
+    wts = worktree_paths(repo=repo)
+    if not wts:
+        sys.exit("无法读取 git worktree 列表")
+    primary = Path(next(iter(wts))).resolve()
     worktree_drafts: dict[str, tuple[dict, str, str]] = {}
-    for path_text, branch in worktree_paths(repo=repo).items():
+    for path_text, branch in wts.items():
         path = Path(path_text).resolve()
         if path == primary or not path.is_dir():
             continue
@@ -1004,7 +1022,14 @@ def load_task_at_ref(
     cache: CommitSnapshotCache | None = None,
 ) -> tuple[dict, dict, str]:
     """返回指定 ref 中的 (索引记录, front matter, 正文)。"""
-    commit_sha = _resolve_commit_sha(ref, label=f"ref {ref!r}", root=root, repo=repo)
+    target = root or repo.root
+    commit_sha: str | None = None
+    if cache is not None and ref and _HEX_OID_RE.fullmatch(ref):
+        repo_key = _cache_key(target, repo.template_dir.name)
+        if cache.get_commit(repo_key, ref) is not None:
+            commit_sha = ref
+    if commit_sha is None:
+        commit_sha = _resolve_commit_sha(ref, label=f"ref {ref!r}", root=root, repo=repo)
     snapshot = _load_tasks_at_commit(
         commit_sha,
         ref_label=ref,
@@ -1025,6 +1050,13 @@ def _resolve_commit_sha(
 ) -> str:
     if not ref or ref.startswith("-"):
         raise ctx.TaskDataError(f"无法解析 {label} {ref!r} 为 commit")
+    if ref.startswith("refs/heads/"):
+        target = root or repo.root
+        dirs = _standard_git_dirs(target)
+        if dirs is not None:
+            sha = _read_ref_sha(dirs[1], ref)
+            if sha is not None:
+                return sha
     r = _git(
         ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"],
         root=root, repo=repo,

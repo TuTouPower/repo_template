@@ -9,20 +9,22 @@ review、未提交的归档），因此提供：
 - prepare_finish：把 worktree 布置到可通过 finish 全部前置检查的状态，供真实收尾测试用。
 """
 
+import argparse
+import contextlib
+import io
+import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from review_support import ensure_review_evidence
+from repo_task import cli as task_cli
+from repo_task import context as ctx
+from repo_task import lifecycle
 from repo_task.documents import parse_front_matter
 
-_MARK_DONE = (
-    "import argparse, sys; sys.path.insert(0, '.repo_template/scripts'); "
-    "from repo_task import lifecycle; "
-    "from repo_task.context import RepoContext; "
-    "repo = RepoContext.from_code_location('.repo_template/scripts/task.py'); "
-    "lifecycle._close_task(argparse.Namespace(tid=sys.argv[1]), 'done', None, repo=repo)"
-)
+_IN_PROCESS_LOCK = threading.Lock()
 
 
 def _run(args, cwd):
@@ -32,18 +34,91 @@ def _run(args, cwd):
     )
 
 
+def run_task_cli(cwd: Path | str, *args: str) -> subprocess.CompletedProcess[str]:
+    """进程内执行 repo_task.cli.main，返回与 subprocess.run 等价的 CompletedProcess。
+
+    避免每次 CLI 调用重复冷启动 Python 解释器与加载工具链模块，同时严格保存与恢复
+    cwd / sys.argv / stdout / stderr，完整保持 sys.exit 与 argparse 退出码语义。
+    若检测到多线程并发重入（例如并发锁竞态测试），自动回退真实子进程执行以保隔离。
+    """
+    target = Path(cwd).resolve()
+    argv = [str(a) for a in args]
+    cmd = [sys.executable, str(target / ".repo_template" / "scripts" / "task.py"), *argv]
+    if not _IN_PROCESS_LOCK.acquire(blocking=False):
+        return _run(cmd, target)
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    old_cwd = os.getcwd()
+    old_argv = sys.argv
+    returncode = 0
+    try:
+        os.chdir(target)
+        sys.argv = ["task.py", *argv]
+        with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+            try:
+                repo_ctx = ctx.RepoContext.for_root(target)
+                task_cli.main(argv, repo=repo_ctx)
+            except ctx.TaskDataError as error:
+                stderr_buf.write(f"{error}\n数据不一致；请提示用户处理。\n")
+                returncode = 1
+            except SystemExit as exc:
+                code = exc.code
+                if code is None:
+                    returncode = 0
+                elif isinstance(code, int):
+                    returncode = int(code)
+                else:
+                    stderr_buf.write(f"{code}\n")
+                    returncode = 1
+    finally:
+        sys.argv = old_argv
+        os.chdir(old_cwd)
+        _IN_PROCESS_LOCK.release()
+    return subprocess.CompletedProcess(
+        args=cmd,
+        returncode=returncode,
+        stdout=stdout_buf.getvalue(),
+        stderr=stderr_buf.getvalue(),
+    )
+
+
 def mark_done(worktree, tid):
     """在 worktree 内把 active task 原位写成 done（目录留在 docs/tasks/，不提交）；断言成功。"""
-    result = _run([sys.executable, "-c", _MARK_DONE, tid], worktree)
+    target = Path(worktree).resolve()
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    old_cwd = os.getcwd()
+    returncode = 0
+    try:
+        os.chdir(target)
+        with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+            try:
+                repo = ctx.RepoContext.for_root(target)
+                lifecycle._close_task(argparse.Namespace(tid=tid), "done", None, repo=repo)
+            except SystemExit as exc:
+                code = exc.code
+                if code is None:
+                    returncode = 0
+                elif isinstance(code, int):
+                    returncode = int(code)
+                else:
+                    stderr_buf.write(f"{code}\n")
+                    returncode = 1
+    finally:
+        os.chdir(old_cwd)
+    result = subprocess.CompletedProcess(
+        args=["mark_done", str(tid)],
+        returncode=returncode,
+        stdout=stdout_buf.getvalue(),
+        stderr=stderr_buf.getvalue(),
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     return result
 
 
 def finish_cli(worktree, tid, owner, message_file, *extra):
-    return _run(
-        [sys.executable, str(Path(worktree) / ".repo_template/scripts/task.py"), "finish", tid,
-         "--owner-id", owner, "--message-file", str(message_file), *extra],
-        worktree,
+    return run_task_cli(
+        worktree, "finish", tid, "--owner-id", owner, "--message-file", str(message_file), *extra,
     )
 
 

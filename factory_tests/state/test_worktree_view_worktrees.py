@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 
 from factory_paths import FACTORY_ROOT
+from git_repo_support import fast_copy_repo, git_run
+from task_flow_support import run_task_cli
 
 import pytest
 
@@ -120,3 +122,52 @@ def test_ensure_links_ignored_fails_closed_without_git_root(tmp_path):
         worktrees._ensure_links_ignored(
             worktree, ["ext_data"], repo=ctx.RepoContext.for_root(root)
         )
+
+
+# --- F01 回归：破坏性 worktree 操作强制校验 tid ---
+
+
+def test_remove_and_discard_worktree_reject_foreign_worktree_and_branch(
+    tmp_path, workflow_three_tasks_seed, monkeypatch,
+):
+    """A 的 worktree/branch 同源指向 B 时 remove_worktree / discard_worktree 拒绝，B 资源原样保留。"""
+    repo_dir = fast_copy_repo(workflow_three_tasks_seed, tmp_path / "repo", tmp_path, monkeypatch)
+    added = run_task_cli(repo_dir, "add", "--title", "delta", "--slug", "delta")
+    assert added.returncode == 0, added.stderr
+    tid_a = "t0004"
+    target_a = next((repo_dir / "docs/tasks").glob(f"{tid_a}_*"))
+
+    b_rel = f"../{repo_dir.name}_t0002"
+    b_path = repo_dir.parent / f"{repo_dir.name}_t0002"
+    git_run(repo_dir, "worktree", "add", "-b", "t0002_beta", b_rel)
+    b_head = git_run(repo_dir, "rev-parse", "t0002_beta").stdout.strip()
+    try:
+        repo = ctx.RepoContext.for_root(repo_dir)
+        ok_rm, msg_rm = worktrees.remove_worktree(
+            b_rel, expected_branch="t0002_beta", repo=repo, tid=tid_a
+        )
+        assert not ok_rm
+        assert "拒绝操作非归属 worktree" in msg_rm
+
+        ok_disc, msg_disc = worktrees.discard_worktree(b_rel, repo=repo, tid=tid_a)
+        assert not ok_disc
+        assert "拒绝操作非归属 worktree" in msg_disc
+
+        assert target_a.exists()
+        assert b_path.exists()
+        assert git_run(repo_dir, "rev-parse", "t0002_beta").stdout.strip() == b_head
+    finally:
+        git_run(repo_dir, "worktree", "remove", "--force", str(b_path), check=False)
+
+
+def test_destructive_worktree_helpers_require_tid(git_repo):
+    """remove/discard/归属校验缺 tid 时由签名报类型错误，不留弱校验路径。"""
+    repo = ctx.RepoContext.for_root(git_repo)
+    with pytest.raises(TypeError, match="tid"):
+        worktrees.remove_worktree("", repo=repo)
+    with pytest.raises(TypeError, match="tid"):
+        worktrees.discard_worktree("", repo=repo)
+    with pytest.raises(TypeError, match="tid"):
+        worktrees._check_worktree_ownership("../repo_t0001", None, repo=repo)
+    with pytest.raises(TypeError):
+        worktrees._check_worktree_ownership("../repo_t0001", None, "t0001", repo=repo)

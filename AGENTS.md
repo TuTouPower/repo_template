@@ -16,12 +16,12 @@
 工厂根（`/path/to/repo_template`）验证命令（前置：Python 3.15.2+，PATH 中可运行 `pytest`、`pytest-xdist` 与 `md_kx`；任一非零退出即停止修复）：
 
 ```bash
-pytest repo/.repo_template/tests factory_tests -q -n auto -p no:cacheprovider --basetemp "$TMPDIR/repo_template_basetemp"
+pytest repo/.repo_template/tests factory_tests -q -n 4 -p no:cacheprovider --basetemp "$TMPDIR/repo_template_basetemp"
 python3 repo/.repo_template/scripts/md_format.py --root . --all --check
 python3 repo/.repo_template/scripts/task.py --help
 ```
 
-工厂改模板必须跑全量（契约测试 + `factory_tests/` 集成测试）。消费仓只含契约测试，默认门禁是 `pytest .repo_template/tests -q -m contract`，见 `repo/docs/blueprint/testing.md`。
+全量测试默认 `-n 4` 并发以平衡速度与本机 CPU 占用（避免 `-n auto` 占满全部核心）。工厂改模板必须跑全量（契约测试 + `factory_tests/` 集成测试）。消费仓只含契约测试，默认门禁是 `pytest .repo_template/tests -q -m contract`，见 `repo/docs/blueprint/testing.md`。
 
 ## 工具链版本契约
 

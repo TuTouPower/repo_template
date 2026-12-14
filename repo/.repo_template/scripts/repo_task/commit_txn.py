@@ -27,7 +27,7 @@ from pathlib import Path
 import repo_task.context as ctx
 
 from .documents import atomic_write_text
-from .git_ops import _git
+from .git_ops import _git, _read_head_ref_or_sha, _read_ref_sha, _standard_git_dirs
 
 TXN_DIR_NAME = "repo-task-finish"
 JOURNAL = "journal.json"
@@ -77,10 +77,10 @@ _REQUIRED_KEYS: dict[str, type] = {
 
 
 def _git_dir(worktree: Path) -> Path:
-    result = _git(["rev-parse", "--absolute-git-dir"], root=worktree)
-    if result.returncode != 0 or not result.stdout.strip():
-        raise ctx.TaskDataError("无法解析 worktree Git 目录，不能建立提交事务")
-    return Path(result.stdout.strip())
+    try:
+        return ctx.require_git_private_dir(worktree)
+    except ctx.TaskDataError as error:
+        raise ctx.TaskDataError("无法解析 worktree Git 目录，不能建立提交事务") from error
 
 
 def txn_dir(worktree: Path) -> Path:
@@ -242,8 +242,8 @@ def begin(
     index_path = git_dir / "index"
     index_existed = index_path.is_file()
     original_index_tree = _write_tree_with_index(worktree, None) if index_existed else ""
-    head = _git(["rev-parse", "HEAD"], root=worktree)
-    if head.returncode != 0 or not head.stdout.strip():
+    head_sha = _head(worktree)
+    if head_sha is None:
         raise ctx.TaskDataError("无法读取事务前 HEAD，拒绝建立提交事务")
     directory.mkdir(parents=True, exist_ok=True)
     _fsync_path(directory.parent)
@@ -258,7 +258,7 @@ def begin(
         "review_scope": review_scope,
         "task_rel": task_rel,
         "message_file": str(message_file),
-        "original_head": head.stdout.strip(),
+        "original_head": head_sha,
         "original_index_tree": original_index_tree,
         "index_existed": index_existed,
         "files": {},
@@ -386,6 +386,15 @@ def _backup_tree_matches(worktree: Path, data: dict) -> bool:
 
 
 def _head(worktree: Path) -> str | None:
+    dirs = _standard_git_dirs(worktree)
+    if dirs is not None:
+        head_ref, head_sha = _read_head_ref_or_sha(dirs[0])
+        if head_sha is not None:
+            return head_sha
+        if head_ref is not None:
+            resolved = _read_ref_sha(dirs[1], head_ref)
+            if resolved is not None:
+                return resolved
     result = _git(["rev-parse", "HEAD"], root=worktree)
     if result.returncode != 0 or not result.stdout.strip():
         return None
@@ -399,13 +408,9 @@ def _locks_present(worktree: Path) -> list[str]:
 
 def _matches_committed_receipt(worktree: Path, commit_sha: str, data: dict) -> tuple[bool, str]:
     """核验单个 commit 是否为本次 finish 事务产生的唯一实现提交（父提交 + 回执身份）。"""
-    result = _git(["rev-list", "--parents", "-n", "1", commit_sha], root=worktree)
-    tree = _git(["rev-parse", f"{commit_sha}^{{tree}}"], root=worktree)
-    if (
-        result.returncode != 0
-        or result.stdout.split() != [commit_sha, data["original_head"]]
-        or tree.returncode != 0
-    ):
+    meta = _git(["show", "-s", "--format=%H %P %T", commit_sha], root=worktree)
+    fields = meta.stdout.split() if meta.returncode == 0 else []
+    if len(fields) != 3 or fields[0] != commit_sha or fields[1] != data["original_head"]:
         return False, "HEAD 提交形状与该事务不符，保留快照"
     handoff = _git(["show", f"{commit_sha}:{data['task_rel']}/handoff.json"], root=worktree)
     try:
@@ -592,13 +597,20 @@ def validate_committed_invariants(worktree: Path, data: dict, commit_sha: str) -
 
 
 def verify_committed_tree(
-    worktree: Path, data: dict, *, accept_tree_drift: bool = False,
+    worktree: Path,
+    data: dict,
+    *,
+    accept_tree_drift: bool = False,
+    _verified_commit_sha: str | None = None,
 ) -> tuple[str, list[str]]:
     """清理快照之前复验落盘 tree；hook 改写默认保留恢复证据，显式确认时复验全部安全不变量。"""
-    commit_sha, detail = find_committed_sha(worktree, data)
-    if commit_sha is None:
-        verdict, jdetail = judge(worktree, data)
-        raise ctx.TaskDataError(f"无法认领提交：{detail or jdetail}")
+    if _verified_commit_sha is not None:
+        commit_sha = _verified_commit_sha
+    else:
+        commit_sha, detail = find_committed_sha(worktree, data)
+        if commit_sha is None:
+            verdict, jdetail = judge(worktree, data)
+            raise ctx.TaskDataError(f"无法认领提交：{detail or jdetail}")
     drifted = committed_tree_drift(worktree, data, commit_sha)
     if drifted and not accept_tree_drift:
         shown = ", ".join(drifted[:10]) + (f" 等共 {len(drifted)} 项" if len(drifted) > 10 else "")

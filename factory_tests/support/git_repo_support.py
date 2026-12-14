@@ -97,9 +97,13 @@ def install_fake_md_kx(bin_parent: Path, monkeypatch: Any = None) -> Path:
     fake_bin = bin_parent / "bin_md"
     fake_bin.mkdir(parents=True, exist_ok=True)
     fake_md = fake_bin / "md_kx"
-    if not fake_md.exists():
-        fake_md.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n", encoding="utf-8")
-        fake_md.chmod(0o755)
+    if not fake_md.exists() and not fake_md.is_symlink():
+        sys_true = Path("/usr/bin/true")
+        if os.name != "nt" and sys_true.is_file():
+            fake_md.symlink_to(sys_true)
+        else:
+            fake_md.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_md.chmod(0o755)
     if monkeypatch is not None:
         monkeypatch.setenv("PATH", str(fake_bin) + os.pathsep + os.environ.get("PATH", ""))
     return fake_bin
@@ -386,10 +390,13 @@ def fast_copy_repo(
     bin_parent: Path | None = None,
     monkeypatch: Any = None,
 ) -> Path:
-    """高速复制种子并按需在用例环境中安装 fake md_kx 替身。"""
+    """高速复制种子并按需在用例环境中安装 fake md_kx 替身与受控 Git 配置隔离。"""
     repo = copy_seed_repo(seed, target)
-    if bin_parent is not None and monkeypatch is not None:
-        install_fake_md_kx(bin_parent, monkeypatch)
+    if monkeypatch is not None:
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+        if bin_parent is not None:
+            install_fake_md_kx(bin_parent, monkeypatch)
     return repo
 
 

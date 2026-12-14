@@ -52,7 +52,12 @@ def test_execution_claim_serializes_two_contexts_and_requires_stopped_takeover(g
     _reserve(git_repo, "t0001")
 
     def claim(owner):
-        return _task_cli(git_repo, "recovery", "resume", "t0001", "--owner-id", owner)
+        return subprocess.run(
+            [sys.executable, str(git_repo / ".repo_template/scripts/task.py"),
+             "recovery", "resume", "t0001", "--owner-id", owner],
+            cwd=git_repo, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=120,
+        )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(claim, ["session_a", "session_b"]))
@@ -365,8 +370,7 @@ def test_actual_product_opencode_commands_in_sync():
     assert not drifts, f"repo 产物根目录 OpenCode 派生命令未同步（请运行 link-skills）：{drifts}"
 
 
-@pytest.mark.parametrize("configured", [False, True])
-def test_actual_product_export_is_clean_and_passes_contract(tmp_path, configured):
+def test_actual_product_export_is_clean_and_passes_contract(tmp_path):
     product = SCRIPTS.parents[1]
     product_status = opencode_commands_status(sync=ctx.SyncContext.for_consumer(product))
     assert product_status and all(item["state"] == "same" for item in product_status)
@@ -392,16 +396,24 @@ def test_actual_product_export_is_clean_and_passes_contract(tmp_path, configured
     (factory / "repo/.env").write_text("dirty secret")
     target = tmp_path / "exported"
     export_template(factory, target)
-    if configured:
-        configure_project_verification(target)
-        assert not (target / ".repo_template/sync_state.json").exists()
     assert not (target / ".env").exists()
     assert not (target / ".claude").exists()
     assert all(path.is_symlink() and path.exists() for path in (target / ".agents/skills").iterdir())
     target_status = opencode_commands_status(sync=ctx.SyncContext.for_consumer(target))
     assert target_status and all(item["state"] == "same" for item in target_status)
-    result = subprocess.run([sys.executable, "-m", "pytest", ".repo_template/tests", "-q", "-m", "contract"],
-                            cwd=target, capture_output=True, text=True, timeout=120)
+    # 1. 未配置项目验证策略时跑完整契约测试集（零跳过）。
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", ".repo_template/tests", "-q", "-m", "contract", "-n", "2"],
+        cwd=target, capture_output=True, text=True, timeout=120,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
-    if configured:
-        assert "1 skipped" in result.stdout
+    assert "skipped" not in result.stdout
+    # 2. 显式配置项目验证策略后，仅影响 testing.md 默认命令检查（1 skipped）且不产生 sync_state。
+    configure_project_verification(target)
+    assert not (target / ".repo_template/sync_state.json").exists()
+    configured_res = subprocess.run(
+        [sys.executable, "-m", "pytest", ".repo_template/tests/test_contract_suite.py", "-q", "-m", "contract"],
+        cwd=target, capture_output=True, text=True, timeout=120,
+    )
+    assert configured_res.returncode == 0, configured_res.stdout + configured_res.stderr
+    assert "1 skipped" in configured_res.stdout

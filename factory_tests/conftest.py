@@ -5,6 +5,9 @@ repo/.repo_template/scripts 的脚本模块与 repo/.repo_template/tests 的 rev
 提供 session 作用域种子仓库 fixture 与用例级高速复制 fixture。
 """
 
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -35,6 +38,26 @@ from git_repo_support import (
     fast_copy_repo,
     validate_seed,
 )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _bypass_macos_xcrun_git_shim(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """macOS 上 /usr/bin/git 是 xcrun 二次派发桩（每次调用多耗 ~8ms）；会话内指向真实 git 二进制。"""
+    if sys.platform != "darwin" or shutil.which("git") != "/usr/bin/git":
+        return
+    try:
+        res = subprocess.run(
+            ["xcrun", "--find", "git"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except OSError:
+        return
+    real_git = Path(res.stdout.strip())
+    if res.returncode != 0 or not real_git.is_file() or str(real_git) == "/usr/bin/git":
+        return
+    bin_dir = tmp_path_factory.mktemp("direct_git_bin")
+    (bin_dir / "git").symlink_to(real_git)
+    os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
 
 
 @pytest.fixture(scope="session")

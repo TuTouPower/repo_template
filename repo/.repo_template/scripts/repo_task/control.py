@@ -221,7 +221,7 @@ def _recovery_hint(tid: str) -> str:
     return f"运行 `python3 .repo_template/scripts/task.py recovery inspect {tid}` 判定现场"
 
 
-def _require_fresh_run(tid: str, *, repo: ctx.RepoContext) -> None:
+def _require_fresh_run(tid: str, *, repo: ctx.RepoContext) -> dict:
     """run-begin 只接受从未执行过的 todo task；既有现场一律交给 recovery。"""
     hint = _recovery_hint(tid)
     task = discover_effective_tasks(repo=repo).get(tid)
@@ -246,6 +246,7 @@ def _require_fresh_run(tid: str, *, repo: ctx.RepoContext) -> None:
         ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo
     ).returncode == 0:
         sys.exit(f"run-begin 拒绝：分支 {branch!r} 已存在；{hint}，不做隐式恢复")
+    return task
 
 
 @control_locked
@@ -258,7 +259,7 @@ def cmd_run_begin(args):
         sys.exit(f"tid 非法：{tid!r}")
     if not owner_id:
         sys.exit("owner_id 必须是非空会话标识")
-    _require_fresh_run(tid, repo=repo)
+    fresh_task = _require_fresh_run(tid, repo=repo)
     step = "start"
     try:
         # start 的进度文本走 stderr，保持 stdout 仅输出 JSON identity
@@ -283,7 +284,7 @@ def cmd_run_begin(args):
         "tid": tid,
         "attempt": reserved["attempt"],
         "execution_id": reserved["execution_id"],
-        "branch": f"{tid}_{discover_effective_tasks(repo=repo)[tid]['slug']}",
+        "branch": f"{tid}_{fresh_task['slug']}",
         "worktree": str((repo.primary_root / repo.worktree_rel(tid)).resolve()),
         "owner_id": owner_id,
     })
@@ -338,10 +339,11 @@ def cmd_run_close(args):
     if not terminal and record["state"] != "running":
         sys.exit(f"run-close 拒绝：{tid} attempt={attempt} state={record['state']!r}，无法关闭")
     sha = None
+    verified_branch = None
     if args.result == "done":
         # 先验证再写：任何 ledger 写入前确认分支 tip 已是带 exact handoff 的实现 commit
         try:
-            _, sha = _resolve_integrate_branch(tid, repo=repo)
+            verified_branch, sha = _resolve_integrate_branch(tid, repo=repo)
         except ctx.TaskDataError as error:
             sys.exit(f"report=done 拒绝：{error}；先在 worktree 执行 finish")
         require_report_done_ready(tid, attempt, execution_id, repo=repo)
@@ -363,7 +365,12 @@ def cmd_run_close(args):
             written.append("report")
         step = "cleanup"
         if args.result == "done":
-            print(_cleanup_worktree(tid, attempt, execution_id, repo=repo), file=sys.stderr)
+            print(
+                _cleanup_worktree(
+                    tid, attempt, execution_id, repo=repo, _verified_branch=verified_branch,
+                ),
+                file=sys.stderr,
+            )
             written.append("cleanup")
         session_id = _resolve_session_id(getattr(args, "session_id", None))
         if session_id:

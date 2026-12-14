@@ -11,14 +11,11 @@ import pytest
 
 from repo_task import commit_txn, context as ctx, lifecycle
 from repo_task.documents import parse_front_matter
-from task_flow_support import _run, finish_cli, git_in, prepare_finish
+from task_flow_support import _run, finish_cli, git_in, prepare_finish, run_task_cli
 
 
 def _task_cli(cwd: Path, *args: str):
-    return _run(
-        [sys.executable, str(Path(cwd) / ".repo_template/scripts/task.py"), *args],
-        cwd,
-    )
+    return run_task_cli(cwd, *args)
 
 
 def _fill_placeholders(text: str) -> str:

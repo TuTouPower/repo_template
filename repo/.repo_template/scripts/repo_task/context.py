@@ -55,15 +55,71 @@ def _primary_root_from_common(common: Path) -> Path:
     return common.parent if common.name == ".git" else common
 
 
+def _fast_git_common_dir(code_root: Path) -> Path | None:
+    """标准 .git 目录或 linked worktree commondir 的纯 Python 快路径。"""
+    private = _fast_git_private_dir(code_root)
+    if private is None:
+        return None
+    try:
+        cd_file = private / "commondir"
+        if not cd_file.exists():
+            return private
+        if cd_file.is_file():
+            raw = cd_file.read_text(encoding="utf-8", errors="strict").strip()
+            if raw and "\n" not in raw:
+                common = Path(raw)
+                common = common.resolve() if common.is_absolute() else (private / common).resolve()
+                if (common / "HEAD").is_file():
+                    return common
+    except (OSError, UnicodeError):
+        return None
+    return None
+
+
 def common_state_dir(code_root: Path) -> Path:
     """主仓与 worktree 共享的模板状态目录。"""
-    return git_common_dir(Path(code_root)) / "repo_template"
+    root = Path(code_root)
+    fast = _fast_git_common_dir(root)
+    common = fast if fast is not None else git_common_dir(root)
+    return common / "repo_template"
 
 
-def git_private_dir(code_root: Path) -> Path:
-    """当前工作区的私有 Git 目录；linked worktree 返回其独立 gitdir。"""
-    if not (code_root / ".git").exists():
-        return code_root
+_GIT_ENV_OVERRIDE_KEYS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+
+
+def _fast_git_private_dir(code_root: Path) -> Path | None:
+    """标准 .git 目录或 linked worktree 单行 gitdir 文件的纯 Python 快路径。"""
+    if any(key in os.environ for key in _GIT_ENV_OVERRIDE_KEYS):
+        return None
+    dot_git = code_root / ".git"
+    try:
+        if dot_git.is_symlink():
+            return None
+        if dot_git.is_dir():
+            return dot_git.resolve() if (dot_git / "HEAD").is_file() else None
+        if dot_git.is_file():
+            raw = dot_git.read_text(encoding="utf-8", errors="strict").strip()
+            if not raw.startswith("gitdir:"):
+                return None
+            target = raw[len("gitdir:"):].strip()
+            if not target or "\n" in target:
+                return None
+            candidate = Path(target)
+            if not candidate.is_absolute():
+                candidate = (code_root / candidate).resolve()
+            else:
+                candidate = candidate.resolve()
+            return candidate if (candidate / "HEAD").is_file() else None
+    except (OSError, UnicodeError):
+        return None
+    return None
+
+
+def require_git_private_dir(code_root: Path) -> Path:
+    """严格解析当前工作区的私有 Git 目录；非 Git 目录或解析失败一律抛 TaskDataError。"""
+    fast = _fast_git_private_dir(code_root)
+    if fast is not None:
+        return fast
     try:
         result = subprocess.run(
             ["git", "-C", str(code_root), "rev-parse", "--absolute-git-dir"],
@@ -74,6 +130,13 @@ def git_private_dir(code_root: Path) -> Path:
     if result.returncode != 0 or not result.stdout.strip():
         raise TaskDataError(f"无法解析 {code_root} 的 Git 私有目录")
     return Path(result.stdout.strip())
+
+
+def git_private_dir(code_root: Path) -> Path:
+    """当前工作区的私有 Git 目录；linked worktree 返回其独立 gitdir。"""
+    if not (code_root / ".git").exists():
+        return code_root
+    return require_git_private_dir(code_root)
 
 
 @dataclass(frozen=True)
@@ -90,6 +153,7 @@ class RepoContext:
     primary_root: Path
     _common_dir: Path | None = field(default=None, init=False, repr=False, compare=False)
     _state_dir: Path | None = field(default=None, init=False, repr=False, compare=False)
+    _private_dir: Path | None = field(default=None, init=False, repr=False, compare=False)
 
     @classmethod
     def for_root(cls, root: Path, *, primary_root: Path | None = None) -> RepoContext:
@@ -165,8 +229,24 @@ class RepoContext:
         return self.state_dir / "sync_state.json"
 
     @property
+    def private_dir(self) -> Path:
+        private = self._private_dir
+        if private is None:
+            private = git_private_dir(self.root)
+            object.__setattr__(self, "_private_dir", private)
+        return private
+
+    @property
+    def primary_context(self) -> RepoContext:
+        if self.root == self.primary_root:
+            return self
+        context = RepoContext(root=self.primary_root, primary_root=self.primary_root)
+        object.__setattr__(context, "_common_dir", self.common_dir)
+        return context
+
+    @property
     def execution_context_path(self) -> Path:
-        return git_private_dir(self.root) / "repo-task-execution.json"
+        return self.private_dir / "repo-task-execution.json"
 
     def rel(self, path: Path) -> str:
         for base in (self.root, self.primary_root):

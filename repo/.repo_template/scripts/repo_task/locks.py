@@ -67,8 +67,44 @@ def unlock_fh(fh) -> None:
         fcntl.flock(fh, fcntl.LOCK_UN)
 
 
+def _fast_common_dir(repo_root: Path) -> Path | None:
+    if any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")):
+        return None
+    dot_git = repo_root / ".git"
+    try:
+        if dot_git.is_symlink():
+            return None
+        if dot_git.is_dir():
+            if (dot_git / "HEAD").is_file() and not (dot_git / "commondir").exists():
+                return dot_git.resolve()
+            return None
+        if dot_git.is_file():
+            raw = dot_git.read_text(encoding="utf-8", errors="strict").strip()
+            if not raw.startswith("gitdir:"):
+                return None
+            target = raw[len("gitdir:"):].strip()
+            if not target or "\n" in target:
+                return None
+            private = Path(target)
+            private = private.resolve() if private.is_absolute() else (repo_root / private).resolve()
+            cd_file = private / "commondir"
+            if cd_file.is_file():
+                rel = cd_file.read_text(encoding="utf-8", errors="strict").strip()
+                if rel and "\n" not in rel:
+                    common = Path(rel)
+                    common = common.resolve() if common.is_absolute() else (private / common).resolve()
+                    if (common / "HEAD").is_file():
+                        return common
+    except (OSError, UnicodeError):
+        return None
+    return None
+
+
 def git_common_dir(repo_root: Path) -> Path:
     """返回所有 worktree 共享的 git 公共目录绝对路径。"""
+    fast = _fast_common_dir(repo_root)
+    if fast is not None:
+        return fast
     import subprocess
 
     result = subprocess.run(
@@ -134,9 +170,11 @@ def file_lock(lock_path: Path, *, blocking: bool = True):
 
 
 @contextmanager
-def git_common_lock(repo_root: Path, name: str, *, blocking: bool = True):
+def git_common_lock(
+    repo_root: Path, name: str, *, blocking: bool = True, common_dir: Path | None = None,
+):
     """Serialize Git shared state; validation children fail fast on this repo."""
-    common = git_common_dir(repo_root).resolve()
+    common = (common_dir if common_dir is not None else git_common_dir(repo_root)).resolve()
     validating = os.environ.get(VALIDATION_COMMON_DIR)
     if name == CONTROL_LOCK_NAME and validating and Path(validating).resolve() == common:
         from .context import TaskDataError
@@ -145,9 +183,10 @@ def git_common_lock(repo_root: Path, name: str, *, blocking: bool = True):
         yield
 
 
-def validation_environment(repo_root: Path):
+def validation_environment(repo_root: Path, *, common_dir: Path | None = None):
     environment = os.environ.copy()
-    environment[VALIDATION_COMMON_DIR] = str(git_common_dir(repo_root).resolve())
+    common = (common_dir if common_dir is not None else git_common_dir(repo_root)).resolve()
+    environment[VALIDATION_COMMON_DIR] = str(common)
     return environment
 
 
@@ -166,6 +205,6 @@ def control_locked(function):
     @wraps(function)
     def locked(*args, **kwargs):
         repo = _repo_from_call(args, kwargs)
-        with git_common_lock(repo.primary_root, CONTROL_LOCK_NAME):
+        with git_common_lock(repo.primary_root, CONTROL_LOCK_NAME, common_dir=repo.common_dir):
             return function(*args, **kwargs)
     return locked
