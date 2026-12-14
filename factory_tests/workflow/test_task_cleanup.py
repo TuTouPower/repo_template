@@ -178,3 +178,35 @@ def test_cleanup_worktree_rejects_prefix_collision_branch(git_repo):
     assert "存在多个本地 task 分支" in err
     assert "t0001_scratch" in err
     assert worktree.exists()
+
+
+def test_cleanup_worktree_rejects_when_verified_sha_drifted(git_repo):
+    """run-close 传入 _verified_sha 后，若分支 tip 在清理前发生漂移，拒绝删除 worktree。"""
+    repo_ctx = ctx.RepoContext.for_root(git_repo)
+    _start(git_repo)
+    identity = _reserve(git_repo, "t0001")
+    worktree = _worktree_path(git_repo)
+    _check_ac(worktree, "t0001", "alpha")
+    mark_done(worktree, "t0001")
+    base_sha = _git(worktree, "rev-parse", "HEAD").stdout.strip()
+    _write_handoff(worktree, "t0001", "alpha", identity, base_sha)
+    _git(worktree, "add", "-A")
+    _git(worktree, "commit", "-m", "feat(t0001): complete alpha")
+    verified_sha = _git(worktree, "rev-parse", "HEAD").stdout.strip()
+    attempts.terminal_attempt("t0001", identity["attempt"], identity["execution_id"], "completed", repo=repo_ctx)
+    attempts.report_attempt("t0001", identity["attempt"], identity["execution_id"], "done", sha=verified_sha, repo=repo_ctx)
+    # 模拟外部 git 在写账本后、删 worktree 前推进分支 tip（worktree 依然干净）
+    _git(worktree, "commit", "--allow-empty", "-m", "unexpected post-verify commit")
+    assert _git(worktree, "status", "--porcelain").stdout.strip() == ""
+
+    with pytest.raises(SystemExit) as exc:
+        integration._cleanup_worktree(
+            "t0001",
+            identity["attempt"],
+            identity["execution_id"],
+            repo=repo_ctx,
+            _verified_branch="t0001_alpha",
+            _verified_sha=verified_sha,
+        )
+    assert "发生变化" in str(exc.value)
+    assert worktree.exists()

@@ -590,12 +590,18 @@ def _cleanup_worktree(
     *,
     repo: ctx.RepoContext,
     _verified_branch: str | None = None,
+    _verified_sha: str | None = None,
 ) -> str:
     """Exact cleanup of one terminal attempt's worktree; returns the result line."""
     try:
         _require_execution_gate(tid, attempt, execution_id, repo=repo)
-        if _verified_branch is not None:
-            branch = _verified_branch
+        if _verified_branch is not None and _verified_sha is not None:
+            branch, current_sha = resolve_local_branch(_verified_branch, repo=repo)
+            if current_sha != _verified_sha:
+                raise ctx.TaskDataError(
+                    f"分支 {branch!r} tip 在关闭期间发生变化"
+                    f"（已验证 {_verified_sha[:12]}，当前 {current_sha[:12]}）；拒绝清理 worktree"
+                )
         else:
             branch, _ = _resolve_integrate_branch(tid, repo=repo)
             _verify_exact_handoff(tid, attempt, execution_id, repo=repo)
@@ -614,6 +620,12 @@ def _cleanup_worktree(
     current = _git(["rev-parse", "--abbrev-ref", "HEAD"], root=path, repo=repo)
     if current.returncode != 0 or current.stdout.strip() != branch:
         sys.exit(f"{rel} 当前分支与登记 ownership 不符；拒绝清理")
+    if _verified_sha is not None:
+        wt_head = _get_head(repo=ctx.RepoContext(root=path, primary_root=repo.primary_root))
+        if wt_head != _verified_sha:
+            sys.exit(
+                f"{rel} 当前 HEAD {wt_head[:12]} 与已验证提交 {_verified_sha[:12]} 不符；拒绝清理"
+            )
     dirty = porcelain_entries(path, repo=repo)
     if dirty:
         sys.exit(

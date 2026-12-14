@@ -367,7 +367,12 @@ def cmd_run_close(args):
         if args.result == "done":
             print(
                 _cleanup_worktree(
-                    tid, attempt, execution_id, repo=repo, _verified_branch=verified_branch,
+                    tid,
+                    attempt,
+                    execution_id,
+                    repo=repo,
+                    _verified_branch=verified_branch,
+                    _verified_sha=sha,
                 ),
                 file=sys.stderr,
             )

@@ -605,6 +605,17 @@ def verify_committed_tree(
 ) -> tuple[str, list[str]]:
     """清理快照之前复验落盘 tree；hook 改写默认保留恢复证据，显式确认时复验全部安全不变量。"""
     if _verified_commit_sha is not None:
+        locks = _locks_present(worktree)
+        if locks:
+            raise ctx.TaskDataError(
+                f"无法认领提交：Git 锁仍在（{', '.join(locks)}），子进程可能未结束"
+            )
+        current_head = _head(worktree)
+        if current_head != _verified_commit_sha:
+            raise ctx.TaskDataError(
+                f"无法认领提交：HEAD 在提交验收期间发生变化"
+                f"（已验证 {_verified_commit_sha[:12]}，当前 {(current_head or 'unknown')[:12]}）；保留 journal"
+            )
         commit_sha = _verified_commit_sha
     else:
         commit_sha, detail = find_committed_sha(worktree, data)

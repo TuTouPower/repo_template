@@ -1065,6 +1065,7 @@ def _check_markdown_format(task_dir: Path, *, repo) -> None:
 def _verify_post_commit_scope(
     review_scope: str, diff_anchor: str, task_rel: str, tid: str, *, repo,
     before_entries=None,
+    ref: str = "HEAD",
 ) -> None:
     """提交后统一核对 review scope 重算（正常路径与所有 committed 分支共用，P1-2）。
 
@@ -1074,7 +1075,7 @@ def _verify_post_commit_scope(
 
     try:
         actual_scope = review_scope_fingerprint(
-            diff_anchor, task_rel, ref="HEAD", repo=repo, before_entries=before_entries,
+            diff_anchor, task_rel, ref=ref, repo=repo, before_entries=before_entries,
         )
     except ctx.TaskDataError as error:
         sys.exit(
@@ -1366,6 +1367,7 @@ def _accept_finish_txn(
             transaction["review_scope"], transaction["diff_anchor"], transaction["task_rel"], transaction["tid"],
             repo=worktree_repo,
             before_entries=before_entries,
+            ref=_verified_commit_sha or "HEAD",
         )
     commit_sha, drifted = verify_committed_tree(
         worktree,
@@ -1479,7 +1481,7 @@ def _settle_stale_finish_txn(tid: str, *, repo) -> None:
 def _finish_direct_locked(args) -> None:
     """主仓 main 直修收尾：draft -> done[delivery_mode=direct] + 持久事务单次 commit；失败按事务语义恢复。"""
     from .commit_txn import (
-        begin, judge, mark_phase, stage, write_file, run_git_commit,
+        begin, find_committed_sha, judge, mark_phase, stage, write_file, run_git_commit,
         txn_lock_path,
     )
     from .finalization import check_finalization
@@ -1644,7 +1646,7 @@ def cmd_finish(args):
 def _finish_standard_locked(args) -> None:
     """标准通道收尾与其它控制面写命令同域互斥（控制锁外层、txn 锁内层，与 direct 同序）。"""
     from .commit_txn import (
-        begin, judge, mark_phase, stage, write_file, run_git_commit,
+        begin, find_committed_sha, judge, mark_phase, stage, write_file, run_git_commit,
         txn_lock_path,
     )
     from .locks import file_lock
@@ -1692,10 +1694,10 @@ def _finish_standard_locked(args) -> None:
                 worktree, txn, tid,
                 f"git commit 失败（pre-commit / commit-msg hook 拒绝或其它原因）：\n{detail}",
             )
-        verdict, detail = judge(worktree, txn)
-        if verdict != "committed":
-            sys.exit(f"finish=FAIL：提交无法认领（{detail}）；保留 journal 与快照，按 recovery inspect {tid} 核查")
-        committed_head = _get_head(repo=repo)
+        committed_sha, detail = find_committed_sha(worktree, txn)
+        if committed_sha is None:
+            _, jdetail = judge(worktree, txn)
+            sys.exit(f"finish=FAIL：提交无法认领（{detail or jdetail}）；保留 journal 与快照，按 recovery inspect {tid} 核查")
         mark_phase(worktree, txn, "committed")
         try:
             _accept_finish_txn(
@@ -1703,7 +1705,7 @@ def _finish_standard_locked(args) -> None:
                 txn,
                 repo=repo,
                 before_entries=plan["before_entries"],
-                _verified_commit_sha=committed_head,
+                _verified_commit_sha=committed_sha,
             )
         except ctx.TaskDataError as error:
             hint = (
@@ -1712,7 +1714,7 @@ def _finish_standard_locked(args) -> None:
                 else f"；运行 `python3 .repo_template/scripts/task.py recovery txn-clear {tid}`"
             )
             sys.exit(f"finish=FAIL：实现提交已验证，事务清理失败（{error}）{hint}")
-        print(f"finish=OK {tid} commit={_get_head(repo=repo)}")
+        print(f"finish=OK {tid} commit={committed_sha}")
 
 @control_locked
 def cmd_drop(args):

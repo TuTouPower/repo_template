@@ -213,3 +213,23 @@ def test_bind_statusline_degrades_exception(capfd, monkeypatch):
     assert "状态行绑定" in err and "has no attribute" in err
 
 
+def test_verify_committed_tree_rejects_moved_head_with_verified_sha(tmp_path):
+    """verify_committed_tree 即使拿到首次验证通过的 SHA，清理前若 HEAD 漂移仍必须拒绝。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_run(repo, "init", "-b", "main")
+    git_run(repo, "config", "user.email", "t@t")
+    git_run(repo, "config", "user.name", "t")
+    (repo / "f.txt").write_text("1\n", encoding="utf-8")
+    git_run(repo, "add", "f.txt")
+    git_run(repo, "commit", "-m", "c1")
+    sha1 = git_run(repo, "rev-parse", "HEAD").stdout.strip()
+    tree1 = git_run(repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+    # 模拟外部进程产生同 tree 的新提交，使当前 HEAD 偏离首次验证的 sha1
+    git_run(repo, "commit", "--allow-empty", "-m", "c2 same tree")
+
+    data = {**_valid_journal(), "expected_tree": tree1, "phase": "committed"}
+    with pytest.raises(ctx.TaskDataError, match="HEAD 在提交验收期间发生变化"):
+        commit_txn.verify_committed_tree(repo, data, _verified_commit_sha=sha1)
+
+

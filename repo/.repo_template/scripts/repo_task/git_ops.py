@@ -129,7 +129,12 @@ def _read_head_ref_or_sha(git_dir: Path) -> tuple[str | None, str | None]:
 
 def _read_ref_sha(common_dir: Path, ref_name: str, _depth: int = 0) -> str | None:
     """按 loose ref → packed-refs 顺序解析引用 SHA；不存在返回 None。"""
-    if _depth > 5 or not ref_name or ".." in Path(ref_name).parts:
+    if (
+        _depth > 5
+        or not ref_name
+        or any(ch in ref_name for ch in ("\0", "\n", "\r"))
+        or ".." in Path(ref_name).parts
+    ):
         return None
     loose = common_dir / ref_name
     try:
@@ -178,36 +183,17 @@ def _list_local_branches_fast(common_dir: Path) -> list[str] | None:
     return sorted(branches)
 
 
-def _local_init_default_branch(common_dir: Path) -> tuple[bool, str | None]:
-    """解析本地 .git/config 中的 init.defaultBranch。
+def _local_config_may_set_default_branch(common_dir: Path) -> bool:
+    """保守否定判断：仅当本地 .git/config 既不含 defaultbranch 也不含 include 时返回 False。
 
-    返回 (usable, value)：含 include/includeIf 时 usable=False（回退 git config）；
-    否则 usable=True，value 为字符串（含显式空串 ""）或 None（本地未配置）。
+    一旦出现任一关键词或文件不可读，一律回退 `git config` 解析，避免手写解析器偏离
+    Git 配置语法（行尾注释、引号转义、续行、include 等）。
     """
     try:
-        cfg_text = (common_dir / "config").read_text(encoding="utf-8", errors="strict")
+        lowered = (common_dir / "config").read_text(encoding="utf-8", errors="strict").lower()
     except (OSError, UnicodeError):
-        return False, None
-    section = ""
-    found: str | None = None
-    for raw_line in cfg_text.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith(("#", ";")):
-            continue
-        if line.startswith("[") and line.endswith("]"):
-            header = line[1:-1].strip().lower()
-            if header == "include" or header.startswith(("include ", "includeif ")):
-                return False, None
-            section = header
-            continue
-        if section == "init" and "=" in line:
-            key, val = line.split("=", 1)
-            if key.strip().lower() == "defaultbranch":
-                cleaned = val.strip()
-                if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] == '"':
-                    cleaned = cleaned[1:-1]
-                found = cleaned
-    return True, found
+        return True
+    return "defaultbranch" in lowered or "include" in lowered
 
 
 def in_progress_git_operations(
@@ -402,11 +388,12 @@ def default_branch(
             r = _git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], root=root)
             if r.returncode == 0 and r.stdout.strip():
                 return r.stdout.strip().removeprefix("origin/")
-        usable, local_cfg = _local_init_default_branch(common_dir)
         cfg_val: str | None = None
-        if usable and local_cfg is not None:
-            cfg_val = local_cfg
-        elif usable and os.environ.get("GIT_CONFIG_NOSYSTEM") == "1" and os.environ.get("GIT_CONFIG_GLOBAL") in (os.devnull, ""):
+        if (
+            not _local_config_may_set_default_branch(common_dir)
+            and os.environ.get("GIT_CONFIG_NOSYSTEM") == "1"
+            and os.environ.get("GIT_CONFIG_GLOBAL") in (os.devnull, "")
+        ):
             cfg_val = ""
         else:
             r = _git(["config", "--get", "init.defaultBranch"], root=root)
@@ -480,10 +467,10 @@ def resolve_local_branch(
         sha = _read_ref_sha(dirs[1], ref)
         if sha is not None:
             return name, sha
-    r = _git(["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], repo=repo)
+    if _git(["show-ref", "--verify", "--quiet", ref], repo=repo).returncode != 0:
+        raise ctx.TaskDataError(f"本地分支不存在：{name!r}")
+    r = _git(["rev-parse", f"{ref}^{{commit}}"], repo=repo)
     if r.returncode != 0 or not r.stdout.strip():
-        if _git(["show-ref", "--verify", "--quiet", ref], repo=repo).returncode != 0:
-            raise ctx.TaskDataError(f"本地分支不存在：{name!r}")
         raise ctx.TaskDataError(f"无法解析本地分支 {name!r} 的 HEAD")
     return name, r.stdout.strip()
 

@@ -20,6 +20,7 @@ from repo_task.git_ops import (
     _parse_cat_file_batch_output,
     batch_cat_file,
     default_branch,
+    resolve_local_branch,
 )
 from repo_task.integration import _materialize_task_dir_from_ref, _validate_task_dir_tree_modes
 from repo_task.store import (
@@ -465,3 +466,40 @@ def test_default_branch_does_not_use_current_feature_branch(tmp_path: Path) -> N
     with pytest.raises(ctx.TaskDataError, match="无法确定主干分支") as excinfo:
         default_branch(root=repo)
     assert "feature-x" not in str(excinfo.value)
+
+
+def test_default_branch_honors_git_config_inline_comment(tmp_path: Path) -> None:
+    """本地 .git/config 含行尾注释（如 `defaultBranch = develop # primary`）时须交由 git config 正确识别。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_run(repo, "init", "-b", "main")
+    (repo / "README.md").write_text("x\n", encoding="utf-8")
+    git_run(repo, "add", "README.md")
+    git_run(repo, "commit", "-m", "init")
+    git_run(repo, "branch", "develop")
+    cfg = repo / ".git/config"
+    cfg.write_text(
+        cfg.read_text(encoding="utf-8") + "\n[init]\n\tdefaultBranch = develop # primary\n",
+        encoding="utf-8",
+    )
+    assert default_branch(root=repo) == "develop"
+
+
+def test_resolve_local_branch_rejects_revision_expressions(tmp_path: Path) -> None:
+    """resolve_local_branch 仅接受精确本地分支名，拒绝 main~0 / main~1 / main^ / main@{0} 等版本表达式。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_run(repo, "init", "-b", "main")
+    (repo / "a.txt").write_text("1\n", encoding="utf-8")
+    git_run(repo, "add", "a.txt")
+    git_run(repo, "commit", "-m", "c1")
+    (repo / "a.txt").write_text("2\n", encoding="utf-8")
+    git_run(repo, "add", "a.txt")
+    git_run(repo, "commit", "-m", "c2")
+
+    repo_ctx = ctx.RepoContext.for_root(repo)
+    name, sha = resolve_local_branch("main", repo=repo_ctx)
+    assert name == "main" and sha == git_run(repo, "rev-parse", "refs/heads/main").stdout.strip()
+    for expr in ("main~0", "main~1", "main^", "main@{0}", "HEAD"):
+        with pytest.raises(ctx.TaskDataError, match="本地分支不存在"):
+            resolve_local_branch(expr, repo=repo_ctx)

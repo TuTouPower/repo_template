@@ -193,3 +193,16 @@ def test_review_scope_large_file_limit_and_streaming(git_repo, monkeypatch):
     with pytest.raises(monitoring.ctx.TaskDataError, match="review scope 文件过大"):
         monitoring._review_worktree(repo, "t0001_first")
 
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_review_scope_detects_worktree_edits_under_index_ignore_flags(git_repo, flag):
+    """review 指纹按工作区真实内容计算，不因 assume-unchanged / skip-worktree 漏检改动。"""
+    repo, anchor = git_repo
+    before = _fingerprint(repo, anchor)
+    _git(repo, "update-index", flag, "README.md")
+    (repo / "README.md").write_text("tampered while assume-unchanged\n", encoding="utf-8")
+    # Git ls-files -m 会跳过该文件，但 review scope 必须察觉内容已变更。
+    assert _git(repo, "ls-files", "-m").stdout.strip() == ""
+    after = _fingerprint(repo, anchor)
+    assert after != before
+

@@ -555,26 +555,11 @@ _REVIEW_MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB 单文件上限（Issue #50）
 
 
 def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
-    cached_out = _required_git_bytes(["ls-files", "--stage", "-z"], root)
-    cached_entries: dict[str, tuple[str, str]] = {}
-    unmerged: set[str] = set()
-    for item in cached_out.split(b"\0"):
-        if not item:
-            continue
-        meta, raw_p = item.split(b"\t", 1)
-        mode, oid, stage = meta.decode("ascii").split()
-        rel = os.fsdecode(raw_p)
-        cached_entries[rel] = (mode, oid)
-        if stage != "0":
-            unmerged.add(rel)
+    cached_data = _required_git_bytes(["ls-files", "--cached", "-z"], root)
+    others_data = _required_git_bytes(["ls-files", "--others", "--exclude-standard", "-z"], root)
 
-    dirty_out = _required_git_bytes(
-        ["ls-files", "-m", "-d", "-o", "--exclude-standard", "-z"], root
-    )
-    dirty_and_others = {os.fsdecode(raw) for raw in dirty_out.split(b"\0") if raw}
-    others = dirty_and_others - set(cached_entries)
-    dirty_tracked = (dirty_and_others & set(cached_entries)) | unmerged
-    rehash_all = any(Path(p).name == ".gitattributes" for p in dirty_and_others)
+    cached = {os.fsdecode(raw) for raw in cached_data.split(b"\0") if raw}
+    others = {os.fsdecode(raw) for raw in others_data.split(b"\0") if raw}
 
     untracked_symlinks = [p for p in others if (root / p).is_symlink()]
     if untracked_symlinks:
@@ -593,7 +578,7 @@ def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
     algorithm: str | None = None
     tree: dict[str, tuple[str, str]] = {}
     to_hash: list[tuple[str, str, str]] = []
-    for physical in sorted(set(cached_entries) | others):
+    for physical in sorted(cached | others):
         path = _review_scope_path(physical, task_name)
         if path is None:
             continue
@@ -604,20 +589,11 @@ def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
         except FileNotFoundError:
             continue  # tracked deletion
         if stat.S_ISLNK(mode):
-            cached_item = cached_entries.get(physical)
-            if (
-                not rehash_all
-                and cached_item is not None
-                and cached_item[0] == "120000"
-                and physical not in dirty_tracked
-            ):
-                tree[path] = cached_item
-            else:
-                if algorithm is None:
-                    algorithm = _required_git_bytes(["rev-parse", "--show-object-format"], root).decode().strip()
-                content = os.fsencode(os.readlink(source))
-                blob = f"blob {len(content)}\0".encode() + content
-                tree[path] = ("120000", hashlib.new(algorithm, blob).hexdigest())
+            if algorithm is None:
+                algorithm = _required_git_bytes(["rev-parse", "--show-object-format"], root).decode().strip()
+            content = os.fsencode(os.readlink(source))
+            blob = f"blob {len(content)}\0".encode() + content
+            tree[path] = ("120000", hashlib.new(algorithm, blob).hexdigest())
         elif stat.S_ISREG(mode):
             git_mode = "100755" if mode & 0o111 else "100644"
             size = st.st_size
@@ -626,16 +602,9 @@ def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
                     f"review scope 文件过大（{physical} 达到 {size // (1024 * 1024)}MB，上限 50MB）；"
                     "请将其放入 .gitignore 或划入排除目录"
                 )
-            cached_item = cached_entries.get(physical)
-            if (
-                not rehash_all
-                and cached_item is not None
-                and cached_item[0] in ("100644", "100755")
-                and physical not in dirty_tracked
-            ):
-                tree[path] = (git_mode, cached_item[1])
-            else:
-                to_hash.append((path, physical, git_mode))
+            # 对 review 范围内全部常规文件按实际磁盘内容批量哈希，不复用 index OID，
+            # 防止 assume-unchanged / skip-worktree 等索引标记让工作区修改绕过 review 指纹。
+            to_hash.append((path, physical, git_mode))
         elif stat.S_ISDIR(mode):
             # Gitlinks are opaque dependencies. Bind their checked-out commit.
             git_mode = "160000"
