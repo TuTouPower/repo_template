@@ -401,6 +401,16 @@ def test_commonmark_backtick_escaping_exact_run_length_and_asymmetric_blockquote
     bq = "> | h1 | h2 |\n> | --- | --- |\n> | `x | y` | z |\n"
     assert r"`x \| y`" in mdf._normalize_table_inline_pipes(bq)
 
+    # R2 #22：引用块内的围栏代码块示例不得被误判为真实表格改写
+    bq_fenced = (
+        "> ```markdown\n"
+        "> | h1 | h2 |\n"
+        "> | --- | --- |\n"
+        "> | `x | y` | z |\n"
+        "> ```\n"
+    )
+    assert mdf._normalize_table_inline_pipes(bq_fenced) == bq_fenced
+
 
 def test_format_file_and_format_paths_rollback_on_unicode_error(repo, tmp_path, monkeypatch):
     # #56/#57：md_kx 写出非法 UTF-8 字节时，format_file 与 format_paths 均须回滚原内容并抛 MdFormatError

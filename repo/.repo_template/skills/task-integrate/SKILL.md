@@ -22,19 +22,19 @@ description: 合并已完成的分支态 standard done 单 task 分支或线性�
 
 ## Git 原生事务
 
-统一调用 `task.py integrate {tid}`，脚本从 ledger 当前 attempt 解析 identity，并按 Git ancestry 自动识别单体或线性链尾。工具执行：
+统一按三个独立阶段调用 `task.py integrate`（脚本从 ledger 当前 attempt 解析 identity，并按 Git ancestry 自动识别单体或线性链尾；`--verify` 与 `--continue` 互斥）：
 
 ```text
-git merge --no-ff --no-commit <branch-or-tail>
-→ 成员 task 目录保持在 docs/tasks/ 原位
-→ 停在未提交 merge 状态
+1. task.py integrate {tid}              # git merge --no-ff --no-commit <branch-or-tail>，停在未提交 merge 状态
+2. task.py integrate {tid} --verify     # 锁外执行 full_gate_cmd 并写入绑定 staged tree 的验证凭证与审计记录
+3. task.py integrate {tid} --continue   # 核验凭证、核心资产与自动合并树，提交 merge commit、写 integrated 并删分支
 ```
 
-此时运行 `task.py integrate {tid} --verify` 执行 `docs/blueprint/testing.md` `## full_gate_cmd` 声明的合并前全量回归与生产构建门禁（整条链合入默认分支前集中验证 1 次；不含 `.repo_template/tests` 模板自测），并写入绑定当前 staged tree 的验证凭证：
+阶段 2 执行 `docs/blueprint/testing.md` `## full_gate_cmd` 声明的合并前全量回归与生产构建门禁（整条链合入默认分支前集中验证 1 次；不含 `.repo_template/tests` 模板自测）：
 
-- 通过：以同一命令加 `--continue`；脚本核验 `--verify` 凭证与当前 staged tree 一致（若用户明确批准跳过门禁，可加 `--skip-gate --reason <理由>`），重算 Git 自动合并 tree，校验核心资产所有权与内容一致性（含纯新增旁支 `draft` 白名单），拒绝非冲突文件在 merge 期间发生的额外内容变化，然后创建 merge commit、写 `integrated` 事件并删除已完全合入的分支；
+- 通过：运行独立阶段 3 命令 `task.py integrate {tid} --continue`（**不得**同时传 `--verify`；若用户明确批准跳过门禁，可运行 `task.py integrate {tid} --continue --skip-gate --reason <理由>`，豁免理由将持久写入审计日志）；
 - 失败：`git merge --abort`，保留 task 分支继续修复；
-- 冲突：只在 Git 原始冲突路径中按双方语义解决并 `git add`，无法判断时停止请用户裁决；不要在主仓顺手修改非冲突文件。解决后先重新运行 `task.py integrate {tid} --verify`，再 `--continue`。
+- 冲突：只在 Git 原始冲突路径中按双方语义解决并 `git add`，无法判断时停止请用户裁决；不要在主仓顺手修改非冲突文件。解决后依次重新运行 `task.py integrate {tid} --verify` 与 `task.py integrate {tid} --continue`。
 
 中断后用 `git status` 判断 pending merge。
 

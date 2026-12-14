@@ -80,10 +80,27 @@ def _is_table_candidate_line(line: str, *, expected_depth: int | None = None) ->
     return "|" in rest.strip()
 
 
+def _code_mask_with_blockquotes(lines: list[str]) -> list[bool]:
+    """统一解析顶层与引用块 `>` 内部的围栏代码块，避免引用块内 Markdown 代码示例被误判为表格（#22）。"""
+    fences_by_depth: dict[int, FenceState] = {}
+    in_code: list[bool] = []
+    for line in lines:
+        depth, rest = _strip_blockquote(line)
+        # 引用深度回退时关闭更深层级的围栏上下文
+        for deeper in [d for d in fences_by_depth if d > depth]:
+            del fences_by_depth[deeper]
+        state = fences_by_depth.setdefault(depth, FenceState())
+        inside_here = state.feed(rest)
+        inside_outer = any(
+            fences_by_depth[d].marker is not None for d in fences_by_depth if d < depth
+        )
+        in_code.append(inside_here or inside_outer)
+    return in_code
+
+
 def _table_groups(lines: list[str]) -> list[list[int]]:
     """识别非围栏代码块内的所有 Markdown 表格，按表格分组返回行索引列表。"""
-    fence = FenceState()
-    in_code = [fence.feed(line) for line in lines]
+    in_code = _code_mask_with_blockquotes(lines)
     groups: list[list[int]] = []
     i = 0
     total = len(lines)

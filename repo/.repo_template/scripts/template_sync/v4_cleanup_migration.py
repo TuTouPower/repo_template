@@ -310,14 +310,22 @@ def _all_spec_statuses(sync: ctx.SyncContext) -> dict[str, str]:
 
 
 def _task_md_declared_specs(task_md: Path, *, sync: ctx.SyncContext) -> list[str]:
-    """解析 v3 task.md 中 `- 关联 spec：docs/specs/<slug>.md` 声明的 spec slug 列表。"""
+    """仅从 v3 task.md 的 `## 上下文区` 可见正文（跳过围栏代码块与引用块）提取 `- 关联 spec：docs/specs/<slug>.md`（#19）。"""
+    from repo_task.documents import _extract_markdown_section, _visible_markdown_lines
+
     if task_md.is_symlink():
         raise ctx.SyncError(f"task.md 不能是软链：{sync.rel(task_md)}")
     if not task_md.is_file():
         return []
     text = task_md.read_text(encoding="utf-8")
+    context_section = _extract_markdown_section(text, 2, "上下文区")
+    if not context_section:
+        return []
     found: list[str] = []
-    for match in _V3_TASK_MD_SPEC_LINE_RE.finditer(text):
+    for line in _visible_markdown_lines(context_section):
+        match = _V3_TASK_MD_SPEC_LINE_RE.match(line)
+        if not match:
+            continue
         value = match.group(1).strip()
         if not value or value in ("无", "无。") or "{" in value:
             continue
@@ -350,7 +358,10 @@ def _validate_task_spec_targets(
 
 
 def _tasks_needing_spec_key(
-    sync: ctx.SyncContext, tid_to_specs: dict[str, list[str]],
+    sync: ctx.SyncContext,
+    tid_to_specs: dict[str, list[str]],
+    *,
+    is_v3_upgrade: bool = False,
 ) -> list[tuple[Path, dict, str]]:
     tasks_dir = sync.consumer / "docs/tasks"
     if tasks_dir.is_symlink():
@@ -378,7 +389,8 @@ def _tasks_needing_spec_key(
         status = str(fm.get("status", ""))
         existing = parse_spec_slug_list(fm.get("spec", ""), source=sync.rel(progress))
         from_specs = tid_to_specs.get(tid, [])
-        from_task_md = _task_md_declared_specs(entry / "task.md", sync=sync)
+        # #18：旧 task.md 正文 `- 关联 spec：` 仅在 v3 -> v4 一次性升级阶段提取；v4 仓只认 progress.md 单向声明
+        from_task_md = _task_md_declared_specs(entry / "task.md", sync=sync) if is_v3_upgrade else []
         merged = list(existing)
         for slug in (*from_specs, *from_task_md):
             if slug not in merged:
@@ -401,7 +413,8 @@ def _tasks_needing_spec_key(
 def v4_migration_status(sync: ctx.SyncContext) -> list[str]:
     findings: list[str] = []
     version = _check_schema_version(sync)
-    if version == V3_SCHEMA_VERSION:
+    is_v3_upgrade = version == V3_SCHEMA_VERSION
+    if is_v3_upgrade:
         findings.append(f"{SCHEMA_PATH} 需由 v{V3_SCHEMA_VERSION} 升至 v{SCHEMA_VERSION}")
 
     state_dir = sync.state_path.parent
@@ -423,7 +436,7 @@ def v4_migration_status(sync: ctx.SyncContext) -> list[str]:
     spec_rewrites, tid_to_specs = _legacy_spec_upgrades(sync)
     if spec_rewrites:
         findings.append(f"升级 {len(spec_rewrites)} 份 docs/specs/*.md 为两键 front matter（回填任务 spec）")
-    task_updates = _tasks_needing_spec_key(sync, tid_to_specs)
+    task_updates = _tasks_needing_spec_key(sync, tid_to_specs, is_v3_upgrade=is_v3_upgrade)
     if task_updates:
         findings.append(f"为 {len(task_updates)} 个 task progress.md 补齐/回填 spec 字段")
     return findings
@@ -436,7 +449,8 @@ def migrate_v4(sync: ctx.SyncContext, *, write: bool = True) -> list[str]:
 
     reports: list[str] = []
     version = _check_schema_version(sync)
-    if version == V3_SCHEMA_VERSION:
+    is_v3_upgrade = version == V3_SCHEMA_VERSION
+    if is_v3_upgrade:
         atomic_write_text(
             sync.consumer / SCHEMA_PATH,
             json.dumps(schema_document(), ensure_ascii=False, indent=2) + "\n",
@@ -482,7 +496,7 @@ def migrate_v4(sync: ctx.SyncContext, *, write: bool = True) -> list[str]:
                 candidate.rmdir()
 
     spec_rewrites, tid_to_specs = _legacy_spec_upgrades(sync)
-    task_updates = _tasks_needing_spec_key(sync, tid_to_specs)
+    task_updates = _tasks_needing_spec_key(sync, tid_to_specs, is_v3_upgrade=is_v3_upgrade)
     for progress_path, new_fm, body in task_updates:
         write_front_matter(progress_path, new_fm, body)
     if task_updates:

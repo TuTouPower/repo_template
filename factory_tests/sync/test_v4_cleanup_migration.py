@@ -415,3 +415,32 @@ def test_v4_cleanup_security_and_migration_edge_cases(tmp_path: Path) -> None:
     assert pf.error is not None and "finding" in pf.error
     bad_finding.unlink()
 
+    # R2 #18：已是 v4 仓后用户通过 edit 清空 spec，后续同步不得再从旧 task.md 写回关联
+    fm_clear, body_clear = parse_front_matter(prog)
+    fm_clear["spec"] = ""
+    write_front_matter(prog, fm_clear, body_clear)
+    assert v4_migration_status(sync) == []
+    migrate_v4(sync, write=True)
+    assert parse_front_matter(prog)[0]["spec"] == ""
+
+
+def test_v3_task_md_spec_extraction_ignores_code_blocks_and_other_sections(tmp_path: Path) -> None:
+    """R2 #19：v3 迁移提取 task.md `- 关联 spec：` 只读 `## 上下文区` 可见正文，忽略围栏代码块与其他章节示例。"""
+    root = _v3_consumer(tmp_path)
+    (root / "docs/tasks/t0002_other/task.md").write_text(
+        "# Task spec\n\n"
+        "## 背景\n\n"
+        "- 关联 spec：docs/specs/nonexistent_in_bg.md\n\n"
+        "## 上下文区\n\n"
+        "```markdown\n"
+        "- 关联 spec：docs/specs/nonexistent_in_code.md\n"
+        "```\n\n"
+        "> - 关联 spec：docs/specs/nonexistent_in_quote.md\n\n"
+        "- 关联 spec：docs/specs/auth.md\n",
+        encoding="utf-8",
+    )
+    sync = ctx.SyncContext.for_consumer(root)
+    migrate_v4(sync, write=True)
+    fm2, _ = parse_front_matter(root / "docs/tasks/t0002_other/progress.md")
+    assert fm2["spec"] == "auth"
+

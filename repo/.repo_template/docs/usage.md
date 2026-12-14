@@ -121,7 +121,7 @@ Git 原生 `integrate` 的内容校验依赖 `git merge-tree --write-tree --name
 ## workflow 示例
 
 1. **全仓自动清盘最快路径**：通过 `task-draft-create` 持续记录 `draft`（或 `park`）与排查 bug 根因 → 运行 `/task-auto-run` 一次性盘点分流全部 `draft` 与存量 `todo`（未提交的合法治理立项文档如 `draft`/`todo`、review、spike、finding、spec、decision、handoff 会先自动单提交归位）：确认一次分流表后自动先在主干直修低风险 `draft`（`task-draft-run` + `finish --direct`）、再统筹淘汰/聚合/立项重装 `draft`（`task-todo-create`）、无新产品歧义时默认直通串行跑完存量及新晋升 `todo`（`task-todo-run`），收尾统一询问 `task-integrate` 合并。
-2. **原子入口按需单步执行**：只直修指定轻草稿用 `/task-draft-run tNNNN`；只做立项排期不开工用 `task-todo-create`；`task.py plan` / `task.py view` 后一个或多个会话跑固定队列用 `/task-todo-run`（仅接受 `todo` / 待恢复 `active`）。标准通道为主仓 `run-begin` → `render_review_prompts.py --tid {tid}` / worktree 内 `preflight` / `task.py review-status` / `finish` → 主仓 `run-close --result done` → 授权后 `task-integrate`（统一调用 `task.py integrate {tid}` 与 `--continue`，自动识别单体/链尾；`direct` 模式不进入待合并清单）。主干前移导致基线过期时可在 worktree 执行 `task.py rebase {tid} --owner-id ...`。阻塞或失败用 `run-close --result blocked|failed`。
+2. **原子入口按需单步执行**：只直修指定轻草稿用 `/task-draft-run tNNNN`；只做立项排期不开工用 `task-todo-create`；`task.py plan` / `task.py view` 后一个或多个会话跑固定队列用 `/task-todo-run`（仅接受 `todo` / 待恢复 `active`）。标准通道为主仓 `run-begin` → `render_review_prompts.py --tid {tid}` / worktree 内 `preflight` / `task.py review-status` / `finish` → 主仓 `run-close --result done` → 授权后 `task-integrate`（依次运行三个独立命令 `task.py integrate {tid}` → `task.py integrate {tid} --verify` → `task.py integrate {tid} --continue`，自动识别单体/链尾；`direct` 模式不进入待合并清单）。主干前移导致基线过期时可在 worktree 执行 `task.py rebase {tid} --owner-id ...`。阻塞或失败用 `run-close --result blocked|failed`。
 
 ### `.repo_template/scripts/` 使用示例
 
