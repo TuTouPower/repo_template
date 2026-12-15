@@ -337,7 +337,7 @@ def _is_blacklisted(rel: str, *, repo: RepoContext) -> bool:
 
 def _is_staging_tmp(rel: str) -> bool:
     """_id_scan 崩溃残留的 .tmp_* staging 永不纳入格式化集合。"""
-    return Path(rel).name.startswith(".tmp_")
+    return any(part.startswith(".tmp_") for part in Path(rel).parts)
 
 
 def _git(*args: str, repo: RepoContext) -> subprocess.CompletedProcess:

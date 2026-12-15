@@ -448,3 +448,21 @@ def test_v3_task_md_spec_extraction_ignores_code_blocks_and_other_sections(tmp_p
     fm2, _ = parse_front_matter(root / "docs/tasks/t0002_other/progress.md")
     assert fm2["spec"] == "auth"
 
+
+def test_validate_current_entities_ignores_staging_tmp_in_tasks(tmp_path: Path) -> None:
+    """validate_current_entities 忽略 docs/tasks/.tmp_* staging 目录，仍拒绝 .tmp_* 软链。"""
+    from template_sync.v4_cleanup_migration import validate_current_entities
+
+    root = _v3_consumer(tmp_path)
+    sync = ctx.SyncContext.for_consumer(root)
+    migrate_v4(sync, write=True)
+
+    staging = root / "docs/tasks/.tmp_t0003_staged_deadbeef"
+    staging.mkdir()
+    (staging / "task.md").symlink_to(root / "docs/specs/auth.md")
+    validate_current_entities(sync)
+
+    (root / "docs/tasks/.tmp_link_dir").symlink_to(staging)
+    with pytest.raises(ctx.SyncError, match="软链"):
+        validate_current_entities(sync)
+

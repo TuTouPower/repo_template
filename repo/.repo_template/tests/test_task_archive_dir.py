@@ -498,3 +498,61 @@ def test_finish_direct_commits_draft_on_default_branch(tmp_path):
     assert _git(repo, "status", "--porcelain").stdout.strip() == ""
 
 
+def test_scan_ignores_staging_tmp_directories(fake_repo, repo_ctx):
+    """崩溃残留或进行中的 .tmp_* staging 目录不污染 scan_tasks，非法名称仍被拒绝。"""
+    _make_task(repo_ctx.tasks_dir, "t0001", "alpha", "todo")
+    stale_staging = repo_ctx.tasks_dir / ".tmp_t0002_beta_deadbeef"
+    stale_staging.mkdir()
+    (stale_staging / "task.md").write_text("# incomplete\n", encoding="utf-8")
+
+    rows = scan_tasks(repo=repo_ctx)
+    assert [row["tid"] for row in rows] == ["t0001"]
+
+    bad_dir = repo_ctx.tasks_dir / "x99_bad"
+    bad_dir.mkdir()
+    with pytest.raises(TaskDataError, match="缺 progress.md"):
+        scan_tasks(repo=repo_ctx)
+
+
+def test_add_publishes_task_atomically_without_partial_window(tmp_path, monkeypatch, capsys):
+    """cmd_add 发布瞬间前目标路径不存在、scan_tasks 不受 staging 影响；发布后即完整就绪。"""
+    import argparse
+    import os
+    import _id_scan
+
+    repo, rctx = _init_lifecycle_git_repo(tmp_path)
+    (repo / "docs/tasks/.tmp_t0001_crashed_00001111").mkdir(parents=True)
+    target = repo / "docs/tasks/t0001_atomic_demo"
+    snapshots: list[tuple[bool, list[str], str]] = []
+    real_replace = os.replace
+
+    def spy_replace(src, dst, *args, **kwargs):
+        if Path(dst) == target:
+            src_fm, _ = parse_front_matter(Path(src) / "progress.md")
+            snapshots.append((
+                target.exists(),
+                [row["tid"] for row in scan_tasks(repo=rctx)],
+                src_fm["created_at"],
+            ))
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(_id_scan.os, "replace", spy_replace)
+    lifecycle.cmd_add(argparse.Namespace(
+        title="原子创建", slug="atomic_demo", draft=True, kind="bug",
+        note="", review_level=None, repo=rctx,
+    ))
+    capsys.readouterr()
+
+    assert len(snapshots) == 1
+    existed_before_replace, seen_tids_before_replace, staged_created_at = snapshots[0]
+    assert existed_before_replace is False
+    assert seen_tids_before_replace == []
+    assert ctx.CREATED_AT_RE.fullmatch(staged_created_at)
+    assert not list((repo / "docs/tasks").glob(".tmp_*"))
+    fm, _ = parse_front_matter(target / "progress.md", repo=rctx)
+    assert fm["tid"] == "t0001"
+    assert fm["status"] == "draft"
+    assert fm["kind"] == "bug"
+    assert fm["created_at"] == staged_created_at
+
+

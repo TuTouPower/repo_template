@@ -254,3 +254,15 @@ def test_validate_specs_collects_all_per_file_errors(tmp_path):
     assert len(errors) == 2
     assert any("aaa.md" in e and "tasks" in e for e in errors)
     assert any("bbb.md" in e and "status" in e for e in errors)
+
+
+def test_spec_tasks_map_without_git_ignores_staging_tmp(tmp_path):
+    root, _ = _root(tmp_path, spec_ref="feature", spec=("feature", "active"))
+    staging = root / "docs/tasks/.tmp_t0002_beta_12345678"
+    staging.mkdir()
+    write_front_matter(
+        staging / "progress.md",
+        {"tid": "t0002", "slug": "beta", "status": "draft", "spec": "feature"},
+        "# Task 进展\n",
+    )
+    assert spec_tasks_map(root) == {"feature": ["t0001"]}

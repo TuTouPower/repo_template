@@ -299,8 +299,15 @@ def _validate_task_records(tasks: list[dict], *, report_corrupt: bool = False) -
 
 
 def _include_task_directory(
-    name: str, template_name: str, excluded_tids: Collection[str], *, report_corrupt: bool,
+    name: str,
+    template_name: str,
+    excluded_tids: Collection[str],
+    *,
+    report_corrupt: bool,
+    ignore_staging: bool = False,
 ) -> bool:
+    if ignore_staging and name.startswith(".tmp_"):
+        return False
     return (
         name != template_name and name.partition("_")[0] not in excluded_tids
         and (not report_corrupt or ctx.TASK_BRANCH_RE.fullmatch(name) is not None)
@@ -319,7 +326,13 @@ def _scan_tasks_in_directory(
     if not tasks_dir.is_dir():
         return []
     for directory in sorted(tasks_dir.iterdir()):
-        if not _include_task_directory(directory.name, template_name, excluded_tids, report_corrupt=report_corrupt):
+        if not _include_task_directory(
+            directory.name,
+            template_name,
+            excluded_tids,
+            report_corrupt=report_corrupt,
+            ignore_staging=True,
+        ):
             continue
         if not directory.is_dir():
             continue

@@ -293,3 +293,33 @@ def test_non_canonical_padding_is_ignored_by_scan(tmp_path: Path, bad_rel: str):
     _commit_entry(repo, bad_rel)
     with pytest.raises(IdScanError, match="非规范实体编号格式"):
         scan_max_id(repo, "d")
+
+
+def test_publish_dir_atomic_and_rejects_invalid_inputs(tmp_path: Path):
+    """共享 publish_dir 支持字节附加文件、校验文本非空并在异常/非法参数时零副作用。"""
+    from _id_scan import publish_dir
+
+    repo = _init_repo(tmp_path)
+    target_dir = repo / "docs/tasks"
+
+    with pytest.raises(IdScanError, match="目录名非法"):
+        publish_dir(repo, target_dir=target_dir, entry_name=".tmp_hidden", files={"a.md": "ok"})
+    with pytest.raises(IdScanError, match="目录名非法"):
+        publish_dir(repo, target_dir=target_dir, entry_name="../escape", files={"a.md": "ok"})
+    with pytest.raises(IdScanError, match="不能为空"):
+        publish_dir(repo, target_dir=target_dir, entry_name="t0001_empty", files={})
+    with pytest.raises(IdScanError, match="内容为空"):
+        publish_dir(repo, target_dir=target_dir, entry_name="t0001_blank", files={"task.md": "   \n"})
+    assert not (target_dir / "t0001_blank").exists()
+    assert not list(target_dir.glob(".tmp_*")) if target_dir.exists() else True
+
+    published = publish_dir(
+        repo,
+        target_dir=target_dir,
+        entry_name="t0001_demo",
+        files={"task.md": "# demo\n", "assets/empty.keep": b""},
+    )
+    assert published == target_dir / "t0001_demo"
+    assert (published / "task.md").read_text(encoding="utf-8") == "# demo\n"
+    assert (published / "assets/empty.keep").read_bytes() == b""
+    assert not list(target_dir.glob(".tmp_*"))

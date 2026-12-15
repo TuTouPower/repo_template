@@ -268,7 +268,13 @@ def _legacy_spec_upgrades(sync: ctx.SyncContext) -> tuple[list[tuple[Path, str, 
         if tasks_dir.is_dir():
             for entry in tasks_dir.iterdir():
                 progress = entry / task_ctx.PROGRESS_FILE
-                if not entry.is_dir() or entry.is_symlink() or not progress.is_file() or progress.is_symlink():
+                if (
+                    not entry.is_dir()
+                    or entry.is_symlink()
+                    or entry.name.startswith(".tmp_")
+                    or not progress.is_file()
+                    or progress.is_symlink()
+                ):
                     continue
                 try:
                     tfm, _ = parse_front_matter_text(progress.read_text(encoding="utf-8"), source=sync.rel(progress))
@@ -373,7 +379,7 @@ def _tasks_needing_spec_key(
     for entry in sorted(tasks_dir.iterdir()):
         if entry.is_symlink():
             raise ctx.SyncError(f"task 目录不能是软链：{sync.rel(entry)}")
-        if not entry.is_dir():
+        if not entry.is_dir() or entry.name.startswith(".tmp_"):
             continue
         progress = entry / task_ctx.PROGRESS_FILE
         if progress.is_symlink():
@@ -606,7 +612,7 @@ def validate_current_entities(sync: ctx.SyncContext) -> None:
     tasks_dir = sync.consumer / "docs/tasks"
     if tasks_dir.is_dir():
         for entry in sorted(tasks_dir.iterdir()):
-            if not entry.is_dir():
+            if not entry.is_dir() or entry.name.startswith(".tmp_"):
                 continue
             for identity_file in (task_ctx.PROGRESS_FILE, "task.md"):
                 candidate = entry / identity_file

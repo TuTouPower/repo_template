@@ -439,4 +439,17 @@ def test_format_file_and_format_paths_rollback_on_unicode_error(repo, tmp_path, 
     assert p.read_text(encoding="utf-8") == orig
 
 
+def test_collect_changed_excludes_directory_staging_tmp(repo):
+    """目录型 staging（如 docs/tasks/.tmp_*/progress.md）不得纳入待格式化集合。"""
+    task_tmp = repo / "docs/tasks/.tmp_t0001_demo_abcd1234/progress.md"
+    spike_tmp = repo / "docs/spikes/.tmp_s0001_demo_abcd1234/report.md"
+    task_tmp.parent.mkdir(parents=True)
+    spike_tmp.parent.mkdir(parents=True)
+    task_tmp.write_text("|a|b|\n|------|------|\n|1|2|\n", encoding="utf-8")
+    spike_tmp.write_text("|a|b|\n|------|------|\n|1|2|\n", encoding="utf-8")
+
+    changed = mdf.collect_changed(repo=RepoContext.for_root(repo))
+    assert not any(".tmp_" in rel for rel in changed)
+
+
 

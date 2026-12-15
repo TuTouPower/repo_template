@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -107,6 +106,53 @@ def _append_impl_note_entry(body: str, entry: str) -> str:
     new_lines = head + filtered + [""] + tail
     return "\n".join(new_lines).rstrip() + "\n"
 
+def _read_validated_task_template(repo: ctx.RepoContext) -> tuple[str, dict, str, dict[str, bytes]]:
+    """只读校验 task_template（拒软链、校验结构与 front matter 契约）并收集附加普通文件。"""
+    if repo.template_dir.is_symlink():
+        sys.exit(f"模板目录不能是软链：{repo.rel(repo.template_dir)}")
+    if not repo.template_dir.is_dir():
+        sys.exit(f"缺模板目录 {repo.rel(repo.template_dir)}")
+    template_task = repo.template_dir / "task.md"
+    template_note = repo.template_dir / ctx.PROGRESS_FILE
+    if template_task.is_symlink() or template_note.is_symlink():
+        sys.exit(f"模板文件不能是软链：{repo.rel(repo.template_dir)}")
+    if not template_task.is_file() or not template_note.is_file():
+        sys.exit(f"模板目录 {repo.rel(repo.template_dir)} 缺 task.md 或 {ctx.PROGRESS_FILE}")
+
+    template_task_text = template_task.read_text(encoding="utf-8")
+    template_fm, template_note_body = parse_front_matter(template_note, repo=repo)
+    template_problems, _ = validate_task_documents(
+        template_task_text,
+        template_note_body,
+        allow_template_placeholders=True,
+        repo=repo,
+    )
+    if template_problems:
+        sys.exit("模板结构校验失败：" + "；".join(template_problems))
+    stale_fields = sorted(set(template_fm) - set(ctx.FRONT_MATTER_KEYS))
+    if stale_fields:
+        sys.exit(
+            f"模板 front matter 含当前契约外字段：{', '.join(stale_fields)}；"
+            "请先更新 .repo_template/docs/task_template/，旧字段只能经显式迁移处理"
+        )
+
+    extra_files: dict[str, bytes] = {}
+    for root_dir, dir_names, file_names in os.walk(repo.template_dir, followlinks=False):
+        current = Path(root_dir)
+        for dname in dir_names:
+            dpath = current / dname
+            if dpath.is_symlink():
+                sys.exit(f"模板目录内禁止软链：{repo.rel(dpath)}")
+        for fname in file_names:
+            fpath = current / fname
+            if fpath.is_symlink():
+                sys.exit(f"模板目录内禁止软链：{repo.rel(fpath)}")
+            rel = fpath.relative_to(repo.template_dir).as_posix()
+            if rel not in ("task.md", ctx.PROGRESS_FILE):
+                extra_files[rel] = fpath.read_bytes()
+    return template_task_text, template_fm, template_note_body, extra_files
+
+
 @control_locked
 def cmd_add(args):
     repo = args.repo
@@ -129,30 +175,30 @@ def cmd_add(args):
     if not is_draft and review_level not in ctx.REVIEW_LEVELS:
         sys.exit(f"review_level 非法：{review_level!r}（可选 {ctx.REVIEW_LEVELS}）")
 
-    if not repo.template_dir.is_dir():
-        sys.exit(f"缺模板目录 {repo.rel(repo.template_dir)}")
-    template_task = repo.template_dir / "task.md"
-    template_note = repo.template_dir / ctx.PROGRESS_FILE
-    if not template_task.is_file() or not template_note.is_file():
-        sys.exit(f"模板目录 {repo.rel(repo.template_dir)} 缺 task.md 或 {ctx.PROGRESS_FILE}")
-    _, template_note_body = parse_front_matter(template_note)
-    template_problems, _ = validate_task_documents(
-        template_task.read_text(encoding="utf-8"),
-        template_note_body,
-        allow_template_placeholders=True,
-        repo=repo,
-    )
-    if template_problems:
-        sys.exit("模板结构校验失败：" + "；".join(template_problems))
+    template_task_text, template_fm, template_note_body, extra_files = _read_validated_task_template(repo)
 
-    # 取号 + 建目录持统一 ID 锁（剥离宿主 GIT_* 重定向），与三类取号互斥（RT-009）
+    # 取号 + 原子发布持统一 ID 锁（剥离宿主 GIT_* 重定向），与三类取号互斥（RT-009）
     try:
-        from _id_scan import IdScanError, canonical_entry_id, id_lock, require_current_schema, scan_max_id
+        from _id_scan import (
+            IdScanError,
+            canonical_entry_id,
+            id_lock,
+            publish_dir,
+            require_current_schema,
+            scan_max_id,
+        )
     except ImportError:
         scripts_dir = str(Path(__file__).resolve().parent.parent)
         if scripts_dir not in sys.path:
             sys.path.insert(0, scripts_dir)
-        from _id_scan import IdScanError, canonical_entry_id, id_lock, require_current_schema, scan_max_id
+        from _id_scan import (
+            IdScanError,
+            canonical_entry_id,
+            id_lock,
+            publish_dir,
+            require_current_schema,
+            scan_max_id,
+        )
     with id_lock(repo.root):
         try:
             require_current_schema(repo.root)
@@ -176,15 +222,12 @@ def cmd_add(args):
             except SpecError as error:
                 sys.exit(str(error))
             raw_spec = ",".join(spec_slugs)
-        task_dir = repo.tasks_dir / f"{tid}_{args.slug}"
-        if task_dir.exists():
+        entry_name = f"{tid}_{args.slug}"
+        task_dir = repo.tasks_dir / entry_name
+        if task_dir.is_symlink() or task_dir.exists():
             sys.exit(f"{repo.rel(task_dir)} 已存在；请提示用户处理")
-        shutil.copytree(repo.template_dir, task_dir)
-        if is_draft:
-            atomic_write_text(task_dir / "task.md", draft_task_md(kind))
-        note_md = task_dir / ctx.PROGRESS_FILE
-        fm, body = parse_front_matter(note_md)
         status = "draft" if is_draft else "todo"
+        fm = dict(template_fm)
         fm.update({
             "tid": tid,
             "slug": args.slug,
@@ -204,14 +247,18 @@ def cmd_add(args):
             "spec": raw_spec,
             "note": args.note or "",
         })
-        stale_fields = sorted(set(fm) - set(ctx.FRONT_MATTER_KEYS))
-        if stale_fields:
-            shutil.rmtree(task_dir, ignore_errors=True)
-            sys.exit(
-                f"模板 front matter 含当前契约外字段：{', '.join(stale_fields)}；"
-                "请先更新 .repo_template/docs/task_template/，旧字段只能经显式迁移处理"
+        files: dict[str, str | bytes] = dict(extra_files)
+        files["task.md"] = draft_task_md(kind) if is_draft else template_task_text
+        files[ctx.PROGRESS_FILE] = dump_front_matter(fm) + "\n" + template_note_body
+        try:
+            publish_dir(
+                repo.root,
+                target_dir=repo.tasks_dir,
+                entry_name=entry_name,
+                files=files,
             )
-        write_front_matter(note_md, fm, body)
+        except IdScanError as error:
+            sys.exit(str(error))
     level_desc = f" review_level={fm['review_level']}" if not is_draft else ""
     print(f"added {tid} '{fm['title']}' status={status} kind={kind}{level_desc}")
     print(f"工作区：{repo.rel(task_dir)}（{'草稿' if is_draft else '正式契约'} task.md / {ctx.PROGRESS_FILE}）")

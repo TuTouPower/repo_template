@@ -201,7 +201,13 @@ def spec_tasks_map(
         if tasks_dir.is_dir():
             for entry in sorted(tasks_dir.iterdir()):
                 progress = entry / "progress.md"
-                if not entry.is_dir() or not progress.is_file():
+                if (
+                    not entry.is_dir()
+                    or entry.is_symlink()
+                    or entry.name.startswith(".tmp_")
+                    or not progress.is_file()
+                    or progress.is_symlink()
+                ):
                     continue
                 fm, _ = parse_front_matter(progress)
                 tid = fm.get("tid", "")
