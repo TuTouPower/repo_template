@@ -94,7 +94,7 @@ def test_task_dirs_stay_in_tasks_and_agents_has_no_archive_exception():
     ):
         assert not (SKILLS / retired).exists()
     for active_skill in (
-        "task-draft-create", "task-draft-run",
+        "task-analyze", "task-draft-create", "task-draft-run",
         "task-todo-create", "task-todo-run", "task-auto-run",
     ):
         assert (SKILLS / active_skill / "SKILL.md").is_file()
@@ -115,7 +115,7 @@ def test_task_auto_run_and_invocation_tiering_contract():
     internal = {name for name, entry in skills.items() if entry["role"] == "internal"}
     assert locked_public == {"task-auto-run", "task-draft-run", "task-todo-run"}
     assert auto_public == {
-        "task-draft-create", "task-todo-create", "task-integrate",
+        "task-analyze", "task-draft-create", "task-todo-create", "task-integrate",
         "repo-cleanup", "repo-template-sync", "template-issue-report",
     }
     assert internal == {"task-work", "repo-template-sync-core"}
@@ -139,6 +139,69 @@ def test_task_auto_run_and_invocation_tiering_contract():
 
     issue_skill = _text(SKILLS / "template-issue-report" / "SKILL.md")
     assert "明确发布授权" in issue_skill and "禁止未经确认直接外发" in issue_skill
+
+
+def test_task_analyze_planning_gate_and_any_task_update_contract():
+    """task-analyze：默认不分析 parked、全任务池可更新、确认后才落盘提交。"""
+    registry = json.loads(_text(SKILLS / "registry.json"))
+    assert registry["skills"]["task-analyze"] == {
+        "role": "public",
+        "model_invocable": True,
+    }
+    skill = _text(SKILLS / "task-analyze" / "SKILL.md")
+    for required in (
+        "全部 `draft` 与 `todo`",
+        "用户提示词",
+        "根因",
+        "需要用户提供的资源",
+        "逐轮讨论",
+        "必须在主仓默认分支执行",
+        "只有用户明确同意后才能进入执行阶段",
+        "讨论阶段不修改任何受版本控制的",
+        "自动新建新需求或新 bug 的 `draft`",
+        "--draft --kind entry|bug",
+        "`revive`",
+        "`promote`",
+        "`park`",
+        "`drop`",
+        "`task.py edit`",
+        "`task.py preflight <tid> --creation`",
+        "不实施代码",
+        "不修改生产代码",
+        "默认不展开代码细节",
+        "不涉及",
+        "不内部调用其它 skill",
+        "先在同一批晋升前置为 `todo`，再给下游写 `depends_on`",
+        "--depends-remove",
+        "--conflicts-remove",
+        "禁止使用 `--changed` / `--all`",
+        "写入前复核",
+        "任一命令或校验失败立即停止且不提交",
+        "若用户只要分析、评估或讨论",
+        "暂缓",
+        "排除出本轮变更",
+        "产品方案",
+        "技术方案",
+    ):
+        assert required in skill, required
+    assert "默认不分析 `parked`" in skill
+    assert "不直接改状态字段" in skill
+    assert "任务规划 commit" in skill
+    assert "不 push" in skill
+    assert "md_format.py --changed" not in skill
+    assert "标记待决" not in skill
+    assert "补齐契约与依赖后" not in skill
+    assert "补齐契约与依赖" not in skill
+
+    todo_create = _text(SKILLS / "task-todo-create" / "SKILL.md")
+    assert "唯一 todo 正式立项" not in todo_create
+    assert "指定需求或草稿批次" in todo_create and "task-analyze" in todo_create
+    assert "`.repo_template/docs/architecture.md`「Review 与验证」" in todo_create
+    draft_create = _text(SKILLS / "task-draft-create" / "SKILL.md")
+    assert "task-analyze" in draft_create and "共享规则来源" in draft_create
+    architecture = _text(DOCS / "architecture.md")
+    assert "创建或晋升 `todo` 时按风险确定 `review_level`" in architecture
+    assert "硬前置仍为 `draft`/`parked` 时" in architecture
 
 
 def test_private_local_dir_is_declared_and_ignored():

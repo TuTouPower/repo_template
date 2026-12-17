@@ -1,11 +1,11 @@
 ---
 name: task-draft-create
-description: 登记、更新或暂搁草稿态 task（draft/parked），并负责 bug 复现、可验证根因定位、同类位点扫描与测试缺口分析；不改生产代码。用户口述待办/需求、报告 bug 或要求排查缺陷根因时调用。
+description: 单条快速登记、更新或暂搁草稿态 task（draft/parked），并负责 bug 复现、可验证根因定位、同类位点扫描与测试缺口分析；不改生产代码。用户口述单条待办或需求、报告 bug 或要求排查缺陷根因时调用；全仓跨任务规划走 task-analyze。
 ---
 
 # task-draft-create
 
-统一承接草稿态 task（`docs/tasks/tNNNN_{slug}/`，`draft` / `parked`）的口述登记、更新、暂搁以及 bug 深度排查建档。不在本 skill 修改生产代码、不写契约区（`AC-NNNN`）、不设依赖边。
+统一承接草稿态 task（`docs/tasks/tNNNN_{slug}/`，`draft` / `parked`）的单条口述登记、更新、暂搁以及 bug 深度排查建档；查重与缺陷研究规范同时作为 `task-analyze` 分析阶段的共享规则来源，不嵌套调用。不在本 skill 修改生产代码、不写契约区（`AC-NNNN`）、不设依赖边。
 
 ## 组合契约
 

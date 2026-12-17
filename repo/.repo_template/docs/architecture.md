@@ -42,6 +42,7 @@ run-begin(start → reserve → claim) → task-work(finish) → run-close(termi
 
 - `depends_on`：真实硬前置（仅限 `todo`/`active`/`done`）；有环、引用缺失或引用 `draft`/`parked`/`dropped` 均拒绝。
 - `conflicts_with`：并发提示；单向声明按无向读取；不引用 `draft`/`parked`/`dropped`。
+- 硬前置仍为 `draft`/`parked` 时，不得将下游晋升或保留为可执行 `todo`：前置同批获批先晋升并写合法 `depends_on`；否则下游保持不可执行并报告阻断，不用文字备注冒充依赖阻断。
 - `task-todo-create` 在建库或晋升 `todo` 同一轮内写齐 `depends_on`/`conflicts_with` 并跑 `task.py plan` 验图，不再设独立 `/task-schedule` 与 `/task-combine`。
 - `task.py view` 展示全部六态分箱与调度建议；`task.py plan` 只规划 `todo`/`active` 队列。
 
@@ -75,7 +76,7 @@ Spike 终生在 `docs/spikes/sNNNN_{slug}/` 原位流转；Finding 沉淀于 `do
 
 ## Review 与验证
 
-项目验证策略、命令及执行边界见 [testing.md](../../docs/blueprint/testing.md)；`verification_policy=project_configured` 后才可预检、直修或开工。`single` 风险扩大时在 `active` 期通过 `task.py edit <tid> --review-level full --reason ...` 单调升 `full`，评审级别参与内容指纹，旧 PASS 失效。
+项目验证策略、命令及执行边界见 [testing.md](../../docs/blueprint/testing.md)；`verification_policy=project_configured` 后才可预检、直修或开工。创建或晋升 `todo` 时按风险确定 `review_level`：安全、鉴权、资金、并发、迁移、协议兼容用 `full`，其它通常用 `single`；`single` 风险扩大时在 `active` 期通过 `task.py edit <tid> --review-level full --reason ...` 单调升 `full`，评审级别参与内容指纹，旧 PASS 失效。
 
 标准通道必须在 `finish` 前运行并通过受影响范围的定向测试、与改动对应的端到端真实验证（留档 `.scratch/e2e_{tid}/`）及独立 review；全量回归门禁（`## full_gate_cmd`）在 `task-integrate` 合并入主干前统一执行一次。`review_scope` 指纹对交付文件全量哈希（单文件上限 50MB，超限 fail-closed）。执行分支恰好 1 个实现 commit。`done` 后 review 失效处理见 `recovery.md`「review 门禁失败后的修复」。
 
@@ -96,6 +97,7 @@ merge 必须获得用户明确授权。内容门禁要求 Git 2.38 或更高版�
 
 |阶段|写域|职责|
 |---|---|---|
+|`task-analyze`|主仓默认分支下的 `draft` / `parked` / `todo` 目标任务目录与 `.scratch/`|按用户提示词综合分析任务池与 bug 根因，逐轮讨论产品/技术方案、冲突和资源缺口，支持仅分析不落盘；默认不分析 `parked`；确认后修改任意相关 task、自动新建新需求或新 bug 的 `draft`、暂搁或淘汰、将合适 `draft` 或 `parked` 升格 `todo` 并提交；规则复用 `task-draft-create` / `task-todo-create` 与架构文档，不实施代码|
 |`task-draft-create`|当前新增/更新的 `draft` / `parked` 目录、`.scratch/`|快速记录需求草稿或排查缺陷根因、同类位点与测试缺口并登记 `kind: bug` 草稿；含 `analysis-only` 供上层补查；不改生产代码|
 |`task-draft-run`|主仓默认分支实现/测试/文档及当前 `draft` 目录|`draft` 低风险直修；`finish --direct` 原位落盘 `done[direct]` + `handoff.json` + 单 commit|
 |`task-todo-create`|本批 `todo` / 淘汰 `dropped` 任务目录|直建或整理 `draft` 晋升 `todo`、补齐契约、同轮写依赖冲突边并跑 `plan`|

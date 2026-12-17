@@ -82,6 +82,7 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 |`repo-cleanup`|用户入口|自然语言 / `/` 入口|
 |`repo-template-sync`|用户入口|自然语言 / `/` 入口|
 |`repo-template-sync-core`|内部正文流程|仅父流程读取|
+|`task-analyze`|用户入口|自然语言 / `/` 入口|
 |`task-auto-run`|用户入口|仅显式 `/` 入口|
 |`task-draft-create`|用户入口|自然语言 / `/` 入口|
 |`task-draft-run`|用户入口|仅显式 `/` 入口|
@@ -104,7 +105,7 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 
 <!-- skill_registry:end -->
 
-父流程直接读取 `.repo_template/skills/{child}/SKILL.md` 执行正文，禁止通过原生 Skill 工具嵌套调用。只接受注册调用边，主路径传 `tid`、`owner_id`、写域与授权；`attempt` / `execution_id` 仅在 recovery 显式指定 exact identity 时传。父流程授权不扩大，缺少所需授权时停止；`analysis-only` 不含立项或 commit，merge 必须另行授权。触发分层以 `registry.json` 的 `model_invocable` 为唯一权威：仅 3 个公开执行入口（`task-auto-run` / `task-draft-run` / `task-todo-run`）与 2 个内部流程（`task-work` / `repo-template-sync-core`，另带 `user-invocable: false`）同时在 `SKILL.md` 顶层设置 `disable-model-invocation: true`（OpenCode）、在 `description` 明确声明仅允许显式 `/` 调用（Antigravity CLI）并在 `agents/openai.yaml` 设置 `policy.allow_implicit_invocation: false`（Codex）禁止自动触发；其余 6 个公开 skill 允许自然语言或 `/` 入口触发，但模型自动加载 skill 不跳过流程内的写盘、commit、apply、merge 或外部发布确认闸门。
+父流程直接读取 `.repo_template/skills/{child}/SKILL.md` 执行正文，禁止通过原生 Skill 工具嵌套调用。只接受注册调用边，主路径传 `tid`、`owner_id`、写域与授权；`attempt` / `execution_id` 仅在 recovery 显式指定 exact identity 时传。父流程授权不扩大，缺少所需授权时停止；`analysis-only` 不含立项或 commit，merge 必须另行授权。触发分层以 `registry.json` 的 `model_invocable` 为唯一权威：仅 3 个公开执行入口（`task-auto-run` / `task-draft-run` / `task-todo-run`）与 2 个内部流程（`task-work` / `repo-template-sync-core`，另带 `user-invocable: false`）同时在 `SKILL.md` 顶层设置 `disable-model-invocation: true`（OpenCode）、在 `description` 明确声明仅允许显式 `/` 调用（Antigravity CLI）并在 `agents/openai.yaml` 设置 `policy.allow_implicit_invocation: false`（Codex）禁止自动触发；其余 7 个公开 skill 允许自然语言或 `/` 入口触发（模型中自动加载 skill 不得跳过流程内的写盘、commit、apply、merge 或外部发布确认闸门）。
 
 CLI/reviewer 接口与 skill 调用图分开：创建有效性用 `preflight {tid} --creation`；执行就绪用 `preflight {tid} --allow-todo`，执行期严格验证用 `preflight --require-verified --owner-id ...`。reviewer 只读，`review-status` 的 PASS/FAIL/INCOMPLETE 和 `next_action` 是机械判定，不授予写权。
 
@@ -120,7 +121,7 @@ Git 原生 `integrate` 的内容校验依赖 `git merge-tree --write-tree --name
 
 ## workflow 示例
 
-1. **全仓自动清盘最快路径**：通过 `task-draft-create` 持续记录 `draft`（或 `park`）与排查 bug 根因 → 运行 `/task-auto-run` 一次性盘点分流全部 `draft` 与存量 `todo`（未提交的合法治理立项文档如 `draft`/`todo`、review、spike、finding、spec、decision、handoff 会先自动单提交归位）：确认一次分流表后自动先在主干直修低风险 `draft`（`task-draft-run` + `finish --direct`）、再统筹淘汰/聚合/立项重装 `draft`（`task-todo-create`）、无新产品歧义时默认直通串行跑完存量及新晋升 `todo`（`task-todo-run`），收尾统一询问 `task-integrate` 合并。
+1. **全仓自动清盘最快路径**：通过 `task-draft-create` 持续记录 `draft`（或 `park`）与排查 bug 根因 → 先用 `task-analyze` 按提示词综合分析任务池、讨论产品/技术方案与资源并在确认后统一更新 task（支持仅分析不落盘），或直接运行 `/task-auto-run` 一次性盘点分流全部 `draft` 与存量 `todo`（未提交的合法治理立项文档如 `draft`/`todo`、review、spike、finding、spec、decision、handoff 会先自动单提交归位）：确认一次分流表后自动先在主干直修低风险 `draft`（`task-draft-run` + `finish --direct`）、再统筹淘汰/聚合/立项重装 `draft`（`task-todo-create`）、无新产品歧义时默认直通串行跑完存量及新晋升 `todo`（`task-todo-run`），收尾统一询问 `task-integrate` 合并。
 2. **原子入口按需单步执行**：只直修指定轻草稿用 `/task-draft-run tNNNN`；只做立项排期不开工用 `task-todo-create`；`task.py plan` / `task.py view` 后一个或多个会话跑固定队列用 `/task-todo-run`（仅接受 `todo` / 待恢复 `active`）。标准通道为主仓 `run-begin` → `render_review_prompts.py --tid {tid}` / worktree 内 `preflight` / `task.py review-status` / `finish` → 主仓 `run-close --result done` → 授权后 `task-integrate`（依次运行三个独立命令 `task.py integrate {tid}` → `task.py integrate {tid} --verify` → `task.py integrate {tid} --continue`，自动识别单体/链尾；`direct` 模式不进入待合并清单）。主干前移导致基线过期时可在 worktree 执行 `task.py rebase {tid} --owner-id ...`。阻塞或失败用 `run-close --result blocked|failed`。
 
 ### `.repo_template/scripts/` 使用示例

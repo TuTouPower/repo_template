@@ -321,7 +321,7 @@ def test_registry_has_complete_roles_and_real_composition_edges():
     output = render_registry()
     assert "repo-template-sync-core" in output
     for name in (
-        "task-auto-run", "task-draft-create", "task-draft-run",
+        "task-analyze", "task-auto-run", "task-draft-create", "task-draft-run",
         "task-todo-create", "task-todo-run",
     ):
         assert f"`{name}`" in output

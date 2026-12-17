@@ -13,6 +13,10 @@
       "role": "internal",
       "model_invocable": false
     },
+    "task-analyze": {
+      "role": "public",
+      "model_invocable": true
+    },
     "task-auto-run": {
       "role": "public",
       "model_invocable": false
