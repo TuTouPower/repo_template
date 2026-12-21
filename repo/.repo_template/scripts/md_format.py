@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 from repo_task.context import FenceState, RepoContext
 from repo_task.documents import DocumentWriteError, atomic_write_text
@@ -276,27 +277,187 @@ def _normalize_table_inline_pipes(text: str) -> str:
     return "".join(lines) if changed else text
 
 
+def _decode_link_destination(destination: str) -> str:
+    """解码内联链接目标中的百分号编码；非法编码保持原样。"""
+    try:
+        return unquote(destination, encoding="utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return destination
+
+
+def _find_code_span_end(cell: str, start: int, tick_len: int) -> int:
+    """在单元格内查找与起始反引号串等长的闭合位置，找不到返回 -1。"""
+    pos = start
+    n = len(cell)
+    while pos < n:
+        if cell[pos] != "`":
+            pos += 1
+            continue
+        run_start = pos
+        while pos < n and cell[pos] == "`":
+            pos += 1
+        if pos - run_start == tick_len:
+            return run_start
+    return -1
+
+
+def _parse_inline_link_destination(cell: str, open_paren: int) -> tuple[int, int, int] | None:
+    """解析 `(` 后的内联链接目标，返回 (目标起, 目标止, 链接闭合 `)` 下标)；非法返回 None。"""
+    n = len(cell)
+    pos = open_paren + 1
+    while pos < n and cell[pos] in " \t":
+        pos += 1
+    if pos >= n:
+        return None
+    if cell[pos] == "<":
+        dest_start = pos + 1
+        pos = dest_start
+        while pos < n and cell[pos] != ">":
+            if cell[pos] == "\\" and pos + 1 < n:
+                pos += 2
+                continue
+            if cell[pos] == "\n":
+                return None
+            pos += 1
+        if pos >= n:
+            return None
+        dest_end = pos
+        pos += 1
+    else:
+        dest_start = pos
+        depth = 0
+        while pos < n:
+            ch = cell[pos]
+            if ch == "\\" and pos + 1 < n:
+                pos += 2
+                continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch in " \t" and depth == 0:
+                break
+            pos += 1
+        dest_end = pos
+    # 跳过目标后的空白，确认直到闭合 `)` 之间只有可选的链接标题
+    while pos < n and cell[pos] in " \t":
+        pos += 1
+    quote: str | None = None
+    while pos < n:
+        ch = cell[pos]
+        if ch == "\\" and pos + 1 < n:
+            pos += 2
+            continue
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            pos += 1
+            continue
+        if ch in "\"'":
+            quote = ch
+            pos += 1
+            continue
+        if ch == "(":
+            depth = 1
+            pos += 1
+            while pos < n and depth:
+                if cell[pos] == "\\" and pos + 1 < n:
+                    pos += 2
+                    continue
+                if cell[pos] == "(":
+                    depth += 1
+                elif cell[pos] == ")":
+                    depth -= 1
+                pos += 1
+            continue
+        if ch == ")":
+            return dest_start, dest_end, pos
+        pos += 1
+    return None
+
+
+def _normalize_link_destinations(cell: str) -> str:
+    """仅解码单元格内联链接目标中的等价百分号编码，用于无损比较，不改写写入内容。"""
+    out: list[str] = []
+    i = 0
+    n = len(cell)
+    while i < n:
+        ch = cell[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(cell[i:i + 2])
+            i += 2
+            continue
+        if ch == "`":
+            tick_start = i
+            while i < n and cell[i] == "`":
+                i += 1
+            tick_len = i - tick_start
+            close_idx = _find_code_span_end(cell, i, tick_len)
+            if close_idx == -1:
+                out.append(cell[tick_start:i])
+                continue
+            end = close_idx + tick_len
+            out.append(cell[tick_start:end])
+            i = end
+            continue
+        if ch == "]" and i + 1 < n and cell[i + 1] == "(":
+            parsed = _parse_inline_link_destination(cell, i + 1)
+            if parsed is None:
+                out.append(ch)
+                i += 1
+                continue
+            dest_start, dest_end, close_paren = parsed
+            destination = cell[dest_start:dest_end]
+            out.append(cell[i:dest_start])
+            out.append(_decode_link_destination(destination))
+            out.append(cell[dest_end:close_paren + 1])
+            i = close_paren + 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _normalize_tables_for_compare(tables: list[list[list[str]]]) -> list[list[list[str]]]:
+    return [
+        [[_normalize_link_destinations(cell) for cell in row] for row in table]
+        for table in tables
+    ]
+
+
 def _assert_table_lossless(before_text: str, after_text: str, *, label: str) -> None:
-    """按表格/行/单元格粒度校验格式化前后内容无损（保留空单元格边界与字面 `|`）。"""
+    """按表格/行/单元格粒度校验格式化前后内容无损（保留空单元格边界与字面 `|`）。
+
+    比较时忽略链接目标中等价 URL 百分号编码差异（如中文锚点被 md_kx 编码）。
+    """
     before_tables = _extract_table_structure(before_text.splitlines())
     if not before_tables:
         return
     after_tables = _extract_table_structure(after_text.splitlines())
-    if before_tables != after_tables:
+    before_cmp = _normalize_tables_for_compare(before_tables)
+    after_cmp = _normalize_tables_for_compare(after_tables)
+    if before_cmp != after_cmp:
         detail = (
-            f"表格数变化（原 {len(before_tables)} → 现 {len(after_tables)}）"
-            if len(before_tables) != len(after_tables)
+            f"表格数变化（原 {len(before_cmp)} → 现 {len(after_cmp)}）"
+            if len(before_cmp) != len(after_cmp)
             else "单元格结构或内容不一致"
         )
-        for t_idx, (bt, at) in enumerate(zip(before_tables, after_tables), 1):
+        for t_idx, (bt, at) in enumerate(zip(before_cmp, after_cmp), 1):
             if bt == at:
                 continue
             if len(bt) != len(at):
                 detail = f"第 {t_idx} 个表格行数变化（原 {len(bt)} → 现 {len(at)}）"
                 break
+            raw_before = before_tables[t_idx - 1]
+            raw_after = after_tables[t_idx - 1]
             for r_idx, (br, ar) in enumerate(zip(bt, at), 1):
                 if br != ar:
-                    detail = f"第 {t_idx} 个表格第 {r_idx} 行受损（原 {br!r} → 现 {ar!r}）"
+                    detail = (
+                        f"第 {t_idx} 个表格第 {r_idx} 行受损"
+                        f"（原 {raw_before[r_idx - 1]!r} → 现 {raw_after[r_idx - 1]!r}）"
+                    )
                     break
             break
         raise MdFormatError(

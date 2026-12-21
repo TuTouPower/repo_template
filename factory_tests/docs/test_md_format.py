@@ -327,6 +327,52 @@ def test_table_inline_code_pipe_is_auto_escaped_losslessly_and_idempotent(tmp_pa
     assert md.read_text(encoding="utf-8") == formatted
 
 
+def test_assert_table_lossless_accepts_equivalent_percent_encoded_link_target():
+    before = "| 名称 | 链接 |\n| --- | --- |\n| 示例 | [说明](#说明) |\n"
+    encoded = "| 名称 | 链接 |\n| --- | --- |\n| 示例 | [说明](#%E8%AF%B4%E6%98%8E) |\n"
+    mdf._assert_table_lossless(before, encoded, label="link.md")
+    mdf._assert_table_lossless(encoded, before, label="link.md")
+
+
+def test_assert_table_lossless_rejects_real_link_target_or_text_change():
+    before = "| 名称 | 链接 |\n| --- | --- |\n| 示例 | [说明](#说明) |\n"
+    changed_target = "| 名称 | 链接 |\n| --- | --- |\n| 示例 | [说明](#其他) |\n"
+    with pytest.raises(mdf.MdFormatError, match="受损"):
+        mdf._assert_table_lossless(before, changed_target, label="target.md")
+
+    changed_text = "| 名称 | 链接 |\n| --- | --- |\n| 示例 | [解释](#说明) |\n"
+    with pytest.raises(mdf.MdFormatError, match="受损"):
+        mdf._assert_table_lossless(before, changed_text, label="text.md")
+
+    lost_link = "| 名称 | 链接 |\n| --- | --- |\n| 示例 | 说明 |\n"
+    with pytest.raises(mdf.MdFormatError, match="受损"):
+        mdf._assert_table_lossless(before, lost_link, label="lost.md")
+
+
+def test_format_table_chinese_anchor_link_percent_encoding_is_lossless(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".md_kx.toml").write_text(
+        'number = true\ntable_mode = "compact"\nindent_width = 4\n',
+        encoding="utf-8",
+    )
+    docs = repo / "docs"
+    docs.mkdir()
+    md = docs / "example.md"
+    md.write_text(
+        "# 示例\n\n## 说明\n\n|名称|链接|\n|---|---|\n|示例|[说明](#说明)|\n",
+        encoding="utf-8",
+    )
+
+    changed = mdf.format_paths(["docs/example.md"], repo=RepoContext.for_root(repo))
+    assert changed == ["docs/example.md"]
+    formatted = md.read_text(encoding="utf-8")
+    assert "[说明](#%E8%AF%B4%E6%98%8E)" in formatted
+
+    mdf.format_file(md)
+    assert md.read_text(encoding="utf-8") == formatted
+
+
 def test_assert_table_lossless_fails_closed_when_tokens_truncated():
     before = "| a | b | c |\n| --- | --- | --- |\n| x | `foo | bar` | 重要尾列 |\n"
     truncated = "| a | b | c |\n| --- | --- | --- |\n| x | `foo |\n"
