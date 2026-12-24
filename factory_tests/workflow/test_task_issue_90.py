@@ -160,7 +160,7 @@ def test_issue_90_main_progression_does_not_drift_active_task_review_baseline(gi
     from pathlib import Path
     template_dir = FACTORY_ROOT / "repo/.repo_template/docs/review_prompts"
     templates = {
-        f"{name}_prompt.txt": (template_dir / f"{name}_prompt.txt").read_text(encoding="utf-8")
+        f"{name}_prompt.md": (template_dir / f"{name}_prompt.md").read_text(encoding="utf-8")
         for name in ("code", "test", "general", "share")
     }
     wt_repo = ctx.RepoContext.for_root(wt)

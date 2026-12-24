@@ -29,7 +29,7 @@ def _repo(root):
     return RepoContext.for_root(Path(root), primary_root=Path(root))
 
 
-_TEMPLATE_NAMES = ("code_prompt.txt", "test_prompt.txt", "general_prompt.txt", "share_prompt.txt")
+_TEMPLATE_NAMES = ("code_prompt.md", "test_prompt.md", "general_prompt.md", "share_prompt.md")
 _REAL_TEMPLATES = FACTORY_ROOT / "repo/.repo_template/docs/review_prompts"
 
 
@@ -195,19 +195,19 @@ def test_apply_placeholders_leaves_unknown_braces():
 def _make_prompts_dir(tmp_path):
     d = tmp_path / "prompts"
     d.mkdir()
-    (d / "code_prompt.txt").write_text(
+    (d / "code_prompt.md").write_text(
         "[code]\ntid={tid}\ncontract={contract_section}\ncontext={context_section}\n",
         encoding="utf-8",
     )
-    (d / "test_prompt.txt").write_text(
+    (d / "test_prompt.md").write_text(
         "[test]\ntid={tid}\ncontract={contract_section}\ncontext={context_section}\n",
         encoding="utf-8",
     )
-    (d / "general_prompt.txt").write_text(
+    (d / "general_prompt.md").write_text(
         "[general]\ntid={tid}\ncontract={contract_section}\n",
         encoding="utf-8",
     )
-    (d / "share_prompt.txt").write_text("[share]\n", encoding="utf-8")
+    (d / "share_prompt.md").write_text("[share]\n", encoding="utf-8")
     return d
 
 
@@ -345,10 +345,10 @@ def test_render_missing_spec_source_sha_errors(tmp_path, monkeypatch):
 def test_render_includes_share_section(tmp_path, monkeypatch):
     prompts = tmp_path / "prompts"
     prompts.mkdir()
-    (prompts / "code_prompt.txt").write_text("CODE {tid}\n", encoding="utf-8")
-    (prompts / "test_prompt.txt").write_text("TEST {tid}\n", encoding="utf-8")
-    (prompts / "general_prompt.txt").write_text("GEN {tid}\n", encoding="utf-8")
-    (prompts / "share_prompt.txt").write_text("SHARED\n", encoding="utf-8")
+    (prompts / "code_prompt.md").write_text("CODE {tid}\n", encoding="utf-8")
+    (prompts / "test_prompt.md").write_text("TEST {tid}\n", encoding="utf-8")
+    (prompts / "general_prompt.md").write_text("GEN {tid}\n", encoding="utf-8")
+    (prompts / "share_prompt.md").write_text("SHARED\n", encoding="utf-8")
     _set_templates(prompts)
     task_dir = _make_task_dir(tmp_path)
     out = render_review_prompts(task_dir, repo=_repo(task_dir.parent), templates=_TEMPLATES)
@@ -630,7 +630,7 @@ def test_render_rejects_template_with_absolute_path_in_output_format(
     tmp_path, monkeypatch, placeholder
 ):
     prompts = _make_prompts_dir(tmp_path)
-    (prompts / "code_prompt.txt").write_text(
+    (prompts / "code_prompt.md").write_text(
         f"# Code\n## 输出格式\n```markdown\n- target: {placeholder}\n```\n",
         encoding="utf-8",
     )

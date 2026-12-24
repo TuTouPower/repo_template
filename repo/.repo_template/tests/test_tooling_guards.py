@@ -239,7 +239,7 @@ def test_spikes_complete_and_supersede_share_entry_validator(tmp_path, monkeypat
 PROMPTS_DIR = TESTS_DIR.parent / "docs" / "review_prompts"
 
 
-@pytest.mark.parametrize("name", ["code_prompt.txt", "test_prompt.txt", "general_prompt.txt"])
+@pytest.mark.parametrize("name", ["code_prompt.md", "test_prompt.md", "general_prompt.md"])
 def test_output_format_has_standalone_reviewed_scope_line(name):
     section = rrp.extract_section(
         (PROMPTS_DIR / name).read_text(encoding="utf-8"), "## 输出格式"
@@ -249,7 +249,7 @@ def test_output_format_has_standalone_reviewed_scope_line(name):
 
 
 def test_share_prompt_requires_standalone_top_level_reviewed_scope():
-    text = (PROMPTS_DIR / "share_prompt.txt").read_text(encoding="utf-8")
+    text = (PROMPTS_DIR / "share_prompt.md").read_text(encoding="utf-8")
     assert "\n\nreviewed_scope: {review_scope_fingerprint}\n\n" in text
     assert "独立成段" in text and "顶格" in text
 

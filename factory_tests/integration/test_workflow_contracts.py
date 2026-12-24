@@ -87,7 +87,7 @@ def test_task_work_requires_untracked_deliverables_visible_to_review():
         FACTORY_ROOT / 'repo/.repo_template/skills/task-work/SKILL.md'
     ).read_text(encoding='utf-8')
     prompt = (
-        FACTORY_ROOT / 'repo/.repo_template/docs/review_prompts/share_prompt.txt'
+        FACTORY_ROOT / 'repo/.repo_template/docs/review_prompts/share_prompt.md'
     ).read_text(encoding='utf-8')
     assert 'git ls-files --others --exclude-standard' in skill
     assert 'git add -N -- <path...>' in skill

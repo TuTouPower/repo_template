@@ -505,7 +505,7 @@ def test_finish_destructive_hook_reports_unknown_and_keeps_journal(git_repo):
     # hook 失败的同时把 progress.md 换成目录，使现场偏离事务期望且无法确定归属
     _install_hook(
         git_repo,
-        'rm docs/tasks/t0001_alpha/progress.md && mkdir docs/tasks/t0001_alpha/progress.md\n'
+        '/bin/rm docs/tasks/t0001_alpha/progress.md && mkdir docs/tasks/t0001_alpha/progress.md\n'
         'echo "hook-says-no" >&2\nexit 1',
     )
 

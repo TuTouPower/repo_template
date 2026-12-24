@@ -395,7 +395,7 @@ def render_review_prompts(
     task_path = task_path or task_dir / PROGRESS_FILE
     task_path, _ = resolve_repo_path(task_path, repo=repo, label="task file", require_file=True)
 
-    required_templates = {"code_prompt.txt", "test_prompt.txt", "general_prompt.txt", "share_prompt.txt"}
+    required_templates = {"code_prompt.md", "test_prompt.md", "general_prompt.md", "share_prompt.md"}
     missing_templates = required_templates - templates.keys()
     if missing_templates:
         sys.exit(f"missing prompt template: {', '.join(sorted(missing_templates))}")
@@ -458,13 +458,13 @@ def render_review_prompts(
         "context_section": context,
         "review_scope_fingerprint": fingerprint,
     }
-    shared = templates["share_prompt.txt"]
+    shared = templates["share_prompt.md"]
 
     if level == "single":
         (general_name,) = REVIEW_PROMPT_OUTPUT_FILES["single"]
         prompts = {
             general_name: apply_placeholders(
-                templates["general_prompt.txt"] + "\n" + shared,
+                templates["general_prompt.md"] + "\n" + shared,
                 values,
             ),
         }
@@ -472,11 +472,11 @@ def render_review_prompts(
         code_name, test_name = REVIEW_PROMPT_OUTPUT_FILES["full"]
         prompts = {
             code_name: apply_placeholders(
-                templates["code_prompt.txt"] + "\n" + shared,
+                templates["code_prompt.md"] + "\n" + shared,
                 values,
             ),
             test_name: apply_placeholders(
-                templates["test_prompt.txt"] + "\n" + shared,
+                templates["test_prompt.md"] + "\n" + shared,
                 values,
             ),
         }

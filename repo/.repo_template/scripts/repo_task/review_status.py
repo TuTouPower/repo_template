@@ -21,7 +21,7 @@
   ac_review=ok|void|incomplete|no_spec        # 每份报告最后一轮「AC 复验方式」小节门禁状态
   ac_review_detail=...                        # void / incomplete 的具体原因（逐份报告）
 
-AC 复验门禁：每份应有报告最后一轮须逐条列出 task.md 全部 AC（格式见 share_prompt.txt）。
+AC 复验门禁：每份应有报告最后一轮须逐条列出 task.md 全部 AC（格式见 share_prompt.md）。
   - 全部 TICK-VALID、行集合与 task.md 的 AC 编号一致、task.md 全部已打勾 → 不影响 verdict
   - 任一行 TICK-VOID → overall=FAIL（即使 verdict 写 PASS）
   - 缺小节 / 缺行 / 多出未知 AC / 重复 / 格式无法解析 / task.md 有未打勾 AC 标了 TICK-VALID

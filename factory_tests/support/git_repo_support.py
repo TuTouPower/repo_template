@@ -232,7 +232,7 @@ def build_sync_source_seed(seed_dir: Path) -> Path:
             "---\ntid: t0000\n---\n## 实施笔记\n无\n", encoding="utf-8"
         )
         (toolkit / "docs/review_prompts").mkdir(parents=True)
-        (toolkit / "docs/review_prompts/general_prompt.txt").write_text(
+        (toolkit / "docs/review_prompts/general_prompt.md").write_text(
             "general\n", encoding="utf-8"
         )
         (toolkit / "docs/spike_report_template.md").write_text("# report\n", encoding="utf-8")

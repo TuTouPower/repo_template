@@ -45,7 +45,7 @@ def valid_spec(contract_item: str = "外部行为：已核实") -> str:
 
 
 def ac_review_section(spec_text, tick='TICK-VALID', mode='re_verified'):
-    """按 task.md 的 AC 编号生成「AC 复验方式」小节（每条 AC 一行，格式同 share_prompt.txt）。"""
+    """按 task.md 的 AC 编号生成「AC 复验方式」小节（每条 AC 一行，格式同 share_prompt.md）。"""
     rows = ''.join(
         f'- {ac_id}：{tick}，{mode}。测试夹具。\n' for ac_id, _ in extract_ac_statuses(spec_text)
     )

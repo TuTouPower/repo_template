@@ -1123,7 +1123,7 @@ def test_ac_gate_rejects_second_valid_report_when_other_is_missing(tmp_path, mon
     assert out["next_action"] == "collect_reports"
 
 
-@pytest.mark.parametrize("name", ["code_prompt.txt", "test_prompt.txt", "general_prompt.txt"])
+@pytest.mark.parametrize("name", ["code_prompt.md", "test_prompt.md", "general_prompt.md"])
 def test_prompt_output_examples_parse_with_the_gate(name):
     """prompt 输出格式里的 AC 示例行必须能被门禁解析，防模板与 AC_ROW_RE 漂移。"""
     text = (SCRIPTS_DIR.parent / "docs/review_prompts" / name).read_text(encoding="utf-8")
@@ -1133,7 +1133,7 @@ def test_prompt_output_examples_parse_with_the_gate(name):
         assert AC_ROW_RE.match(line), line
 
 
-@pytest.mark.parametrize("name", ["code_prompt.txt", "test_prompt.txt", "general_prompt.txt"])
+@pytest.mark.parametrize("name", ["code_prompt.md", "test_prompt.md", "general_prompt.md"])
 def test_prompt_output_format_forbids_absolute_repo_root(name):
     """输出格式模板不得写入 {repo_root} 或 {task_dir}（Issue #89）。"""
     text = (SCRIPTS_DIR.parent / "docs/review_prompts" / name).read_text(encoding="utf-8")

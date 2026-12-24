@@ -9,7 +9,7 @@ from factory_paths import FACTORY_ROOT
 from test_task_start_flow import _start, _worktree_path, git_repo
 
 FULL_TOOLKIT = FACTORY_ROOT / "repo/.repo_template"
-TEMPLATE_REL = ".repo_template/docs/review_prompts/code_prompt.txt"
+TEMPLATE_REL = ".repo_template/docs/review_prompts/code_prompt.md"
 
 
 def _git(repo, *args):

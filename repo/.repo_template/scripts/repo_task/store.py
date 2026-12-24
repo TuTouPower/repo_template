@@ -862,7 +862,7 @@ def resolve_task_location(tid: str, *, repo: ctx.RepoContext) -> TaskLocation:
 
 _REVIEW_TEMPLATE_DIR = ".repo_template/docs/review_prompts"
 _REVIEW_TEMPLATE_FILES = (
-    "code_prompt.txt", "test_prompt.txt", "general_prompt.txt", "share_prompt.txt",
+    "code_prompt.md", "test_prompt.md", "general_prompt.md", "share_prompt.md",
 )
 
 
