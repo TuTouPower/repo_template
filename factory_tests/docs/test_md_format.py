@@ -1,6 +1,7 @@
 """md_format.py 包装脚本测试。用 tmp_path 下真实 git 仓库验证选文件、黑名单、缺二进制、格式漂移。"""
 
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -61,6 +62,21 @@ def repo(tmp_path, monkeypatch):
     _git(r, "add", "-A")
     _git(r, "commit", "-m", "init")
     return r
+
+
+def test_md_format_entrypoint_is_executable_and_directly_launchable():
+    script = SCRIPTS_DIR / "md_format.py"
+    assert stat.S_IMODE(script.stat().st_mode) == 0o755
+
+    result = subprocess.run(
+        [str(script), "--help"],
+        cwd=FACTORY_ROOT / "repo",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_collect_all_excludes_blacklist(repo):

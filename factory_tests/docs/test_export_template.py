@@ -1,6 +1,7 @@
 """export_template 归档安全边界专项测试（Issue #82）。"""
 
 import io
+import stat
 import subprocess
 import sys
 import tarfile
@@ -72,6 +73,14 @@ def test_extract_preserves_symlink_target_semantics(tmp_path):
     assert (tmp_path / "dir").readlink() == Path("top/subdir")
     assert (tmp_path / "entry").readlink() == Path("dir/../file")
     assert (tmp_path / "entry").read_bytes() == b"TOP"
+
+
+def test_extract_preserves_executable_mode(tmp_path):
+    script = tarfile.TarInfo("script.py")
+    script.mode = 0o755
+    with _archive([(script, b"#!/usr/bin/env python3\n")]) as stream:
+        _extract_product(stream, tmp_path)
+    assert stat.S_IMODE((tmp_path / "script.py").stat().st_mode) == 0o755
 
 
 def _git(repo, *args):
