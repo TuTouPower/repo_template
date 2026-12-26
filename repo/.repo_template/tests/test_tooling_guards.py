@@ -1,7 +1,7 @@
 """工具链横切守卫契约测试：DS L221 / L261 / L286 回归。
 
 - git_env_support：宿主 GIT_* 透传、注入式全局配置（gpgsign/hooksPath）必须被隔离；
-- render_review_prompts.resolve_out_dir：仓库外拒绝，docs/tasks/ 下拒绝并引导 .scratch；
+- render_review_prompts.resolve_out_dir：仓库外、非权威目录与 docs/tasks/ 下拒绝；
 
 """
 
@@ -110,13 +110,12 @@ def test_out_dir_outside_repo_rejected(fake_root, tmp_path):
         rrp.resolve_out_dir(str(tmp_path / "elsewhere"), repo=_repo(fake_root))
 
 
-def test_out_dir_scratch_and_stdout_default_allowed(fake_root):
+def test_out_dir_only_authoritative_path_allowed(fake_root):
     assert rrp.resolve_out_dir(".scratch/review_prompts", repo=_repo(fake_root)) == (
         fake_root / ".scratch" / "review_prompts"
     ).resolve()
-    assert rrp.resolve_out_dir("docs/reviews", repo=_repo(fake_root)) == (
-        fake_root / "docs" / "reviews"
-    ).resolve()
+    with pytest.raises(SystemExit, match="只能是 .scratch/review_prompts"):
+        rrp.resolve_out_dir("docs/reviews", repo=_repo(fake_root))
 
 
 def test_git_env_support_module_is_single_source():

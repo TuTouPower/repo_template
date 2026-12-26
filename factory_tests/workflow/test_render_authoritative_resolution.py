@@ -83,6 +83,48 @@ def test_render_cli_resolves_active_task_from_main_cwd(render_repo):
         assert "落点仓库校验失败" not in prompt
 
 
+def test_render_cli_syncs_authoritative_output_and_cleans_level_switch(render_repo):
+    """省略 --out-dir 也同步权威目录，review level 切换清理旧产物。"""
+    worktree = _start_ready(render_repo, "t0001")
+    first = _render_cli(render_repo, "t0001", "--out-dir", ".scratch/review_prompts")
+    assert first.returncode == 0, first.stderr
+
+    out_dir = worktree / ".scratch/review_prompts"
+    old_code = (out_dir / "code_review_prompt.md").read_text(encoding="utf-8")
+    old_test = (out_dir / "test_review_prompt.md").read_text(encoding="utf-8")
+    delivery = worktree / ".repo_template/scripts/task.py"
+    delivery.write_text(
+        delivery.read_text(encoding="utf-8") + "\n# issue 119 scope change\n",
+        encoding="utf-8",
+    )
+
+    second = _render_cli(render_repo, "t0001")
+    assert second.returncode == 0, second.stderr
+    scope_line = next(
+        line for line in second.stdout.splitlines() if line.startswith("reviewed_scope:")
+    )
+    new_code = (out_dir / "code_review_prompt.md").read_text(encoding="utf-8")
+    new_test = (out_dir / "test_review_prompt.md").read_text(encoding="utf-8")
+    assert new_code != old_code
+    assert new_test != old_test
+    assert scope_line in new_code
+    assert scope_line in new_test
+
+    from repo_task.documents import parse_front_matter, write_front_matter
+
+    progress = worktree / "docs/tasks/t0001_alpha/progress.md"
+    fm, body = parse_front_matter(progress)
+    fm["review_level"] = "single"
+    write_front_matter(progress, fm, body)
+
+    third = _render_cli(render_repo, "t0001")
+    assert third.returncode == 0, third.stderr
+    assert "===== general_review_prompt =====" in third.stdout
+    assert (out_dir / "general_review_prompt.md").is_file()
+    assert not (out_dir / "code_review_prompt.md").exists()
+    assert not (out_dir / "test_review_prompt.md").exists()
+
+
 def test_render_cli_rejects_stale_todo_copy(render_repo):
     """todo 主仓副本不是执行期权威：明确拒绝且提示滞后快照。"""
     result = _render_cli(render_repo, "t0001")

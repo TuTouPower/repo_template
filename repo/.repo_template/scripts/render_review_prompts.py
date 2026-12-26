@@ -16,8 +16,8 @@ reviewer 不再自行去读 task：契约区与上下文区正文直接注入 pr
 
 准入：active（执行期）或 done（review_repair 补审）且存在登记 worktree。
 todo 主仓副本是滞后快照，明确拒绝。
---out-dir 必须在仓库内且不得落在 docs/tasks/ 下（prompt 内含 task_dir/repo_root
-绝对路径，落进 task 目录会被一并提交；请用 .scratch/review_prompts）
+每次渲染都会同步任务 worktree 内唯一权威目录 `.scratch/review_prompts`，并把同一份内容输出到 stdout。
+`--out-dir` 只接受该固定目录；prompt 内含 task_dir/repo_root 绝对路径，禁止写入其他位置。
 """
 
 from _runtime import require_python, run
@@ -60,6 +60,7 @@ PLACEHOLDER_RE = re.compile(
 CONTRACT_HEADING = "## 契约区"
 CONTEXT_HEADING = "## 上下文区"
 VALID_REVIEW_LEVELS = {"full", "single"}
+PROMPT_OUT_DIR = ".scratch/review_prompts"
 
 
 def parse_front_matter(task_path: Path) -> dict:
@@ -93,10 +94,10 @@ def resolve_repo_path(path: Path, *, repo: RepoContext, label: str, require_file
 
 
 def resolve_out_dir(raw: str, *, repo: RepoContext) -> Path:
-    """解析 --out-dir 并统一校验输出落点，返回绝对路径。
+    """解析 --out-dir 并统一校验唯一权威输出落点，返回绝对路径。
 
-    prompt 内含 task_dir/repo_root 本机绝对路径：落进 docs/tasks/ 会被一并提交，
-    故该落点直接拒绝并给出可执行替代。
+    prompt 内含 task_dir/repo_root 本机绝对路径，固定落在 task worktree 的
+    `.scratch/review_prompts`，避免同一 task 产生多个互不一致的 prompt 副本。
     """
     out_dir = Path(raw)
     if not out_dir.is_absolute():
@@ -112,10 +113,36 @@ def resolve_out_dir(raw: str, *, repo: RepoContext) -> Path:
     if rel.parts[:2] == ("docs", "tasks"):
         sys.exit(
             "--out-dir 不得落在 docs/tasks/ 下（prompt 内含 task_dir/repo_root 绝对路径，"
-            "会被一并提交）；请改用 --out-dir .scratch/review_prompts "
-            "或保持默认 stdout 输出"
+            f"会被一并提交）；请改用 --out-dir {PROMPT_OUT_DIR}"
+        )
+    if rel.as_posix() != PROMPT_OUT_DIR:
+        sys.exit(
+            f"--out-dir 只能是 {PROMPT_OUT_DIR}（收到 {raw!r}）；"
+            "prompt 文件必须只有一个权威输出目录"
         )
     return resolved
+
+
+def sync_prompt_outputs(out_dir: Path, prompts: dict[str, str]) -> None:
+    """同步唯一权威 prompt 目录，清理另一种 review level 的遗留产物。"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    all_names = {
+        filename
+        for filenames in REVIEW_PROMPT_OUTPUT_FILES.values()
+        for filename in filenames
+    }
+    stale_paths = [out_dir / filename for filename in sorted(all_names - prompts.keys())]
+    for path in (*stale_paths, *(out_dir / filename for filename in prompts)):
+        if path.is_symlink():
+            sys.exit(f"prompt 输出路径不能是软链：{path}")
+        if path.exists() and not path.is_file():
+            sys.exit(f"prompt 输出路径不是普通文件：{path}")
+
+    for filename, prompt in prompts.items():
+        atomic_write_text(out_dir / filename, prompt)
+    for path in stale_paths:
+        if path.exists():
+            path.unlink()
 
 
 def validate_diff_anchor(diff_anchor: str, *, repo: RepoContext) -> str:
@@ -498,7 +525,10 @@ def main():
     )
     parser.add_argument("--tid", required=True, help="task id（如 t0001）；位置由 tid 唯一决定")
     parser.add_argument("--root", help="仓库根；默认由入口脚本 .repo_template 祖先定位")
-    parser.add_argument("--out-dir", help="输出目录；不填则 stdout")
+    parser.add_argument(
+        "--out-dir",
+        help=f"输出目录；固定为 {PROMPT_OUT_DIR}，省略时仍同步该目录并输出 stdout",
+    )
     args = parser.parse_args()
 
     repo = (
@@ -523,17 +553,11 @@ def main():
     except TaskDataError as error:
         sys.exit(f"render=FAIL：{error}")
 
-    if args.out_dir:
-        out_dir = resolve_out_dir(args.out_dir, repo=location.repo)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for filename, prompt in prompts.items():
-            path = out_dir / filename
-            atomic_write_text(path, prompt)
-            print(f"wrote {path}", file=sys.stderr)
-    else:
-        for filename, prompt in prompts.items():
-            print(f"===== {filename.removesuffix('.md')} =====")
-            print(prompt)
+    out_dir = resolve_out_dir(args.out_dir or PROMPT_OUT_DIR, repo=location.repo)
+    sync_prompt_outputs(out_dir, prompts)
+    for filename, prompt in prompts.items():
+        print(f"===== {filename.removesuffix('.md')} =====")
+        print(prompt)
 
 
 if __name__ == "__main__":
