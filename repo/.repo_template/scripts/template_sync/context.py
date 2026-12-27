@@ -28,7 +28,10 @@ PROTECT_NAMES = {"sync_manifest.json", "sync_policy.json"}
 SHARED_FILES = ("AGENTS.md", ".gitignore")
 
 # 消费仓 apply / 默认门禁只跑模板契约，不含工厂全量集成测试。
-CONSUMER_TEST_COMMAND = ("pytest", ".repo_template/tests/", "-q", "-m", "contract")
+CONSUMER_TEST_COMMAND = (
+    "uv", "run", "--project", ".repo_template/tooling", "--locked", "--group", "dev",
+    "pytest", ".repo_template/tests/", "-q", "-m", "contract",
+)
 CONSUMER_TEST_TIMEOUT = 60
 
 # AGENTS.md 同步协议：项目区原样保留，模板区整块替换。

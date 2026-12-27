@@ -1,0 +1,14 @@
+[project]
+name = "repo-template-tooling"
+version = "0.0.0"
+description = "Locked development tools for repo_template scripts and contract tests"
+requires-python = "==3.15.2"
+dependencies = [
+    "md-kx==1.0.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-xdist==3.8.0",
+]

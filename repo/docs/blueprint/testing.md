@@ -19,7 +19,7 @@ template_default
 合并入默认分支前的全量回归与构建命令（模板契约需 Python 3.15.2+；消费项目按技术栈替换，例如 `pnpm test && pnpm typecheck && pnpm lint && pnpm build` 或 `pytest tests -q`）：
 
 ```bash
-pytest .repo_template/tests -q -m contract
+uv run --project .repo_template/tooling --locked --group dev pytest .repo_template/tests -q -m contract
 ```
 
 ## live_verify_guide

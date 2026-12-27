@@ -62,7 +62,7 @@ def _section(text: str, name: str) -> str:
 
 
 def _pytest_lines(section: str) -> list[str]:
-    return [ln.strip() for ln in section.splitlines() if ln.strip().startswith("pytest ")]
+    return [ln.strip() for ln in section.splitlines() if "pytest .repo_template/tests" in ln]
 
 
 def test_pytest_ini_registers_contract_marker():
@@ -97,7 +97,7 @@ def test_testing_md_default_commands_use_contract_marker():
     full_gate = _section(text, "full_gate_cmd")
     live_guide = _section(text, "live_verify_guide")
     assert _pytest_lines(full_gate) == [
-        "pytest .repo_template/tests -q -m contract",
+        "uv run --project .repo_template/tooling --locked --group dev pytest .repo_template/tests -q -m contract",
     ], "自定义 full_gate_cmd 的消费仓须先把 verification_policy 改为 project_configured 并填写 verification_notes"
     assert live_guide.strip(), "模板默认 testing.md 须包含非空的 live_verify_guide"
 
@@ -105,6 +105,7 @@ def test_testing_md_default_commands_use_contract_marker():
 def test_sync_apply_runs_contract_suite(monkeypatch):
     monkeypatch.setattr("template_sync.gates.validation_environment", lambda _root: {})
     assert ctx.CONSUMER_TEST_COMMAND == (
+        "uv", "run", "--project", ".repo_template/tooling", "--locked", "--group", "dev",
         "pytest", ".repo_template/tests/", "-q", "-m", "contract",
     )
     assert ctx.CONSUMER_TEST_TIMEOUT == 60

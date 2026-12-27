@@ -76,7 +76,7 @@ def load_policy(root: Path) -> dict[str, str]:
 _LEGACY_V3_HEADINGS = ("doctor_cmd", "test_cmd", "blackbox_verify")
 
 
-_TEMPLATE_DEFAULT_CONTRACT_CMD = "pytest .repo_template/tests -q -m contract"
+_TEMPLATE_DEFAULT_CONTRACT_CMD = "uv run --project .repo_template/tooling --locked --group dev pytest .repo_template/tests -q -m contract"
 
 
 def _executable_lines(block: str) -> list[str]:
@@ -132,7 +132,7 @@ def parse_policy(text: str) -> dict[str, str]:
             raise ValidationError("full_gate_cmd 代码块仅含注释或空行，缺少可执行验证命令")
         if exec_lines == [_TEMPLATE_DEFAULT_CONTRACT_CMD]:
             raise ValidationError(
-                "full_gate_cmd 仅包含模板默认契约自测（pytest .repo_template/tests -q -m contract）；"
+                "full_gate_cmd 仅包含模板默认契约自测（uv run --project .repo_template/tooling --locked --group dev pytest .repo_template/tests -q -m contract）；"
                 "模板自测不能代替业务全量回归，请补充项目实际验证命令或显式写「无」/「not_applicable: <理由>」"
             )
         full_gate_cmd = blocks[0]

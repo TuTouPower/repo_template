@@ -288,7 +288,7 @@ def _apply_body(args: argparse.Namespace) -> int:
                 _validate_result(snapshot, post_sync, paths, changed)
         if not args.skip_tests:
             if not _run_tests(sync.consumer):
-                raise ctx.SyncError("契约测试失败（pytest .repo_template/tests/ -q -m contract）")
+                raise ctx.SyncError("契约测试失败（uv run --project .repo_template/tooling --locked --group dev pytest .repo_template/tests/ -q -m contract）")
         else:
             print("跳过模板契约测试（--skip-tests，仅开发验证；项目策略仍须通过校验）")
         if not dirty:

@@ -65,6 +65,6 @@ def test_full_gate_cmd_not_applicable_requires_standalone_reason(bad_na):
 
 
 def test_full_gate_cmd_rejects_template_default_contract_only():
-    default_only = "```bash\n# 注释\npytest .repo_template/tests -q -m contract\n```"
+    default_only = "```bash\n# 注释\nuv run --project .repo_template/tooling --locked --group dev pytest .repo_template/tests -q -m contract\n```"
     with pytest.raises(ValidationError, match="模板默认契约自测"):
         parse_policy(_policy_text(full_gate=default_only))
