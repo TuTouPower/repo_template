@@ -222,6 +222,11 @@ def build_sync_source_seed(seed_dir: Path) -> Path:
 
         toolkit = seed_dir / ".repo_template"
         (toolkit / "scripts").mkdir(parents=True)
+        shutil.copytree(
+            TEMPLATE_DIR / "tooling",
+            toolkit / "tooling",
+            ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.pyc"),
+        )
         (toolkit / "entity_schema.json").write_text(entity_schema_text())
         (toolkit / "scripts/task.py").write_text("print('task')\n", encoding="utf-8")
         (toolkit / "tests").mkdir(parents=True)
