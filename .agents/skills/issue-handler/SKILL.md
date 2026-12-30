@@ -103,13 +103,7 @@ PY
 
 ### 7. 验证
 
-在工厂根运行（前置：Python 3.15.2+，PATH 中有 `pytest`、`pytest-xdist` 与 `md_kx`）：
-
-```bash
-pytest repo/.repo_template/tests factory_tests -q -n auto -p no:cacheprovider --basetemp "$TMPDIR/repo_template_basetemp"
-```
-
-`--basetemp` 用系统临时目录下的固定路径 `"$TMPDIR/repo_template_basetemp"`，pytest 每次运行前清空，跨运行不累积；不用仓内 `.scratch/`。需要保留失败现场时临时改用 `$(mktemp -d)`。需要快速信号时先跑契约子集 `pytest repo/.repo_template/tests -q -m contract`。改动 Markdown 时一并运行 `python3 repo/.repo_template/scripts/md_format.py --root repo --all --check` 与 `python3 repo/.repo_template/scripts/md_format.py --root . --all --check`。失败 → 修到绿，不提交。
+以[工厂根 AGENTS.md](../../../AGENTS.md) 为验证规范唯一来源。在工厂根按顺序执行其中全部验证命令。任一命令失败即停止后续步骤，修复后重新验证。全部通过后再回执或提交。
 
 ### 8. 回执
 
