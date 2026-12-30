@@ -1,4 +1,6 @@
 """唯一 handoff 结构契约；提交、依赖与集成入口复用（支持 standard / direct 双交付通道）。"""
+import re
+
 from . import context as ctx
 from .context import TaskDataError
 
@@ -24,6 +26,7 @@ STANDARD_EXTRA_TYPES = {
 
 OPTIONAL_TYPES = {
     "legacy_impl_sha": str,
+    "evidence": dict,
 }
 
 # 向后供静态检查读取公共契约字段字典
@@ -39,6 +42,15 @@ def _check_typed_fields(value: dict, schema: dict[str, type], *, source: str) ->
             raise TaskDataError(f"{source}: handoff 字段 {key} 类型或值非法")
         if expected is str and not item.strip():
             raise TaskDataError(f"{source}: handoff 字段 {key} 不能为空")
+
+
+def validate_evidence_path(path: str) -> None:
+    parts = path.split("/")
+    if (
+        not path.strip() or any(part in {"", ".", ".."} for part in parts)
+        or parts[0] == ".scratch" or re.search(r"[`\\\x00-\x1f]|^[A-Za-z]:", path)
+    ):
+        raise TaskDataError(f"证据须为当前任务证据目录内的相对文件路径：{path!r}")
 
 
 def validate_handoff(value, *, source: str) -> None:
@@ -82,6 +94,11 @@ def validate_handoff(value, *, source: str) -> None:
             item = value[key]
             if not isinstance(item, expected) or (expected is str and not item.strip()):
                 raise TaskDataError(f"{source}: handoff 可选字段 {key} 类型或值非法")
+
+    for path, digest in value.get("evidence", {}).items():
+        validate_evidence_path(path)
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise TaskDataError(f"{source}: 证据 {path!r} 的 SHA-256 非法")
 
     for key, pat in (("follow_up_tasks", ctx.TID_RE), ("findings", ctx.DID_RE)):
         for item in value[key]:

@@ -224,7 +224,7 @@ def test_read_verification_summary_rejects_empty_blackbox_claims(bad_claim: str)
         f"## 收尾报告\n\n### 验收与验证\n\n- 测试：pytest tests/test_x.py 通过\n- 黑盒：{bad_claim}\n- review：PASS\n"
     )
     with pytest.raises(TaskDataError, match="黑盒"):
-        read_verification_summary(note_body)
+        read_verification_summary(note_body, root=Path.cwd(), tid="t0001")
 
 
 @pytest.mark.parametrize("good_claim", [
@@ -235,7 +235,7 @@ def test_read_verification_summary_accepts_real_e2e_or_pure_doc(good_claim: str)
     note_body = (
         f"## 收尾报告\n\n### 验收与验证\n\n- 测试：pytest tests/test_x.py 通过\n- 黑盒：{good_claim}\n- review：PASS\n"
     )
-    summary = read_verification_summary(note_body)
+    summary = read_verification_summary(note_body, root=Path.cwd(), tid="t0001")
     assert summary["blackbox"] == good_claim
 
 
@@ -514,26 +514,29 @@ def test_e2e_evidence_gate_archive_on_run_close_and_integrate_verify_receipt(git
     prog.write_text(
         prog.read_text(encoding="utf-8").replace(
             "无运行时变更（纯文档/测试夹具）",
-            "CLI 真实进程运行通过，证据 .scratch/e2e_t0001/run.log",
+            "CLI 真实进程运行通过",
         ),
         encoding="utf-8",
     )
     anchor = parse_front_matter(prog)[0]["diff_anchor"]
+    e2e_dir = wt / ".scratch/e2e_t0001"
+    e2e_dir.mkdir(parents=True)
+    log = e2e_dir / "run.log"
+    log.write_text("RUN=True PASS\n")
+    missing_list = finish_cli(wt, "t0001", owner, msg)
+    assert missing_list.returncode != 0 and "- 证据：" in missing_list.stderr
+    prog.write_text(prog.read_text().replace("- 证据：", "- 证据：\n    - `run.log`"))
     scope1 = review_scope_fingerprint(anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     for name in ("review_code.md", "review_test.md"):
         (wt / "docs/tasks/t0001_alpha" / name).unlink(missing_ok=True)
     from review_support import ensure_review_evidence
     ensure_review_evidence(wt, wt / "docs/tasks/t0001_alpha", anchor)
 
-    res_no_dir = finish_cli(wt, "t0001", owner, msg)
-    assert res_no_dir.returncode != 0
-    assert ".scratch/e2e_t0001/" in res_no_dir.stderr
-
     # #37：PASS 后篡改 `- 黑盒：` 必须令 review_scope_fingerprint 失效
     prog.write_text(
         prog.read_text(encoding="utf-8").replace(
-            "CLI 真实进程运行通过，证据 .scratch/e2e_t0001/run.log",
-            "篡改后的黑盒描述 .scratch/e2e_t0001/fake.log",
+            "CLI 真实进程运行通过",
+            "篡改后的黑盒描述",
         ),
         encoding="utf-8",
     )
@@ -541,18 +544,23 @@ def test_e2e_evidence_gate_archive_on_run_close_and_integrate_verify_receipt(git
     assert scope2 != scope1
     prog.write_text(
         prog.read_text(encoding="utf-8").replace(
-            "篡改后的黑盒描述 .scratch/e2e_t0001/fake.log",
-            "CLI 真实进程运行通过，证据 .scratch/e2e_t0001/run.log",
+            "篡改后的黑盒描述",
+            "CLI 真实进程运行通过",
         ),
         encoding="utf-8",
     )
 
-    # 3. 落盘真实证据文件 -> finish 通过
-    e2e_dir = wt / ".scratch/e2e_t0001"
-    e2e_dir.mkdir(parents=True)
-    (e2e_dir / "run.log").write_text("RUN=True PASS\n", encoding="utf-8")
+    log.write_text("RUN=True FAIL\n")
+    stale = finish_cli(wt, "t0001", owner, msg)
+    assert stale.returncode != 0 and "stale" in stale.stderr
+    log.write_text("RUN=True PASS\n")
     res_fin = finish_cli(wt, "t0001", owner, msg)
     assert res_fin.returncode == 0, res_fin.stdout + res_fin.stderr
+
+    log.write_text("post-commit drift")
+    drift = _task_cli(git_repo, "run-close", "t0001", "--owner-id", owner, "--result", "done")
+    assert drift.returncode != 0 and "SHA-256" in drift.stderr and wt.exists()
+    log.write_text("RUN=True PASS\n")
 
     # #33：run-close --result done 清理 worktree 前，必须把 E2E 证据归档至主仓 .scratch/e2e_t0001/attempt_1/
     res_close = _task_cli(git_repo, "run-close", "t0001", "--owner-id", owner, "--result", "done")
@@ -560,6 +568,11 @@ def test_e2e_evidence_gate_archive_on_run_close_and_integrate_verify_receipt(git
     assert not wt.exists()
     archived = git_repo / ".scratch/e2e_t0001/attempt_1/run.log"
     assert archived.is_file() and archived.read_text(encoding="utf-8") == "RUN=True PASS\n"
+
+    archived.write_text("archive drift")
+    drift = _task_cli(git_repo, "integrate", "t0001")
+    assert drift.returncode != 0 and "SHA-256" in drift.stderr
+    archived.write_text("RUN=True PASS\n")
 
     # #35：integrate 未跑 --verify 前 --continue 阻断；--verify 通过后 --continue 放行
     assert _task_cli(git_repo, "integrate", "t0001").returncode == 0
@@ -874,8 +887,8 @@ def test_e2e_claims_archive_idempotency_cleanup_retention_pure_doc_and_preflight
     prog.write_text(
         prog.read_text(encoding="utf-8").replace(
             "无运行时变更（纯文档/测试夹具）",
-            "Playwright 登录通过，证据 .scratch/e2e_t0001/login.png",
-        ),
+            "Playwright 登录通过",
+        ).replace("- 证据：", "- 证据：\n    - `debug.log`\n    - `login.png`"),
         encoding="utf-8",
     )
     res_mismatch_claim = finish_cli(wt, "t0001", owner, msg)

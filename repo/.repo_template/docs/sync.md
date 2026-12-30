@@ -63,3 +63,7 @@ python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]
 - **事务与回滚窗口**：文件事务备份在 `$GIT_COMMON_DIR/repo_template/sync_transaction/`。提交前拒绝或异常时 `repo_sync.py transaction rollback`（或 `--confirm-restore`）将工作区文件、Git index 与 `@state/` 状态目录**完整恢复至迁移前基线**；无交付改动时收尾为 `no_op`。批准单 commit 提交（禁止 `--no-verify`）后立即运行 `repo_sync.py transaction accept`。提交后仅能通过 `git revert` 降级，并通过 `transaction cancel --confirm-post-commit` 收尾，common 状态须从备份核对恢复。
 - `.prettierignore` 强制托管豁免 `/.repo_template/`、`docs/**/handoff.json`、`.opencode/package.json`、`.opencode/package-lock.json`（用真实 gitignore 引擎预检防嵌套绕过或被否定规则抵消）。
 - 同步子进程保持控制面排他锁；验证子进程禁止写同一 common dir，违规立即失败回滚。
+
+## 黑盒证据声明迁移
+
+升级前先完成待集成交付，备份进行中任务的 `progress.md` 与 `.scratch/e2e_{tid}/`，核对副本内容。同步后按 [使用说明](usage.md) 将进行中任务的证据逐项填入 `- 证据：`，复核文件并重新派审。保留历史回执与归档。回退时恢复原模板版本及同批备份。

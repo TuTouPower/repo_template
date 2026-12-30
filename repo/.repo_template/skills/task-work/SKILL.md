@@ -30,7 +30,7 @@ user-invocable: false
 按 `docs/blueprint/testing.md` 的 `## live_verify_guide`，站在真实用户或外部调用方入口**针对本次修改目标执行真实运行态端到端验效**（Web 改动启动真实服务并用浏览器实操、桌面应用构建/启动隔离实例并用 Computer Use 操控真实窗口、CLI/后端启动真实进程喂真实输入、移动端/硬件经 ADB 或串口实测）。
 
 - **严禁以 mock/jsdom 单测通过代替端到端实景验效**；仅纯文档变更可声明「无运行时变更（纯文档）」。
-- **客观证据落盘**：将实测截图、无障碍树快照或真实进程输出日志保存至 `.scratch/e2e_{tid}/`，并在 `progress.md` 的 `- 黑盒：` 写清「运行载体 + 端到端操作步骤 + 观测结果 + 证据文件路径」（项目配置了 `live_verify_guide` 且交付含非文档变更时，`finish` 会机械检查 `.scratch/e2e_{tid}/` 存在至少一个非空真实证据文件；`run-close --result done` 清理 worktree 前会自动将该目录归档至主仓 `.scratch/e2e_{tid}/attempt_{attempt}/`）。
+- **客观证据落盘**：将实测截图、无障碍树快照或真实进程输出日志保存至 `.scratch/e2e_{tid}/`，并在 `progress.md` 的 `- 黑盒：` 写清「运行载体 + 端到端操作步骤 + 观测结果」，在 `- 证据：` 下逐行列出相对文件路径（缩进四个空格，每项用反引号包裹，见 `.repo_template/docs/usage.md`）。项目配置了 `live_verify_guide` 且交付含非文档变更时，`finish` 会要求非空列表并逐项核对文件；`run-close --result done` 清理 worktree 前会自动将该目录归档至主仓 `.scratch/e2e_{tid}/attempt_{attempt}/`。
 - **物理受限诚实停机**：遇系统锁屏（`screen_locked`）、真机未解锁/断连或操作必然抢占用户前台焦点时，严禁静默降级为单测放行，保留已完成代码与靶向单测现场并暂停向用户汇报所需解锁或授权。失败修复并重验，达到 `verify_limit` 停止并报告。
 
 ### 3. 独立 review
@@ -51,9 +51,9 @@ Reviewer 负责静态审代码、审测试断言真伪并核查 `.scratch/e2e_{t
 1. 读取 `task.md`、`progress.md`、`AGENTS.md`、项目约定和现有现场，运行 `task.py preflight {tid} --owner-id {owner_id}`。`UNVERIFIED-SPIKE` 先实验并将标记改写为结论；一次性实验仅写 `.scratch`，若建立正式 spike，须记录 `sNNNN`、补全 report/finding/采纳结论与后续说明并用 `spikes.py complete` 原位闭环，随后加 `--require-verified` 重跑 preflight。
 2. 对可测试行为默认先建失败测试或复现证据；实现 AC，依次通过靶向测试、关联静态检查与端到端实景黑盒验效（证据落 `.scratch/e2e_{tid}/`），验证通过后在 `task.md` 就地勾选 `- [x]`。
 3. 逐项检查长期文档：触及长期需求规格时，用 `task.py edit {tid} --spec <slug>` 登记（可逗号分隔多个 active spec，见 `task.py specs --json`）并按需更新对应 spec 正文；不触及长期规格留空 `spec: ""` 即可（无需手写 `not_applicable`）。同步更新过时的 blueprint、guides 或 README。
-4. 派审前冻结准备：先在 `progress.md`「收尾报告 / 验收与验证」填妥实际的 `- 测试：` 与 `- 黑盒：`（此两项绑定进 `review_scope` 指纹，派审 PASS 后不可再改）；运行 `git ls-files --others --exclude-standard` 检查未跟踪文件，把临时调试脚本移入 `.scratch/`，对所有交付新文件执行 `git add -N -- <path...>` 使其进入 diff，运行 `md_format.py --changed` 消除格式漂移并执行 `git diff --check`，再运行 `render_review_prompts.py --tid {tid}` 校验冻结门禁并派发独立 review。该命令总是把当前 prompt 同步到任务 worktree 的 `.scratch/review_prompts/`，reviewer 只读取该目录；stdout 是同一份内容展示。
+4. 派审前冻结准备：先在 `progress.md`「收尾报告 / 验收与验证」填妥实际的 `- 测试：`、`- 黑盒：` 与 `- 证据：`（含文件 SHA-256，均绑定进 `review_scope` 指纹，派审 PASS 后不可再改）；运行 `git ls-files --others --exclude-standard` 检查未跟踪文件，把临时调试脚本移入 `.scratch/`，对所有交付新文件执行 `git add -N -- <path...>` 使其进入 diff，运行 `md_format.py --changed` 消除格式漂移并执行 `git diff --check`，再运行 `render_review_prompts.py --tid {tid}` 校验冻结门禁并派发独立 review。该命令总是把当前 prompt 同步到任务 worktree 的 `.scratch/review_prompts/`，reviewer 只读取该目录；stdout 是同一份内容展示。
 5. 对范围外重要问题或 `PASS` 后的 `minor` 建议：在当前 worktree 内用 `task.py add --slug <slug> --title <title> --draft [--kind entry|bug]` 新建纯旁支 `draft`（填妥 `## 背景` 并清除占位符）；可复用技术事实用 `findings.py new` 抽取。
-6. review 通过后更新 `progress.md` 的实施笔记、Review 处置表（每条 `遗留` 的 `fix_ref` 须指向本次随交付暂存的新建旁支 `draft` 或既有未闭环任务），并核对「收尾报告 / 验收与验证」三行实际摘要（`- 测试：`、`- 黑盒：`、`- review：`；其中 `- 测试：` 与 `- 黑盒：` 已在步骤 4 冻结，本步仅补齐 `- review：` 与结果摘要）。
+6. review 通过后更新 `progress.md` 的实施笔记、Review 处置表（每条 `遗留` 的 `fix_ref` 须指向本次随交付暂存的新建旁支 `draft` 或既有未闭环任务），并核对「收尾报告 / 验收与验证」验证摘要（`- 测试：`、`- 黑盒：`、`- 证据：`、`- review：`；其中测试、黑盒与证据已在步骤 4 冻结，本步仅补齐 `- review：` 与结果摘要）。
 7. 暂存全部交付文件（`git add` 实现、测试、文档、旁支新建 `draft`、finding 等；`git add -N` 不算暂存；owner task 目录由 `finish` 自行处理），提交说明写至仓外或 `.scratch/` 临时文件，运行 `task.py finish {tid} --owner-id {owner_id} --message-file {path}` 原子提交唯一实现 commit。期间不手写 `handoff.json`、不手动 `git commit`。
 
 ## 完成

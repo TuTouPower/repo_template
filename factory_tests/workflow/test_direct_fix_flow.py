@@ -35,7 +35,7 @@ def _prepare_direct_finish_docs(
     body = re.sub(r"(?m)^- 测试：待执行时填写.*$", "- 测试：pytest -q -> passed", body)
     body = re.sub(
         r"(?m)^- 黑盒：待执行时填写.*$",
-        f"- 黑盒：CLI smoke passed（证据 .scratch/e2e_{tid}/cli_output.log）",
+        "- 黑盒：CLI smoke passed",
         body,
     )
     body = re.sub(r"(?m)^- review：待执行时填写.*$", "- review：直修豁免", body)
@@ -516,6 +516,8 @@ def test_direct_fix_requires_e2e_evidence_when_live_verify_guide_configured(git_
     git_in(git_repo, "add", "src/runtime.py")
     _prepare_direct_finish_docs(git_repo, "t0004", "e2e_direct", specs_line="")
 
+    progress = git_repo / "docs/tasks/t0004_e2e_direct/progress.md"
+    progress.write_text(progress.read_text().replace("- 证据：", "- 证据：\n    - `cli_output.log`"))
     msg = tmp_path / "direct_e2e_msg.txt"
     msg.write_text("fix(runtime): enforce live e2e (t0004)\n", encoding="utf-8")
 
@@ -530,6 +532,8 @@ def test_direct_fix_requires_e2e_evidence_when_live_verify_guide_configured(git_
     (e2e_dir / "cli_output.log").write_text("VAL=42 OK\n", encoding="utf-8")
     res_ok = _task_cli(git_repo, "finish", "t0004", "--direct", "--message-file", str(msg))
     assert res_ok.returncode == 0, res_ok.stdout + res_ok.stderr
+    receipt = json.loads(progress.with_name("handoff.json").read_text())
+    assert list(receipt["evidence"]) == ["cli_output.log"]
 
 
 def test_direct_finish_hook_format_drift_recovers_via_audited_txn_clear_even_after_main_advances(

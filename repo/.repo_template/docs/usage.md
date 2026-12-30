@@ -111,6 +111,17 @@ CLI/reviewer 接口与 skill 调用图分开：创建有效性用 `preflight {ti
 
 多会话 `owner_id`、claim、接管与 `task.py recovery` 诊断、`review_limit` / `verify_limit` 上限见 `recovery.md`。
 
+在 `progress.md`「收尾报告 / 验收与验证」中，`- 黑盒：` 记录运行载体、操作和观测结果。`- 证据：` 单独占一行，子项缩进四个空格，每项用反引号包裹一个相对 `.scratch/e2e_{tid}/` 的文件路径。
+
+```markdown
+- 黑盒：在真实 CLI 导入两条记录，导出后逐项核对一致。
+- 证据：
+    - `import.log`
+    - `截图/导出结果、详情 1.png`
+```
+
+启用 `live_verify_guide` 且交付含非文档变更时，标准交付与直修均须列出证据。纯文档可留空。每项须唯一、非空且为普通文件，禁止绝对路径、目录、软链、跨任务引用、反斜杠与反引号。正文中的路径不参与解析。两种通道均将已声明路径及 SHA-256 写入 `handoff.json` 的 `evidence` 映射。标准通道派审前冻结列表与文件内容，修改后重新评审。`run-close` 核对工作区文件，清理后 `integrate` 核对主仓 `.scratch/e2e_{tid}/attempt_{attempt}/` 归档，集成前须保留原文件。
+
 review 指纹绑定实际交付内容（包含当前 task 的 spec、新文件、mode 与软链变化，并单向排除 worktree 内纯新增的合法旁支 `draft` 目录），不随暂存、提交改变；`handoff.json` 的 `review_scope` 记录 `finish` 时的指纹，最终提交必须与之一致。`run-close` / `integrate` 对 `standard` `done` 成员从最终提交重算同一指纹。`done` 后 review 失效处理见 `recovery.md`。
 
 ## 数据迁移与工具边界

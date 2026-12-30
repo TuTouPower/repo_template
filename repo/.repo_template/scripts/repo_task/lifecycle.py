@@ -1209,9 +1209,9 @@ def _is_doc_only_delivery_path(rel_path: str) -> bool:
 
 
 def _validate_live_e2e_evidence(
-    tid: str, task_rel: str, blackbox_claim: str, policy: dict[str, str], *, repo
+    tid: str, task_rel: str, summary: dict, policy: dict[str, str], *, repo
 ) -> None:
-    """配置了 live_verify_guide 且含非文档交付时，校验 .scratch/e2e_{tid}/ 非空及黑盒声明引用的文件存在。"""
+    """配置了 live_verify_guide 且含非文档交付时，要求实景声明与非空证据清单。"""
     if not policy.get("live_verify_guide"):
         return
     staged_res = _git(["diff", "--cached", "--name-only", "-z", "HEAD", "--"], repo=repo)
@@ -1225,17 +1225,15 @@ def _validate_live_e2e_evidence(
     non_doc = [p for p in delivered if not _is_doc_only_delivery_path(p)]
     if not non_doc:
         return
+    blackbox_claim = summary["blackbox"]
     if "纯文档" in blackbox_claim or "无运行时变更" in blackbox_claim:
         sys.exit(
             f"finish=FAIL：本次交付包含非文档变更（{', '.join(non_doc[:5])}），"
             f"但 `- 黑盒：` 仍声明为纯文档/无运行时变更（{blackbox_claim!r}）；"
             f"请按 docs/blueprint/testing.md 的 live_verify_guide 执行端到端实景验效并将证据落盘至 .scratch/e2e_{tid}/。零写入退出"
         )
-    from .monitoring import validate_e2e_evidence_dir
-    try:
-        validate_e2e_evidence_dir(repo.root, tid, blackbox_claim)
-    except ctx.TaskDataError as error:
-        sys.exit(f"finish=FAIL：{error}；零写入退出")
+    if not summary.get("evidence"):
+        sys.exit(f"finish=FAIL：请在 `- 证据：` 下逐行列出 .scratch/e2e_{tid}/ 内的相对文件路径；零写入退出")
 
 
 def _finish_prechecks(args) -> dict:
@@ -1314,14 +1312,15 @@ def _finish_prechecks(args) -> dict:
     # 5b. 提前校验验证摘要与实景 E2E 证据（确保空值/占位错误优先于 stale 指纹提示）
     try:
         policy = load_policy(repo.root)
-        summary = read_verification_summary(body)
+        summary = read_verification_summary(body, root=repo.root, tid=tid)
     except (ValidationError, ctx.TaskDataError) as error:
         sys.exit(f"finish=FAIL：{error}；零写入退出")
-    _validate_live_e2e_evidence(tid, task["dir"], summary["blackbox"], policy, repo=repo)
+    _validate_live_e2e_evidence(tid, task["dir"], summary, policy, repo=repo)
 
     # 6. review 门禁
     scope = review_scope_fingerprint(
         fm.get("diff_anchor", ""), task["dir"], repo=repo, before_entries=before_entries,
+        evidence=summary.get("evidence", {}),
     )
     try:
         review = evaluate_review(task_dir, fm, scope or None)
@@ -1377,7 +1376,7 @@ def _finish_prechecks(args) -> dict:
         handoff = build_handoff(
             tid=tid, attempt=attempt, execution_id=execution_id, branch=fm["branch"],
             base_sha=head, spec_source_sha=fm["spec_source_sha"],
-            review_scope=scope, note_body=body, root=repo.root,
+            review_scope=scope, summary=summary, root=repo.root,
             owner_dir_name=task_dir.name,
             extra_follow_ups=validated_legacy,
         )
@@ -1618,13 +1617,13 @@ def _finish_direct_locked(args) -> None:
         head = _get_head(repo=repo)
         from .monitoring import read_verification_summary
         try:
-            summary = read_verification_summary(body)
+            summary = read_verification_summary(body, root=repo.root, tid=tid)
         except ctx.TaskDataError as error:
             sys.exit(f"finish=FAIL：{error}；零写入退出")
-        _validate_live_e2e_evidence(tid, task["dir"], summary["blackbox"], policy, repo=repo)
+        _validate_live_e2e_evidence(tid, task["dir"], summary, policy, repo=repo)
         try:
             handoff = build_direct_handoff(
-                tid=tid, base_sha=head, note_body=body, root=repo.root,
+                tid=tid, base_sha=head, summary=summary, root=repo.root,
                 owner_dir_name=task_dir.name,
             )
         except ctx.TaskDataError as error:

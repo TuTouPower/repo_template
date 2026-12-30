@@ -36,6 +36,7 @@ CONTRACT_MODULES = frozenset({
     "test_tooling_guards.py",
     "test_format_exempt.py",
     "test_entity_schema.py",
+    "test_evidence.py",
     "test_findings.py",
 })
 

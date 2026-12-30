@@ -33,7 +33,7 @@ def test_task_work_finishes_with_message_file_and_never_hand_writes_handoff():
     assert "ac_evidence" not in skill
     assert "不再包含" not in skill
     assert "不手写" in skill
-    assert "`- 测试：`、`- 黑盒：`、`- review：`" in skill
+    assert "`- 测试：`、`- 黑盒：`、`- 证据：`、`- review：`" in skill
     assert ".scratch/e2e_{tid}/" in skill
 
 

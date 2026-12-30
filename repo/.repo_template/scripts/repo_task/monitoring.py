@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
 import repo_task.context as ctx
-from .handoff import validate_handoff
+from .handoff import validate_evidence_path, validate_handoff
 
 from .documents import (
     _extract_markdown_section,
@@ -63,7 +63,6 @@ REVIEW_PROCESS_FILES = (
 
 
 TASK_CORE_ASSET_NAMES = {ctx.PROGRESS_FILE, "task.md", "handoff.json"}
-_E2E_CLAIM_REF_RE = re.compile(r"\.scratch/(e2e_t\d{4})/([^\s`\"'()（）,，;；。]+)")
 
 
 def _sha256_file(path: Path) -> str:
@@ -100,53 +99,26 @@ def collect_e2e_evidence(e2e_dir: Path, *, repo_root: Path) -> dict:
     }
 
 
-def extract_claimed_e2e_paths(blackbox_claim: str, tid: str) -> list[str]:
-    """提取 `- 黑盒：` 声明中显式引用的 `.scratch/e2e_{tid}/<file>` 相对路径；跨 task 引用直接拒绝。"""
-    expected_dir = f"e2e_{tid}"
-    refs: list[str] = []
-    for dir_token, sub_raw in _E2E_CLAIM_REF_RE.findall(blackbox_claim):
-        if dir_token != expected_dir:
-            raise ctx.TaskDataError(
-                f"`- 黑盒：` 引用了其他任务的证据目录 `.scratch/{dir_token}/`（当前任务为 {tid}）"
-            )
-        cleaned = sub_raw.rstrip("/.,;:。，；：")
-        if not cleaned or cleaned.endswith("/"):
-            continue
-        if cleaned not in refs:
-            refs.append(cleaned)
-    return refs
-
-
-def validate_e2e_evidence_dir(repo_root: Path, tid: str, blackbox_claim: str) -> dict:
-    """校验 `.scratch/e2e_{tid}/` 存在非空真实证据文件，且黑盒声明中引用的具体文件全部真实存在且非空。"""
-    e2e_dir = repo_root / ".scratch" / f"e2e_{tid}"
-    inventory = collect_e2e_evidence(e2e_dir, repo_root=repo_root)
-    files_by_path = {item["path"]: item for item in inventory["files"]}
-    if not any(item["size"] > 0 for item in inventory["files"]):
-        raise ctx.TaskDataError(
-            f".scratch/e2e_{tid}/ 不含任何非空证据文件；请落盘截图/日志/终端输出等真实实景验效证据"
-        )
-    claimed = extract_claimed_e2e_paths(blackbox_claim, tid)
-    for rel in claimed:
-        parts = Path(rel).parts
-        if ".." in parts or rel.startswith("/"):
-            raise ctx.TaskDataError(f"`- 黑盒：` 引用的证据路径非法：{rel!r}")
-        matched = files_by_path.get(rel)
-        if matched is None:
-            # 容错：若引用的是子目录前缀（例如 .scratch/e2e_t0001/screenshots），确认该子目录下有非空文件
-            sub_matches = [
-                item for p, item in files_by_path.items()
-                if p.startswith(rel + "/") and item["size"] > 0
-            ]
-            if not sub_matches:
-                raise ctx.TaskDataError(
-                    f"`- 黑盒：` 声明引用了 `.scratch/e2e_{tid}/{rel}`，但该证据文件不存在于 `.scratch/e2e_{tid}/`"
-                )
-        elif matched["size"] <= 0:
-            raise ctx.TaskDataError(
-                f"`- 黑盒：` 声明引用的证据文件 `.scratch/e2e_{tid}/{rel}` 为空文件（0 字节）"
-            )
-    return inventory
+def evidence_snapshot(root: Path, tid: str, paths: Iterable[str], *, attempt: int | None = None) -> dict[str, str]:
+    """精确核对工作区或指定轮次归档，返回声明文件的 SHA-256。"""
+    directory = root / ".scratch" / f"e2e_{tid}"
+    if attempt is not None:
+        if directory.parent.is_symlink():
+            raise ctx.TaskDataError(".scratch 不能是软链目录")
+        directory /= f"attempt_{attempt}"
+    try:
+        inventory = collect_e2e_evidence(directory, repo_root=root)
+    except OSError as error:
+        raise ctx.TaskDataError(f"读取证据目录失败：{error}") from error
+    files = {item["path"]: item for item in inventory["files"]}
+    result = {}
+    for path in paths:
+        item = files.get(path)
+        if item is None or not item["size"]:
+            reason = "不存在" if item is None else "为空文件（0 字节）"
+            raise ctx.TaskDataError(f"证据文件 {directory.relative_to(root)}/{path} {reason}")
+        result[path] = item["sha256"]
+    return result
 
 
 def is_task_core_asset_name(filename: str) -> bool:
@@ -620,23 +592,44 @@ def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
     return tree
 
 
-def _extract_verification_claims(note_body: str) -> tuple[str, str]:
-    """从 progress.md「收尾报告 / 验收与验证」提取 (- 测试：, - 黑盒：) 文本供 review scope 绑定。
-
-    缺节或缺行时返回空串，确保模板未填/精简 progress.md 不影响基础指纹计算；
-    一旦写入有效验证声明并在 review PASS 后篡改，指纹必然变化。
-    """
+def _verification_fields(note_body: str) -> tuple[dict[str, str], list[str]]:
+    """评审可读取未完成的摘要，finish 另行检查必填项。"""
     report = _extract_markdown_section(note_body, 2, "收尾报告")
     section = _extract_markdown_section(report, 3, "验收与验证") if report is not None else None
     if section is None:
-        return "", ""
+        return {}, []
     lines = _visible_markdown_lines(section)
-    found: dict[str, str] = {}
-    for key, label in (("tests", "测试"), ("blackbox", "黑盒")):
+    fields = {}
+    for key, label in _SUMMARY_LINES:
         pattern = re.compile(rf"^ {{0,3}}-[ \t]+{label}[ \t]*[:：][ \t]*(.*?)[ \t]*$")
-        values = [match.group(1) for match in map(pattern.match, lines) if match]
-        found[key] = values[0] if values else ""
-    return found["tests"], found["blackbox"]
+        values = [match[1] for match in map(pattern.match, lines) if match]
+        if len(values) > 1:
+            raise ctx.TaskDataError(f"验收与验证重复字段：{label}")
+        if values:
+            fields[key] = values[0]
+
+    paths = []
+    seen = False
+    for index, line in enumerate(lines):
+        if not re.match(r"^ {0,3}-\s+证据\s*[:：]", line):
+            continue
+        if seen or not re.fullmatch(r"- 证据[:：]\s*", line):
+            raise ctx.TaskDataError("证据字段须独占一行且只能出现一次")
+        seen = True
+        for row in lines[index + 1:]:
+            if not row.strip():
+                continue
+            if row.startswith("- ") and not row.startswith("- `"):
+                break
+            match = re.fullmatch(r"    - `([^`]+)` *", row)
+            if not match:
+                raise ctx.TaskDataError(f"证据须逐行填写，如 '    - `run.log`'：{row!r}")
+            path = match[1]
+            validate_evidence_path(path)
+            if path in paths:
+                raise ctx.TaskDataError(f"重复证据路径：{path!r}")
+            paths.append(path)
+    return fields, paths
 
 
 def review_scope_fingerprint(
@@ -645,6 +638,7 @@ def review_scope_fingerprint(
     before_entries: Mapping[str, tuple[str, str]] | None = None,
     after_entries: Mapping[str, tuple[str, str]] | None = None,
     progress_text: str | None = None,
+    evidence: dict[str, str] | None = None,
 ) -> str:
     """Hash the delivered content delta, independent of staging/commit.
 
@@ -683,8 +677,7 @@ def review_scope_fingerprint(
         review_level = "full"
         canonical_spec = ""
         recorded_anchor = ""
-        tests_claim = ""
-        blackbox_claim = ""
+        fields, paths = {}, []
         text = progress_text
         if text is None:
             if ref:
@@ -703,12 +696,25 @@ def review_scope_fingerprint(
             spec_slugs = parse_spec_slug_list(fm.get("spec", ""), source=task_path)
             canonical_spec = ",".join(sorted(spec_slugs))
             recorded_anchor = str(fm.get("diff_anchor", "") or "").strip()
-            tests_claim, blackbox_claim = _extract_verification_claims(note_body)
+            fields, paths = _verification_fields(note_body)
+        if evidence is None and paths:
+            if ref:
+                raw = git_text_at_ref(ref, f"docs/tasks/{task_name}/handoff.json", root=root, repo=repo)
+                receipt = json.loads(raw)
+                validate_handoff(receipt, source=task_name)
+                evidence = receipt.get("evidence", {})
+            else:
+                evidence = evidence_snapshot(root, task_name.split("_", 1)[0], paths)
+        if set(paths) != set(evidence or {}):
+            raise ctx.TaskDataError("证据列表与 handoff 摘要不一致")
+        for path in paths:
+            _hash_part(digest, b"evidence_path", path.encode())
+            _hash_part(digest, b"evidence_sha256", evidence[path].encode())
         _hash_part(digest, b"recorded_diff_anchor", recorded_anchor.encode())
         _hash_part(digest, b"review_level", review_level.encode())
         _hash_part(digest, b"spec", canonical_spec.encode())
-        _hash_part(digest, b"verification_tests", tests_claim.encode())
-        _hash_part(digest, b"verification_blackbox", blackbox_claim.encode())
+        _hash_part(digest, b"verification_tests", fields.get("tests", "").encode())
+        _hash_part(digest, b"verification_blackbox", fields.get("blackbox", "").encode())
         for path in sorted(before.keys() | after.keys()):
             if excluded_prefixes and path.startswith(excluded_prefixes):
                 continue
@@ -941,20 +947,13 @@ def classify_governance_dirty_paths(repo: ctx.RepoContext) -> dict[str, list[str
     return {"governance": governance, "blocked": blocked}
 
 
-def read_verification_summary(note_body: str) -> dict[str, str]:
-    """读取 progress.md「收尾报告 / 验收与验证」的测试、黑盒、review 三行；空值、占位或空泛黑盒声明拒绝。"""
-    report = _extract_markdown_section(note_body, 2, "收尾报告")
-    section = _extract_markdown_section(report, 3, "验收与验证") if report is not None else None
-    if section is None:
-        raise ctx.TaskDataError(f"{ctx.PROGRESS_FILE} 缺「收尾报告 / 验收与验证」小节，无法生成 handoff.json")
-    lines = _visible_markdown_lines(section)
-    summary = {}
+def read_verification_summary(note_body: str, *, root: Path, tid: str) -> dict:
+    """生成两种交付通道共用的验证摘要与证据快照。"""
+    summary, paths = _verification_fields(note_body)
     for key, label in _SUMMARY_LINES:
-        pattern = re.compile(rf"^ {{0,3}}-[ \t]+{label}[ \t]*[:：][ \t]*(.*?)[ \t]*$")
-        values = [match.group(1) for match in map(pattern.match, lines) if match]
-        if not values:
+        if key not in summary:
             raise ctx.TaskDataError(f"{ctx.PROGRESS_FILE}「收尾报告 / 验收与验证」缺 `- {label}：` 行")
-        value = values[0]
+        value = summary[key]
         if (
             not value
             or any(placeholder in value for placeholder in HANDOFF_PLACEHOLDERS)
@@ -967,9 +966,10 @@ def read_verification_summary(note_body: str) -> dict[str, str]:
         if key == "blackbox" and value.strip().lower().rstrip("。.") in _EMPTY_BLACKBOX_CLAIMS:
             raise ctx.TaskDataError(
                 f"{ctx.PROGRESS_FILE}「收尾报告 / 验收与验证」的 `- 黑盒：` 过于空泛（{value!r}）；"
-                "须写明真实运行载体、端到端操作与观测结果及 `.scratch/e2e_tNNNN/` 证据路径（纯文档任务写「无运行时变更（纯文档）」）"
+                "须写明真实运行载体、端到端操作与观测结果，证据另列于 `- 证据：`（纯文档任务写「无运行时变更（纯文档）」）"
             )
-        summary[key] = value
+    if paths:
+        summary["evidence"] = evidence_snapshot(root, tid, paths)
     return summary
 
 
@@ -1000,12 +1000,11 @@ def staged_ledger_entries(
 
 def build_handoff(
     *, tid: str, attempt: int, execution_id: str, branch: str, base_sha: str,
-    spec_source_sha: str, review_scope: str, note_body: str, root: Path,
+    spec_source_sha: str, review_scope: str, summary: dict, root: Path,
     owner_dir_name: str | None = None,
     extra_follow_ups: Iterable[str] = (),
 ) -> dict:
     """由 execution context、暂存区与 progress.md 机器生成标准通道 handoff.json；不手写。"""
-    summary = read_verification_summary(note_body)
     follow_up_tasks, findings = staged_ledger_entries(root, owner_dir_name=owner_dir_name)
     merged_follow_ups = sorted(
         {*follow_up_tasks, *extra_follow_ups},
@@ -1030,11 +1029,10 @@ def build_handoff(
 
 
 def build_direct_handoff(
-    *, tid: str, base_sha: str, note_body: str, root: Path,
+    *, tid: str, base_sha: str, summary: dict, root: Path,
     owner_dir_name: str | None = None,
 ) -> dict:
     """由主仓直修交付快照、暂存区与 progress.md 机器生成 direct 通道 handoff.json。"""
-    summary = read_verification_summary(note_body)
     follow_up_tasks, findings = staged_ledger_entries(root, owner_dir_name=owner_dir_name)
     handoff = {
         "tid": tid,
@@ -1347,6 +1345,7 @@ def verify_integrate_ready(
             before_entries=before_entries,
             after_entries=after_entries,
             progress_text=review_texts.get(ctx.PROGRESS_FILE),
+            evidence=handoff.get("evidence", {}),
         )
     except ctx.TaskDataError as error:
         return "contract", "provenance", (
@@ -1361,7 +1360,19 @@ def verify_integrate_ready(
     # 顺序约定：review_scope 优先于 finish_tree_mismatch 判定，确保钩子改写交付内容
     # 始终归类为 review_scope_mismatch（必须 unwind），仅过程文件漂移才归类为 finish_tree_mismatch。
     worktree = (repo.primary_root / repo.worktree_rel(tid)).resolve()
-    if worktree_paths(repo=repo).get(str(worktree)) == branch:
+    registered = worktree_paths(repo=repo).get(str(worktree)) == branch
+    if expected := handoff.get("evidence"):
+        try:
+            actual = evidence_snapshot(
+                worktree if registered else repo.primary_root, tid, expected,
+                attempt=None if registered else attempt,
+            )
+        except ctx.TaskDataError as error:
+            return "contract", "evidence", str(error)
+        if actual != expected:
+            changed = [path for path in expected if actual[path] != expected[path]]
+            return "contract", "evidence", f"{tid} 实景证据 SHA-256 与评审回执不一致：{changed}"
+    if registered:
         from .commit_txn import load as load_finish_txn, verify_committed_tree
         try:
             transaction = load_finish_txn(worktree)
