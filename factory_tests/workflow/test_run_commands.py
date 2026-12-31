@@ -127,6 +127,37 @@ def test_run_begin_rejects_existing_attempt_worktree_and_branch(git_repo):
     assert not _worktree(git_repo, "t0003").exists()
 
 
+def test_run_begin_allows_restart_only_after_explicit_rewound_attempt(git_repo):
+    """run-begin 对未撤回的 failed attempt 拒绝，仅在 attempt_rewound 后递增分配新 attempt。"""
+    ledger = state_file(git_repo, "ledger.jsonl")
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    events = [
+        {"event": "attempt_reserved", "tid": "t0001", "attempt": 1, "execution_id": "exec-1", "executor": "inline", "state": "running"},
+        {"event": "attempt_terminal", "tid": "t0001", "attempt": 1, "execution_id": "exec-1", "status": "failed"},
+        {"event": "report", "tid": "t0001", "attempt": 1, "execution_id": "exec-1", "status": "failed", "class": "infra", "reason": "boom"},
+    ]
+    ledger.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+
+    denied = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", OWNER)
+    assert denied.returncode != 0
+    assert "attempt" in denied.stderr and "recovery inspect t0001" in denied.stderr
+
+    # 追加显式 attempt_rewound 后允许重新 run-begin，分配 attempt=2
+    rewound = _task_cli(git_repo, "rewind", "t0001", "--yes", "--reason", "显式撤回未闭合记录")
+    assert rewound.returncode == 0, rewound.stderr
+    restarted = _begin(git_repo, "t0001", OWNER)
+    assert restarted["attempt"] == 2
+    assert restarted["execution_id"] != "exec-1"
+
+    # 若再次 rewind 后 drop，recovery inspect 判为 integrated_or_terminal
+    assert _task_cli(git_repo, "rewind", "t0001", "--yes", "--reason", "再次撤回").returncode == 0
+    _git(git_repo, "add", "docs/tasks/t0001_alpha/progress.md")
+    _git(git_repo, "commit", "-m", "chore: rewind t0001 second time")
+    dropped = _task_cli(git_repo, "drop", "t0001", "--resolution", "obsolete", "--reason", "不再需要")
+    assert dropped.returncode == 0, dropped.stderr
+    assert _recovery(git_repo, "t0001")["phase"] == "integrated_or_terminal"
+
+
 def test_run_begin_start_failure_leaves_recovery_pending(git_repo):
     path = git_repo / "docs/tasks/t0001_alpha/progress.md"
     fm, body = parse_front_matter(path)

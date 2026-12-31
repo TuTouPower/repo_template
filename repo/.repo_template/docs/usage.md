@@ -15,7 +15,7 @@
 |`docs/handoff.md`|当前项目交接快照（人类上下文）|固定单文件维护当前焦点与交接上下文，不进 `archive/`（历史由 Git 提交保存）|
 |`.repo_template/docs/task_template/`|task 文件模板（非工作项）|只改模板本身|
 |`$GIT_COMMON_DIR/repo_template/tasks_audit.log`|状态回退审计（append-only）|`task.py rewind`、`recovery unwind` 与 `rewind_failed` 恢复分支经 `append_audit` 独占 append，禁止 agent 手动修改|
-|`$GIT_COMMON_DIR/repo_template/ledger.jsonl`|attempt 控制面（append-only；仅主仓）|`run-begin` / `run-close` / `recovery resume` 记录执行，`integrate` 写 `integrated`；`recovery ledger-tail` 只读；禁止手工编辑。身份解析与恢复命令见 `recovery.md`|
+|`$GIT_COMMON_DIR/repo_template/ledger.jsonl`|attempt 控制面（append-only；仅主仓）|`run-begin` / `run-close` / `rewind` / `recovery resume` / `recovery reopen` 记录执行与撤回，`integrate` 写 `integrated`；`recovery ledger-tail` 只读；禁止手工编辑。身份解析与恢复命令见 `recovery.md`|
 |`.repo_template/docs/review_prompts/`|review prompt 模板|改审查标准时更新|
 |`.repo_template/docs/spike_report_template.md`|spike 报告模板|只改模板本身|
 |`.repo_template/skills/`|模板内置 skill 正文（单向硬同步镜像，严禁放项目业务 skill）|仅模板演进时修改；同步覆盖并清理已退役模板 skill（预检阻断镜像内未知自定义目录，防硬同步误删）|

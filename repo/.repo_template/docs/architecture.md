@@ -58,7 +58,7 @@ Task 终生在 `docs/tasks/tNNNN_{slug}/` 原位流转，不进行物理搬迁�
 - `run-begin` 保持同一相对路径在所属 worktree 激活为 `active`；
 - `finish [--direct]` 验证后原位写 `done`（标 `standard` 或 `direct`），生成 `handoff.json` 并提交唯一实现 commit；
 - `drop --resolution ... --reason ...` 原位写 `dropped` 并记录结构化归因（`obsolete | duplicate | combined | rejected`）；
-- `rewind` 按契约完整性差异化撤回（`active -> todo`，`dropped -> draft | todo`）并写 append-only 审计；`done` 不可回退；
+- `rewind` 按契约完整性差异化撤回（`active -> todo`，`dropped -> draft | todo`），同步向 ledger 写入 `attempt_rewound` 并写 append-only 审计（后续 `run-begin` 递增分配新 attempt）；`done` 不可回退；
 - `integrate` 保持所有成员目录在 `docs/tasks/` 原位，主干写 `integrated` 事件。
 
 Spike 终生在 `docs/spikes/sNNNN_{slug}/` 原位流转；Finding 沉淀于 `docs/findings/dNNNN_{slug}.md`；交接快照固定在 `docs/handoff.md`。所有查询与恢复工具只认上述固定规范路径。

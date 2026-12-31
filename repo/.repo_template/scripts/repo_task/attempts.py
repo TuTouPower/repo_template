@@ -56,6 +56,7 @@ def project_attempts(events: list[dict]) -> dict[tuple[str, int, str], dict]:
                 "reserved": event,
                 "terminal": None,
                 "report": None,
+                "rewound": None,
                 "integrated": None,
                 "owner_id": "",
             }
@@ -73,6 +74,9 @@ def project_attempts(events: list[dict]) -> dict[tuple[str, int, str], dict]:
             record["report"] = event
         elif kind == "attempt_reopened":
             record["reopened"] = event
+        elif kind == "attempt_rewound":
+            record["state"] = "rewound"
+            record["rewound"] = event
         elif kind == "integrated":
             record["state"] = "integrated"
             record["integrated"] = event
@@ -316,21 +320,22 @@ def reserve_attempt(
                 )
             if current["state"] == "integrated":
                 raise ctx.TaskDataError(f"{tid} 当前 attempt 已 integrated；拒绝 reserve 新 attempt")
-            if current["state"] == "terminal" and current.get("report") is None:
-                raise ctx.TaskDataError(
-                    f"{tid} 当前 attempt={current['attempt']} terminal 后尚未 report；"
-                    "先 report 再 reserve 新 attempt"
+            if current["state"] != "rewound":
+                if current["state"] == "terminal" and current.get("report") is None:
+                    raise ctx.TaskDataError(
+                        f"{tid} 当前 attempt={current['attempt']} terminal 后尚未 report；"
+                        "先 report 再 reserve 新 attempt"
+                    )
+                retryable = (
+                    current.get("terminal_status") in {"failed", "stopped"}
+                    or report.get("status") in {"failed", "blocked"}
                 )
-            retryable = (
-                current.get("terminal_status") in {"failed", "stopped"}
-                or report.get("status") in {"failed", "blocked"}
-            )
-            if not retryable:
-                raise ctx.TaskDataError(
-                    f"{tid} 当前 attempt={current['attempt']} terminal="
-                    f"{current.get('terminal_status')!r} 尚待 integrate；"
-                    "completed attempt 不可被新 reserve 顶掉"
-                )
+                if not retryable:
+                    raise ctx.TaskDataError(
+                        f"{tid} 当前 attempt={current['attempt']} terminal="
+                        f"{current.get('terminal_status')!r} 尚待 integrate；"
+                        "completed attempt 不可被新 reserve 顶掉"
+                    )
         execution_id = uuid.uuid4().hex
         event = {
             "event": "attempt_reserved",
@@ -450,6 +455,75 @@ def reopen_attempt(
         json.dumps(reserved, ensure_ascii=False, indent=2) + "\n",
     )
     return reserved
+
+
+def rewind_attempt(
+    tid: str,
+    *,
+    from_status: str,
+    to_status: str,
+    reason: str,
+    branch_retained: bool = False,
+    repo: ctx.RepoContext,
+) -> dict | None:
+    """将当前未完成的 attempt 原子记账为 rewound（重入安全，attempt 号永不复用）。
+
+    原 attempt 为 open（reserved/running）时，在同一账本锁内先写
+    ``attempt_terminal(status="stopped")`` 再写 ``attempt_rewound``，保持
+    「每个 attempt_reserved 必有 attempt_terminal」与 overlapping 判定不变量。
+    """
+    if not ctx.TID_RE.fullmatch(tid):
+        raise ctx.TaskDataError(f"tid 非法：{tid!r}")
+    clean_reason = (reason or "").strip()
+    if not clean_reason:
+        raise ctx.TaskDataError("rewind_attempt 必须提供非空 reason")
+
+    existing_rewound: list[dict | None] = [None]
+
+    def build(events: list[dict]) -> list[dict]:
+        if overlapping_attempts(tid, events):
+            raise ctx.TaskDataError(f"{tid} 存在重叠 attempt，拒绝 rewind 账本")
+        current = current_attempt_record(tid, events)
+        if current is None:
+            return []
+        if current["state"] == "rewound":
+            existing_rewound[0] = current.get("rewound")
+            return []
+        if current["state"] == "integrated":
+            raise ctx.TaskDataError(f"{tid} 已 integrated 合入主干，历史不可逆；禁止 rewind")
+        report = current.get("report") or {}
+        if current.get("terminal_status") == "completed" or report.get("status") == "done":
+            raise ctx.TaskDataError(
+                f"{tid} 当前 attempt={current['attempt']} 已完成（completed/done），禁止 rewind；"
+                "未合入主干的修复请走 recovery reopen"
+            )
+        attempt = current["attempt"]
+        execution_id = current["execution_id"]
+        pending: list[dict] = []
+        if current["state"] in OPEN_STATES:
+            pending.append({
+                "event": "attempt_terminal",
+                "tid": tid,
+                "attempt": attempt,
+                "execution_id": execution_id,
+                "status": "stopped",
+            })
+        pending.append({
+            "event": "attempt_rewound",
+            "tid": tid,
+            "attempt": attempt,
+            "execution_id": execution_id,
+            "from_status": from_status,
+            "to_status": to_status,
+            "branch_retained": bool(branch_retained),
+            "reason": clean_reason,
+        })
+        return pending
+
+    written = ledger_locked_append_many(build, repo=repo)
+    if written:
+        return next(ev for ev in written if ev.get("event") == "attempt_rewound")
+    return existing_rewound[0]
 
 
 def claim_execution(

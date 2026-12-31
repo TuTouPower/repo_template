@@ -13,6 +13,7 @@ from .attempts import (
     attempt_for_identity,
     attempts_for_tid,
     claim_execution,
+    overlapping_attempts,
     report_attempt,
     reserve_attempt,
     resolve_identity,
@@ -234,8 +235,15 @@ def _require_fresh_run(tid: str, *, repo: ctx.RepoContext) -> dict:
         )
     if task["status"] != "todo":
         sys.exit(f"run-begin 拒绝：{tid} 有效状态为 {task['status']}（仅 todo 可新启动）；{hint}，不做隐式恢复")
-    if attempts_for_tid(tid, ledger_read(tid=tid, repo=repo)):
-        sys.exit(f"run-begin 拒绝：{tid} 已有 attempt 记录；{hint}，不做隐式恢复")
+    events = ledger_read(tid=tid, repo=repo)
+    existing_attempts = attempts_for_tid(tid, events)
+    if existing_attempts:
+        current = existing_attempts[-1]
+        if overlapping_attempts(tid, events) or current["state"] != "rewound":
+            sys.exit(
+                f"run-begin 拒绝：{tid} 已有未撤回的 attempt 记录"
+                f"（attempt={current['attempt']} state={current['state']!r}）；{hint}，不做隐式恢复"
+            )
     rel = repo.worktree_rel(tid)
     path = (repo.primary_root / rel).resolve()
     if path.exists() or str(path) in worktree_paths(repo=repo):
@@ -325,6 +333,11 @@ def cmd_run_close(args):
             sys.exit(f"run-close 拒绝：{tid} attempt={attempt} 已 integrated，不能按 {args.result} 关闭")
         _print_json({**summary, "written": [], "note": "已 integrated（幂等）"})
         return
+    if record["state"] == "rewound":
+        sys.exit(
+            f"run-close 拒绝：{tid} attempt={attempt} 已由 rewind 撤回，无需关闭；"
+            f"{_recovery_hint(tid)}"
+        )
     terminal, report = record.get("terminal"), record.get("report")
     if terminal and record["terminal_status"] != terminal_status:
         sys.exit(
@@ -408,8 +421,9 @@ def cmd_ledger_tail(args):
             parts.append(label)
         for key in (
             "execution_id", "executor", "model", "host_worker_id", "status",
-            "class", "state", "reason", "text", "merge_sha", "reopened_from",
-            "target_base", "fingerprint", "head", "worktree", "dirty",
+            "class", "state", "from_status", "to_status", "reason", "text",
+            "merge_sha", "reopened_from", "target_base", "fingerprint", "head",
+            "worktree", "dirty",
         ):
             if event.get(key):
                 parts.append(f"{key}={event[key]}")

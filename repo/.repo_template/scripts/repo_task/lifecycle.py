@@ -1790,6 +1790,10 @@ def cmd_drop(args):
 
 @control_locked
 def cmd_rewind(args):
+    from .attempts import current_attempt_record, overlapping_attempts, rewind_attempt
+    from .control import _resolve_session_id, _unbind_statusline
+    from .ledger import ledger_read
+
     repo = args.repo
     if not ctx.TID_RE.fullmatch(args.tid):
         sys.exit(f"tid 非法：{args.tid!r}")
@@ -1815,8 +1819,86 @@ def cmd_rewind(args):
 
     effective = fm["status"]
     recorded = primary_fm["status"]
-    if effective in ("draft", "parked", "todo"):
+    if effective in ("draft", "parked"):
         sys.exit(f"{args.tid} 已是 {effective}，无可撤回")
+
+    if effective == "todo":
+        require_primary_worktree(repo=repo)
+        requested_to = getattr(args, "to", None)
+        if requested_to is not None and requested_to != "todo":
+            sys.exit(f"{args.tid} 当前已是 todo，账本补闭合仅支持目标 todo；收到 --to {requested_to!r}")
+        events = ledger_read(tid=args.tid, repo=repo)
+        current_record = current_attempt_record(args.tid, events)
+        if current_record is None or current_record["state"] == "rewound":
+            sys.exit(f"{args.tid} 已是 {effective}，无可撤回")
+        if overlapping_attempts(args.tid, events):
+            sys.exit(
+                f"rewind 拒绝：{args.tid} 存在 overlapping attempt；"
+                f"请先运行 `python3 .repo_template/scripts/task.py recovery inspect {args.tid}` 核查"
+            )
+        report = current_record.get("report") or {}
+        if (
+            current_record["state"] == "integrated"
+            or current_record.get("terminal_status") == "completed"
+            or report.get("status") == "done"
+        ):
+            sys.exit(
+                f"rewind 拒绝：{args.tid} 当前 attempt={current_record['attempt']} 已完成或已集成，禁止 rewind"
+            )
+        residual_branches = _task_branch_names(args.tid, repo=repo)
+        if residual_branches:
+            sys.exit(
+                f"rewind 拒绝：{args.tid} 仍存在本地分支 {', '.join(residual_branches)}；"
+                "请先核查该分支是否含需保留提交并手动处理后再补闭合账本"
+            )
+        if os.path.lexists(repo.primary_root / worktree_rel) or str(worktree) in worktree_paths(repo=repo):
+            sys.exit(
+                f"rewind 拒绝：{args.tid} 仍存在 worktree 路径 {worktree_rel}；"
+                f"请先运行 `python3 .repo_template/scripts/task.py recovery inspect {args.tid}` 核查"
+            )
+        if not args.yes:
+            print(
+                f"WARNING: {args.tid} 主仓已为 todo 且无 worktree/分支，但账本留有未撤回 "
+                f"attempt #{current_record['attempt']}（state={current_record['state']}）；"
+                "继续将把该 attempt 记账为 rewound（后续 run-begin 将分配新 attempt）。继续？(y/N)",
+                file=sys.stderr,
+            )
+            try:
+                answer = input()
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in ("y", "yes"):
+                sys.exit("rewind aborted by user")
+        rewind_attempt(
+            args.tid,
+            from_status="todo",
+            to_status="todo",
+            reason=reason,
+            branch_retained=False,
+            repo=repo,
+        )
+        session_id = _resolve_session_id(None)
+        if session_id:
+            _unbind_statusline(repo, current_record.get("owner_id", ""), args.tid, session_id)
+        try:
+            append_audit(
+                "rewind",
+                tid=args.tid,
+                fr=f"ledger:{current_record['state']}",
+                to="todo",
+                reason=reason,
+                repo=repo,
+            )
+        except ctx.TaskDataError as error:
+            sys.exit(
+                f"rewind 账本已闭合（attempt #{current_record['attempt']} -> rewound），"
+                f"但审计写入失败（{error}）；请人工补记审计"
+            )
+        print(
+            f"{args.tid} status=todo (rewound ledger attempt #{current_record['attempt']} -> rewound)"
+        )
+        return
+
     targets = ctx.REWIND_TARGETS.get(effective)
     if targets is None:
         sys.exit(
@@ -1829,6 +1911,25 @@ def cmd_rewind(args):
         sys.exit(f"{args.tid} status={effective} 只能 rewind 到 {targets}；收到 --to {requested_to!r}")
 
     require_primary_worktree(repo=repo)
+
+    # 删 worktree/分支前先校验账本完整性与可撤回门禁（fail-closed）
+    events = ledger_read(tid=args.tid, repo=repo)
+    if overlapping_attempts(args.tid, events):
+        sys.exit(
+            f"rewind 拒绝：{args.tid} 存在 overlapping attempt；"
+            f"请先运行 `python3 .repo_template/scripts/task.py recovery inspect {args.tid}` 核查"
+        )
+    current_record = current_attempt_record(args.tid, events)
+    if current_record is not None:
+        if current_record["state"] == "integrated":
+            sys.exit(f"rewind 拒绝：{args.tid} 当前 attempt={current_record['attempt']} 已 integrated，禁止 rewind")
+        report = current_record.get("report") or {}
+        if current_record.get("terminal_status") == "completed" or report.get("status") == "done":
+            sys.exit(
+                f"rewind 拒绝：{args.tid} 当前 attempt={current_record['attempt']} 已完成（completed/done），禁止 rewind；"
+                "未合入主干的修复请走 recovery reopen"
+            )
+
     has_wt_or_branch = (
         effective == "active"
         or from_worktree
@@ -1866,6 +1967,7 @@ def cmd_rewind(args):
 
     wt_msg = ""
     retained_note = ""
+    ledger_closed = False
     if has_wt_or_branch:
         branch = fm.get("branch", "")
         registered_branch = worktree_paths(repo=repo).get(str(worktree))
@@ -1925,6 +2027,19 @@ def cmd_rewind(args):
                 f"（git branch -D {branch}）",
                 file=sys.stderr,
             )
+        if current_record is not None and current_record["state"] != "rewound":
+            rewind_attempt(
+                args.tid,
+                from_status=effective,
+                to_status=target,
+                reason=reason,
+                branch_retained=bool(retained_note),
+                repo=repo,
+            )
+            ledger_closed = True
+            session_id = _resolve_session_id(None)
+            if session_id:
+                _unbind_statusline(repo, current_record.get("owner_id", ""), args.tid, session_id)
         fm = primary_fm
         body = primary_body
 
@@ -1982,6 +2097,18 @@ def cmd_rewind(args):
         sys.exit(
             f"rewind 状态写入失败（{error}）；权威状态仍处 {effective}，审计已记录失败标记，请排查原因后重试"
         )
+    if not ledger_closed and current_record is not None and current_record["state"] != "rewound":
+        rewind_attempt(
+            args.tid,
+            from_status=effective,
+            to_status=target,
+            reason=reason,
+            branch_retained=bool(retained_note),
+            repo=repo,
+        )
+        session_id = _resolve_session_id(None)
+        if session_id:
+            _unbind_statusline(repo, current_record.get("owner_id", ""), args.tid, session_id)
     print(
         f"{args.tid} status={target} (rewound from {effective})"
         f"{'; ' + wt_msg if wt_msg else ''}"

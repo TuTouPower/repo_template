@@ -33,7 +33,7 @@ LOGGER = logging.getLogger(__name__)
 
 STATUSLINE_FILE = "statusline_workdir.jsonl"
 # 终态事件关闭窗口；仅以该 tid 的「最新事件」作为门禁（见 resolve_worktree）。
-TERMINAL_EVENTS = {"report", "integrated", "attempt_terminal"}
+TERMINAL_EVENTS = {"report", "integrated", "attempt_terminal", "attempt_rewound"}
 # 账本只做尾部读取：绑定去重与窗口判定都只需要尾部若干行。
 _LEDGER_TAIL_BYTES = 8192
 # 回扫双上限：单次解析最多消费的事件行数与字节数，超限即停并给诊断，

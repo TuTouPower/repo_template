@@ -138,9 +138,31 @@ def recovery_state(tid: str, *, repo) -> dict:
                     "unknown": "提交结果未知或现场被外部修改；保留 journal，人工核查 HEAD、git log 与工作区后决定",
                 }
                 return phase(f"finish_txn_{verdict}", f"{detail}；{actions[verdict]}")
-        if task["status"] in ctx.TERMINAL_STATUSES and (not record or record["state"] == "integrated"):
+        if task["status"] in ctx.TERMINAL_STATUSES and (
+            not record or record["state"] in ("integrated", "rewound")
+        ):
             return phase("integrated_or_terminal", "检查 Git merge 状态和 integrated 记录；不重复执行")
         if record:
+            if record["state"] == "rewound":
+                if task["status"] == "todo":
+                    branch_exists = (
+                        _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode == 0
+                    )
+                    if branch_exists:
+                        state["action"] = (
+                            f"停止：上次 attempt 已由 rewind 撤回，但本地分支 {branch!r} 含保留提交；"
+                            f"核查该分支后执行 `git branch -D {branch}` 删除旧分支，再运行 run-begin"
+                        )
+                        return state
+                    return phase(
+                        "pending",
+                        "上次 attempt 已由 rewind 撤回，现场干净；可直接 run-begin（建分支与 worktree + 分配新 attempt + claim）",
+                    )
+                if task["status"] in ctx.UNSCHEDULED_STATUSES:
+                    state["action"] = (
+                        f"已由 rewind 撤回至未排期状态 {task['status']}；如需执行，先 promote 为 todo 再 run-begin"
+                    )
+                    return state
             verdict, _kind, detail = verify_integrate_ready(
                 tid, record["attempt"], record["execution_id"], repo=repo
             )
@@ -152,6 +174,23 @@ def recovery_state(tid: str, *, repo) -> dict:
                     f"若合并全量门禁检出真实缺陷，先 git merge --abort，再运行 "
                     f"`python3 .repo_template/scripts/task.py recovery reopen {tid} --owner-id <会话> --reason <原因>` 受控重开修复",
                 )
+            branch_exists = (
+                _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode == 0
+            )
+            if (
+                task["status"] == "todo"
+                and not branch_exists
+                and record["state"] != "integrated"
+                and record.get("terminal_status") != "completed"
+                and report.get("status") != "done"
+            ):
+                state["action"] = (
+                    f"停止：无登记 worktree，{detail}，且账本留有未撤回 attempt #{record['attempt']}"
+                    f"（state={record['state']}）；若确认该 attempt 已放弃（如旧版 rewind 或外部清理），"
+                    f"运行 `python3 .repo_template/scripts/task.py rewind {tid} --yes --reason <原因>` "
+                    "审计闭合账本后再 run-begin；否则请核查备份"
+                )
+                return state
             state["action"] = f"停止：无登记 worktree，{detail}"
             return state
         if task["status"] == "todo":

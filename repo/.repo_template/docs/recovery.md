@@ -23,6 +23,8 @@
 - `ledger-import {tid} --confirm-stopped`：本机 ledger 丢失但分支和入库回执完整时重建已完成事件；
 - `ledger-tail [--tid {tid}] [-n 20]`：只读倒序查看 ledger 原始事件。
 
+`task.py rewind {tid} --reason ...` 在撤回 `active -> todo`（或带历史 attempt 的 `dropped`）时，会在清理 worktree 后向 ledger 原子写入 `attempt_terminal(stopped)`（若仍运行）与 `attempt_rewound`（保留历史 attempt 不可变，后续 `run-begin` 递增分配新 attempt）。若因中断或历史版本导致主仓已回 `todo`、无 worktree 且无本地分支但 ledger 仍残留未撤回的非完成 attempt，`recovery inspect` 会维持 `needs_attention` 并提示重跑 `task.py rewind {tid} --yes --reason ...` 审计闭合账本后再 `run-begin`（禁止手工编辑 `ledger.jsonl`）。
+
 `--attempt/--execution-id` 在多数场景由主仓从 ledger 当前 attempt 自动解析；如显式提供须同时给出并与解析结果一致。`run-close` 中途失败时，已写事件不回滚，重跑同一 `run-close` 命令即可（重入安全）。
 
 ## finish 回滚语义
