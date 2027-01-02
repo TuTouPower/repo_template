@@ -22,7 +22,7 @@ from git_env_support import init_repo
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-import repo_cleanup as rc
+from repo_services import cleanup_service as rc
 
 pytestmark = pytest.mark.contract
 
@@ -383,7 +383,7 @@ def test_cli_unknown_category_rejected(tree):
 
 def test_repo_cleanup_git_timeout(monkeypatch):
     """验证 repo_root 获取仓库顶层超时时抛出 CleanupError 并包含时限信息（Issue #66）。"""
-    import repo_cleanup as rc
+    from repo_services import cleanup_service as rc
 
     def mock_run(*args, **kwargs):
         raise subprocess.TimeoutExpired(cmd=["git"], timeout=30)
@@ -395,7 +395,7 @@ def test_repo_cleanup_git_timeout(monkeypatch):
 
 def test_cleanup_does_not_follow_directory_symlink_outside_repo(tmp_path):
     """验证中间目录软链绝不跟随进入仓库外，且 apply 仅删除软链本身不损毁外部文件（Issue #55）。"""
-    import repo_cleanup as rc
+    from repo_services import cleanup_service as rc
 
     # 1. 仓库外的独立哨兵目录
     sentinel = tmp_path / "sentinel"

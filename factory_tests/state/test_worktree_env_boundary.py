@@ -165,7 +165,7 @@ def test_unignored_env_symlink_diagnostic_and_remediation_flow(git_repo, tmp_pat
 
     # 3. 诊断验证：直接调用 _review_worktree 抛出 TaskDataError，明确指出尾斜杠规则缺陷
     with pytest.raises(ctx.TaskDataError) as exc_info:
-        monitoring_review_scope._review_worktree(wt, "t0001_alpha")
+        monitoring_review_scope.review_worktree(wt, "t0001_alpha")
     err_msg = str(exc_info.value)
     assert "未被忽略的环境软链：node_modules" in err_msg
     assert "node_modules/" in err_msg
@@ -192,7 +192,7 @@ def test_unignored_env_symlink_diagnostic_and_remediation_flow(git_repo, tmp_pat
     _git(wt, "add", ".gitignore")
 
     # 此时 _review_worktree 成功通过，指纹可正常计算
-    tree = monitoring_review_scope._review_worktree(wt, "t0001_alpha")
+    tree = monitoring_review_scope.review_worktree(wt, "t0001_alpha")
     assert "node_modules" not in tree
 
     # 重新生成 review 证据并完成 finish
@@ -222,7 +222,7 @@ def test_unignored_env_symlink_remediation_via_worktreeinclude(git_repo):
 
     # 此时未被忽略，_review_worktree 报错
     with pytest.raises(ctx.TaskDataError, match="未被忽略的环境软链：node_modules"):
-        monitoring_review_scope._review_worktree(wt, "t0001_alpha")
+        monitoring_review_scope.review_worktree(wt, "t0001_alpha")
 
     # 修复：主仓配置 .worktreeinclude 并调用 link_local_files 托管环境链接
     (git_repo / ".worktreeinclude").write_text("node_modules/\n", encoding="utf-8")
@@ -235,7 +235,7 @@ def test_unignored_env_symlink_remediation_via_worktreeinclude(git_repo):
     assert "/node_modules" in exclude_file.read_text(encoding="utf-8")
 
     # 此时 review 与 finish 畅通无阻
-    tree = monitoring_review_scope._review_worktree(wt, "t0001_alpha")
+    tree = monitoring_review_scope.review_worktree(wt, "t0001_alpha")
     assert "node_modules" not in tree
 
     message_file = prepare_finish(wt, "t0001", "alpha", stage=True)
@@ -260,7 +260,7 @@ def test_legitimate_code_symlinks_are_delivered(git_repo):
     diff_anchor = fm["diff_anchor"]
 
     # 1. 未暂存时，合法软链正常计入指纹
-    tree = monitoring_review_scope._review_worktree(wt, "t0001_alpha")
+    tree = monitoring_review_scope.review_worktree(wt, "t0001_alpha")
     assert "src/alias.py" in tree
     assert tree["src/alias.py"][0] == "120000"
     fp_untracked = monitoring_review_scope.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)

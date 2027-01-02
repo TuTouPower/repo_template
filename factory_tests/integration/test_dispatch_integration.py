@@ -640,10 +640,6 @@ def test_cmd_integrate_uses_chain_lock(git_repo, monkeypatch):
         return real_file_lock(path)
 
     monkeypatch.setattr(integration_verify, "file_lock", spy_file_lock)
-    monkeypatch.setattr(
-        integration_verify, "_integration_lock_path",
-        lambda repo: git_repo / ".git" / "integrate.lock",
-    )
     args = Namespace(
         tid="t0999", attempt=1, execution_id="x",
         keep_branch=False, continue_merge=False,

@@ -401,9 +401,35 @@ def _visible_markdown_numbered_lines(text: str) -> list[tuple[int, str]]:
     return lines
 
 
-def _visible_markdown_lines(text: str) -> list[str]:
-    """返回 fenced code 外的 Markdown 行。"""
-    return [line for _, line in _visible_markdown_numbered_lines(text)]
+_INDENTED_CODE_RE = re.compile(r"^(?: {4}|\t)")
+
+
+def _visible_markdown_lines(text: str, *, strip_indented_and_quoted: bool = False) -> list[str]:
+    """返回 fenced code 外的 Markdown 行。
+
+    strip_indented_and_quoted=True 时额外跳过块起始的缩进代码与引用块，
+    供 review 证据解析使用；默认仅剔除 fenced code。
+    """
+    if not strip_indented_and_quoted:
+        return [line for _, line in _visible_markdown_numbered_lines(text)]
+    lines: list[str] = []
+    fence = ctx.FenceState()
+    at_block_start = True
+    for line in text.splitlines():
+        if fence.feed(line):
+            if fence.marker is None:
+                at_block_start = True
+            continue
+        indented = _INDENTED_CODE_RE.match(line) is not None
+        quoted = line.lstrip().startswith(">")
+        if indented and at_block_start:
+            continue
+        if quoted:
+            at_block_start = True
+            continue
+        lines.append(line)
+        at_block_start = not line.strip()
+    return lines
 
 def _strip_inline_code(text: str) -> str:
     """剥除 inline code 片段（一对反引号包裹的内容）。
@@ -488,11 +514,6 @@ def _extract_markdown_section(text: str, level: int, title: str) -> str | None:
 AC_ID_RE = re.compile(rf"AC-{ctx.CANONICAL_4DIGIT_RE}(?![0-9])")
 H2_HEADING_RE = re.compile(r"^##[ \t]+(.+?)[ \t]*$")
 
-# 缩进代码块：行首 4 空格或制表符（CommonMark 规则）。fence 统一后只识别 0-3
-# 空格围栏，缩进代码块内的 AC/示例不得采信：跳过缩进 ≥4 的区域。
-_INDENTED_CODE_RE = re.compile(r"^(?: {4}|\t)")
-
-
 def extract_h2_section_lines(
     text: str,
     heading: str,
@@ -503,7 +524,7 @@ def extract_h2_section_lines(
 
     keep_code_and_quotes=True（提示词渲染用）：仅忽略围栏内伪 H2，保留围栏、缩进代码与引用正文；
     keep_code_and_quotes=False（审阅证据解析用）：跳过围栏代码、块起始的缩进代码与引用块；
-    紧跟列表项/段落的缩进行是续行，不按代码块丢弃（与 review.visible_markdown_lines 同口径）。
+    紧跟列表项/段落的缩进行是续行，不按代码块丢弃（与 review_document.visible_markdown_lines 同口径）。
     """
     wanted = heading.removeprefix("## ").strip()
     section: list[str] = []

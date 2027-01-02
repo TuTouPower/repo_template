@@ -754,6 +754,71 @@ def test_finish_gate_failure_reports_ac_review_detail(git_repo):
     assert _snapshot(git_repo, worktree) == before
 
 
+def test_finish_gate_failure_reports_review_format_and_blocking_findings(git_repo):
+    _, worktree, message = _ready(git_repo)
+    task_dir = _task_dir(worktree)
+    fm, _ = parse_front_matter(task_dir / "progress.md")
+    scope = monitoring_review_scope.review_scope_fingerprint(
+        fm["diff_anchor"], "docs/tasks/t0001_alpha", repo_root=worktree,
+    )
+    spec_text = (task_dir / "task.md").read_text(encoding="utf-8")
+    finding = "## Findings\n\n| t0001_code_f0001 | critical |\n\n"
+    for name in ("review_code.md", "review_test.md"):
+        report = pass_report(scope, spec_text, round_no=2).replace(
+            "verdict: PASS", finding + "verdict: PASS",
+        )
+        (task_dir / name).write_text(report, encoding="utf-8")
+    before = _snapshot(git_repo, worktree)
+
+    result = finish_cli(worktree, "t0001", OWNER, message)
+
+    assert result.returncode != 0
+    assert "review_format=invalid" in result.stderr
+    assert "review_format_detail=" in result.stderr and "禁止表格" in result.stderr
+    assert "blocking_findings=" in result.stderr
+    assert _snapshot(git_repo, worktree) == before
+
+
+def test_finish_gate_failure_reports_unresolved_blocking_finding(git_repo):
+    _, worktree, message = _ready(git_repo)
+    task_dir = _task_dir(worktree)
+    fm, _ = parse_front_matter(task_dir / "progress.md")
+    scope = monitoring_review_scope.review_scope_fingerprint(
+        fm["diff_anchor"], "docs/tasks/t0001_alpha", repo_root=worktree,
+    )
+    spec_text = (task_dir / "task.md").read_text(encoding="utf-8")
+    findings = {
+        "code": "## Findings\n\n### t0001_code_f0001 - 阻断\n\n- 严重度：critical\n\n",
+        "test": "## Findings\n\n### t0001_test_f0001 - 阻断\n\n- 严重度：important\n\n",
+    }
+    for axis, finding in findings.items():
+        report = pass_report(scope, spec_text, round_no=2).replace(
+            "verdict: PASS", finding + "verdict: PASS",
+        )
+        (task_dir / f"review_{axis}.md").write_text(report, encoding="utf-8")
+    progress = task_dir / "progress.md"
+    rows = (
+        "| finding_id | severity | status | rationale | fix_ref |\n"
+        "|---|---|---|---|---|\n"
+        "| t0001_code_f0001 | critical | 遗留 | 未修 | t0002 |\n"
+        "| t0001_test_f0001 | important | 遗留 | 未修 | t0002 |\n\n"
+    )
+    progress.write_text(
+        progress.read_text(encoding="utf-8").replace("## 收尾报告", rows + "## 收尾报告", 1),
+        encoding="utf-8",
+    )
+    before = _snapshot(git_repo, worktree)
+
+    result = finish_cli(worktree, "t0001", OWNER, message)
+
+    assert result.returncode != 0
+    assert "overall=FAIL" in result.stderr
+    assert "review_format=ok" in result.stderr
+    assert "blocking_findings=" in result.stderr
+    assert "t0001_code_f0001" in result.stderr and "t0001_test_f0001" in result.stderr
+    assert _snapshot(git_repo, worktree) == before
+
+
 def test_finish_rejects_message_file_inside_task_directory(git_repo):
     _, worktree, _ = _ready(git_repo)
     message = _task_dir(worktree) / "message.txt"

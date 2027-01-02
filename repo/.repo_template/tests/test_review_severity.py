@@ -146,13 +146,63 @@ def test_report_and_disposition_severity_mismatch_is_invalid(tmp_path):
     assert "严重度不一致" in result["review_format_detail"]
 
 
-def test_reported_table_finding_is_not_canonical(tmp_path):
+def test_reported_table_finding_fails_closed_as_incomplete(tmp_path):
     report = _report(
         "## Findings\n\n| finding_id | severity |\n|---|---|\n"
         "| t0001_gen_f0001 | critical |\n\n"
     )
     task_dir = _make_task(tmp_path, report)
     result = _eval(task_dir)
-    assert result["overall"] == "PASS"
-    assert "blocking_findings" not in result
-    assert result["missing_disposition"] == ""
+    assert result["overall"] == "INCOMPLETE"
+    assert result["review_format"] == "invalid"
+    assert "禁止表格" in result["review_format_detail"]
+    assert result["next_action"] == "rerender_review"
+
+
+@pytest.mark.parametrize("finding_block,detail", [
+    ("#### t0001_gen_f0001 - 标题\n\n- 严重度：critical\n\n", "标题层级非法"),
+    ("### t0001_gen_f0001\n\n- 严重度：critical\n\n", "标题格式非法"),
+    ("### t0001_general_f0001 - 标题\n\n- 严重度：critical\n\n", "标题格式非法"),
+    ("### t0001_gen_f0001 - 标题\n\n- 严重度：critical\n- 严重度：minor\n\n", "严重度行必须唯一"),
+    ("### t0001_gen_f0001 - 标题\n\n- 锚点：x\n- 严重度：critical\n\n", "必须紧跟标题"),
+])
+def test_malformed_finding_forms_fail_closed(tmp_path, finding_block, detail):
+    report = _report("## Findings\n\n" + finding_block)
+    task_dir = _make_task(tmp_path, report)
+    result = _eval(task_dir)
+    assert result["overall"] == "INCOMPLETE"
+    assert result["review_format"] == "invalid"
+    assert detail in result["review_format_detail"]
+    assert result["next_action"] == "rerender_review"
+
+
+def test_duplicate_finding_id_across_rounds_cannot_downgrade_blocker(tmp_path):
+    round_1 = (
+        "## Round 1\nreviewed_scope: " + SCOPE + "\n\n"
+        + _finding("critical")
+        + "verdict: FAIL\n\n"
+    )
+    round_2 = (
+        "## Round 2\nreviewed_scope: " + SCOPE + "\n\n"
+        + AC_SECTION + "\n## Findings\n\n"
+        + "### t0001_gen_f0001 - 复核\n\n- 严重度：minor\n\n"
+        + "verdict: PASS\n"
+    )
+    row = "| t0001_gen_f0001 | minor | 遗留 | x | t0002 |\n"
+    task_dir = _make_task(tmp_path, round_1 + round_2, disposition_row=row)
+    result = _eval(task_dir)
+    assert result["overall"] == "FAIL"
+    assert result["review_format"] == "invalid"
+    assert "重复" in result["review_format_detail"]
+    assert result["blocking_findings"] == "t0001_gen_f0001"
+
+
+def test_canonical_finding_outside_findings_section_is_invalid(tmp_path):
+    report = _report(
+        "## 结论\n\n### t0001_gen_f0001 - 标题\n\n- 严重度：critical\n\n", verdict="PASS"
+    )
+    task_dir = _make_task(tmp_path, report)
+    result = _eval(task_dir)
+    assert result["overall"] == "INCOMPLETE"
+    assert result["review_format"] == "invalid"
+    assert "## Findings" in result["review_format_detail"]

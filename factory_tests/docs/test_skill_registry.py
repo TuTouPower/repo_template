@@ -11,7 +11,7 @@ import pytest
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from skill_registry import render_registry, validate_skill_entry
+from repo_services.skill_registry import render_registry, validate_skill_entry
 
 
 def _write_skill(

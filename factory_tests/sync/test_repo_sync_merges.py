@@ -56,7 +56,7 @@ from repo_services.sync.state import (
     write_state,
 )
 from repo_services.sync.status_plan import cmd_plan, cmd_status
-from export_template import export_template
+from repo_services.export_template_service import export_template
 from review_support import configure_project_verification
 
 

@@ -6,11 +6,9 @@ import json
 
 import os
 
-import re
 
 import stat
 
-import tempfile
 
 from pathlib import Path
 
@@ -18,31 +16,13 @@ from typing import Callable, Iterable, Mapping
 
 import repo_persistence.context as ctx
 
-from repo_domain.handoff import validate_evidence_path, validate_handoff
 
-from repo_persistence.markdown import (
-    _extract_markdown_section,
-    _visible_markdown_lines,
-    extract_ac_ids,
-    extract_ac_statuses,
-    parse_front_matter_text,
-    validate_draft_task_documents,
-)
+from repo_persistence.markdown import parse_front_matter_text, validate_draft_task_documents
 
-from repo_persistence.git_runner import (
-    _git,
-    _git_bytes,
-    batch_cat_file,
-    default_branch,
-    has_unmerged_commits,
-    is_ancestor,
-    resolve_local_branch,
-    worktree_paths,
-)
+from repo_persistence.git_runner import _git, _git_bytes
 
-from repo_persistence.task_location import load_task_at_ref
 
-from repo_persistence.task_store import _task_branch_names, git_text_at_ref, task_record
+from repo_persistence.task_store import task_record
 
 
 

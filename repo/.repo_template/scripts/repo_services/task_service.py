@@ -1,14 +1,11 @@
 """Task creation, editing, promotion, parking, and revival services."""
 
-import argparse
 
-import json
 
 import os
 
 import re
 
-import subprocess
 
 import sys
 
@@ -18,47 +15,17 @@ import repo_persistence.context as ctx
 
 from repo_persistence.locks import control_locked
 
-from repo_persistence.markdown import (
-    append_contract_skeleton,
-    atomic_write_text,
-    draft_task_md,
-    dump_front_matter,
-    dump_tid_list,
-    has_contract_section,
-    parse_front_matter,
-    parse_tid_list,
-    tid_sort_key,
-    validate_draft_task_documents,
-    validate_task_documents,
-    validate_tid_references,
-    write_front_matter,
-    write_front_matter_many,
-)
+from repo_persistence.markdown import append_contract_skeleton, atomic_write_text, draft_task_md, dump_front_matter, dump_tid_list, has_contract_section, parse_front_matter, parse_tid_list, tid_sort_key, validate_task_documents, validate_tid_references, write_front_matter, write_front_matter_many
 
-from repo_persistence.git_runner import (
-    _get_head,
-    _git,
-    default_branch,
-    has_unmerged_commits,
-    in_own_task_worktree,
-    in_primary_worktree,
-    in_progress_git_operations,
-    is_ancestor,
-    porcelain_entries,
-    require_own_task_worktree,
-    require_primary_or_task_worktree,
-    require_primary_worktree,
-    resolve_local_branch,
-    worktree_paths,
-)
+from repo_persistence.git_runner import require_own_task_worktree, require_primary_or_task_worktree, require_primary_worktree
 
 from repo_domain.graph import dependency_cycle
+from repo_domain.task import require_transition
 
-from repo_persistence.task_location import append_audit, append_note, load_task, load_task_at_ref, load_task_document_at_ref, require_status
+from repo_persistence.task_location import append_note, load_task, require_status
 
-from repo_persistence.task_store import _task_branch_names, discover_effective_bundle, find_task, git_text_at_ref, scan_tasks, scan_tasks_at_ref, task_effective_state, task_schedule_references
+from repo_persistence.task_store import scan_tasks, task_effective_state
 
-from repo_services.worktrees import discard_worktree, remove_worktree
 
 
 
@@ -178,7 +145,7 @@ def cmd_add(args):
 
     # 取号 + 原子发布持统一 ID 锁（剥离宿主 GIT_* 重定向），与三类取号互斥（RT-009）
     try:
-        from _id_scan import (
+        from repo_persistence.id_scan import (
             IdScanError,
             canonical_entry_id,
             id_lock,
@@ -190,7 +157,7 @@ def cmd_add(args):
         scripts_dir = str(Path(__file__).resolve().parent.parent)
         if scripts_dir not in sys.path:
             sys.path.insert(0, scripts_dir)
-        from _id_scan import (
+        from repo_persistence.id_scan import (
             IdScanError,
             canonical_entry_id,
             id_lock,
@@ -271,6 +238,10 @@ def cmd_promote(args):
         sys.exit(f"tid 非法：{args.tid!r}")
     task, path, fm, body = load_task(args.tid, repo=repo)
     require_status(fm, "draft")
+    try:
+        require_transition(fm["status"], "todo")
+    except ValueError as error:
+        sys.exit(str(error))
     covered = task_effective_state(args.tid, fm, repo=repo)
     if covered:
         sys.exit(f"{args.tid} {covered}；main 副本状态冲突，拒绝 promote")
@@ -325,6 +296,10 @@ def cmd_park(args):
         sys.exit("park 必须提供非空 --reason")
     _task, path, fm, body = load_task(args.tid, repo=repo)
     require_status(fm, "draft")
+    try:
+        require_transition(fm["status"], "parked")
+    except ValueError as error:
+        sys.exit(str(error))
     covered = task_effective_state(args.tid, fm, repo=repo)
     if covered:
         sys.exit(f"{args.tid} {covered}；main 副本已滞后，拒绝 park")
@@ -343,6 +318,10 @@ def cmd_revive(args):
         sys.exit(f"tid 非法：{args.tid!r}")
     _task, path, fm, body = load_task(args.tid, repo=repo)
     require_status(fm, "parked")
+    try:
+        require_transition(fm["status"], "draft")
+    except ValueError as error:
+        sys.exit(str(error))
     covered = task_effective_state(args.tid, fm, repo=repo)
     if covered:
         sys.exit(f"{args.tid} {covered}；main 副本已滞后，拒绝 revive")

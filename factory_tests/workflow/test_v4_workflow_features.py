@@ -834,7 +834,7 @@ def test_e2e_claims_archive_idempotency_cleanup_retention_pure_doc_and_preflight
     git_repo: Path,
 ) -> None:
     """R2 #12/#14/#16/#17/#20：E2E 声明核对、归档幂等/冲突、清理保护、纯文档边界与 preflight --ref。"""
-    import repo_cleanup
+    from repo_services import cleanup_service as repo_cleanup
     from repo_services.integration.start import _preserve_worktree_e2e_evidence
 
     owner = "owner-e2e-r2"

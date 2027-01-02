@@ -384,5 +384,3 @@ FRONT_MATTER_KEYS = (
     "review_level", "review_limit", "verify_limit", "diff_anchor", "spec_source_sha",
     "depends_on", "conflicts_with", "spec", "note",
 )
-
-

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from repo_domain.errors import SpecError
 from repo_persistence import context as ctx
 from repo_persistence.markdown import parse_front_matter_text, tid_sort_key
 from repo_persistence.git_runner import _git
@@ -11,10 +12,6 @@ SPECS_DIR = "docs/specs"
 SPEC_SLUG_RE = ctx.SLUG_RE
 SPEC_STATUSES = ("active", "retired")
 SPEC_FM_KEYS = frozenset({"slug", "status"})
-
-
-class SpecError(ctx.TaskDataError):
-    pass
 
 
 def parse_spec_slug_list(value: str | list[str] | None, *, source: str) -> list[str]:

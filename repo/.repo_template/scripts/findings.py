@@ -23,12 +23,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _id_scan import (
+from repo_persistence.id_scan import (
     IdScanError,
     allocate,
     parse_entry_file_name,
 )
-from md_format import MdFormatError, format_file
+from repo_persistence.markdown_format import MdFormatError, format_file
 
 PREFIX = "d"
 

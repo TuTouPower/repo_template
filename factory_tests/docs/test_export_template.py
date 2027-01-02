@@ -14,8 +14,8 @@ import pytest
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-import export_template
-from export_template import _extract_product
+from repo_services import export_template_service as export_template
+from repo_services.export_template_service import _extract_product
 
 
 def _archive(entries):

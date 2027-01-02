@@ -17,9 +17,9 @@ from repo_domain.review import (
     check_ac_review as check_ac_report,
 )
 
-from repo_persistence.context import FenceState, TaskDataError
+from repo_persistence.context import TaskDataError
 from repo_persistence.markdown import (
-    _INDENTED_CODE_RE,
+    _visible_markdown_lines,
     extract_h2_section_lines,
     parse_front_matter as _parse_front_matter,
 )
@@ -30,8 +30,11 @@ REVIEW_SCOPE_HINT_RE = re.compile(r"reviewed_scope", re.IGNORECASE)
 ROUND_HEADER_RE = re.compile(r"^##\s+Round\s+([0-9]+)(?:\s|$)", re.MULTILINE)
 ROUND_HEADING_RE = re.compile(r"^##\s+Round\s+([0-9]+)(?:\s|$)")
 ROUND_SECTION_HEADING_RE = re.compile(r"^#{2,6}[ \t]+Round[ \t]+([0-9]+)\b")
-FINDING_CANDIDATE_RE = re.compile(
-    r"^###[ \t]+(t[0-9]+_(?:code|test|gen)_f[0-9]+)(?=$|[ \t:：-])(.*)$"
+FINDING_LIKE_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(t[0-9]+_[A-Za-z0-9_]+_f[0-9]+)(?![0-9])"
+)
+FINDING_HEADING_RE = re.compile(
+    r"^###[ \t]+(t[0-9]+_(?:code|test|gen)_f[0-9]+)[ \t]+-[ \t]+(.+?)[ \t]*$"
 )
 SEVERITY_LINE_RE = re.compile(r"^[ \t]*-[ \t]+严重度[ \t]*[：:][ \t]*(.*?)[ \t]*$")
 _AC_MARK = r"[`*]*"
@@ -51,24 +54,8 @@ def read(path: Path) -> str:
 
 
 def visible_markdown_lines(text: str) -> list[str]:
-    lines = []
-    fence = FenceState()
-    at_block_start = True
-    for line in text.splitlines():
-        if fence.feed(line):
-            if fence.marker is None:
-                at_block_start = True
-            continue
-        indented = _INDENTED_CODE_RE.match(line) is not None
-        quoted = line.lstrip().startswith(">")
-        if indented and at_block_start:
-            continue
-        if quoted:
-            at_block_start = True
-            continue
-        lines.append(line)
-        at_block_start = not line.strip()
-    return lines
+    """Review evidence view: exclude fenced, indented code and blockquotes."""
+    return _visible_markdown_lines(text, strip_indented_and_quoted=True)
 
 
 def extract_verdicts(path: Path) -> list[str]:
@@ -310,50 +297,107 @@ def _parse_findings(lines: list[str], task_tid: str, file_name: str) -> tuple[tu
     found: dict[str, object] = {}
     order: list[str] = []
     issues: list[str] = []
-    index = 0
-    while index < len(lines):
-        match = FINDING_CANDIDATE_RE.match(lines[index].strip())
-        if not match:
-            index += 1
-            continue
-        finding_id = match.group(1)
-        prefix = finding_id.split("_", 1)[0]
-        if not FINDING_RE.fullmatch(finding_id):
-            if prefix == task_tid:
-                raise ReviewDataError(
-                    f"{file_name}: review 报告含非法 finding 编号 {finding_id!r}"
-                    "（须四位 f0001~f9999，禁止占位 f0000 或三位/五位）"
-                )
-            index += 1
-            continue
-        if prefix != task_tid or finding_id.startswith("t0000_"):
-            index += 1
-            continue
-        if finding_id.endswith("_f0000"):
-            raise ReviewDataError(f"{file_name}: finding_id 不得使用占位编号 f0000：{finding_id!r}")
+    in_findings = False
+    current: tuple[str, str, list[str]] | None = None
+
+    def flush_current() -> None:
+        nonlocal current
+        if current is None:
+            return
+        finding_id, title, body = current
+        current = None
+        severity_lines = [line for line in body if SEVERITY_LINE_RE.match(line)]
         severity = ""
-        line_index = index + 1
-        while line_index < len(lines) and not MD_HEADING_RE.match(lines[line_index]):
-            severity_match = SEVERITY_LINE_RE.match(lines[line_index])
-            if severity_match:
-                value = severity_match.group(1).strip()
+        if not severity_lines:
+            issues.append(
+                f"{file_name}: finding {finding_id} 缺合法严重度行"
+                "（- 严重度：critical|important|minor）"
+            )
+        else:
+            values = []
+            for line in severity_lines:
+                value = SEVERITY_LINE_RE.match(line).group(1).strip()
                 if value in SEVERITIES:
-                    severity = value
+                    values.append(value)
                 else:
                     issues.append(
-                        f"{file_name}: finding {finding_id} 严重度非法：{value!r}（须为 critical/important/minor）"
+                        f"{file_name}: finding {finding_id} 严重度非法：{value!r}"
+                        "（须为 critical/important/minor）"
                     )
-                break
-            line_index += 1
-        if not severity:
-            if not any(issue.startswith(f"{file_name}: finding {finding_id} 严重度") for issue in issues):
-                issues.append(f"{file_name}: finding {finding_id} 缺合法严重度行（- 严重度：critical|important|minor）")
-        title = match.group(2).strip().lstrip("-:：").strip()
-        finding = Finding(finding_id, severity, title)
-        if finding_id not in found:
-            order.append(finding_id)
-        found[finding_id] = finding
-        index += 1
+            if len(severity_lines) > 1:
+                issues.append(
+                    f"{file_name}: finding {finding_id} 严重度行必须唯一"
+                    f"（实际 {len(severity_lines)} 行）"
+                )
+            first_content = next((line for line in body if line.strip()), "")
+            if first_content and not SEVERITY_LINE_RE.match(first_content):
+                issues.append(f"{file_name}: finding {finding_id} 严重度行必须紧跟标题")
+            if len(severity_lines) == 1 and len(values) == 1:
+                severity = values[0]
+        if finding_id in found:
+            issues.append(f"{file_name}: finding_id 跨轮或同节重复：{finding_id}")
+            return
+        order.append(finding_id)
+        found[finding_id] = Finding(finding_id, severity, title)
+
+    for line in lines:
+        heading = MD_HEADING_RE.match(line)
+        if heading:
+            flush_current()
+            level = len(heading.group(1))
+            title = heading.group(2).strip()
+            if level <= 2:
+                in_findings = level == 2 and title == "Findings"
+                if not in_findings and FINDING_LIKE_RE.search(title):
+                    issues.append(
+                        f"{file_name}: finding 标题必须位于 ## Findings 小节下：{title!r}"
+                    )
+                continue
+            if not in_findings:
+                if FINDING_LIKE_RE.search(title):
+                    issues.append(
+                        f"{file_name}: finding 标题必须位于 ## Findings 小节下：{title!r}"
+                    )
+                continue
+            candidate = FINDING_LIKE_RE.search(title)
+            if not candidate:
+                issues.append(
+                    f"{file_name}: ## Findings 下只允许规范 finding 三级标题：{line.strip()!r}"
+                )
+                continue
+            if level != 3:
+                issues.append(
+                    f"{file_name}: finding 标题层级非法：{line.strip()!r}（须 ###）"
+                )
+                continue
+            match = FINDING_HEADING_RE.match(line.strip())
+            if not match:
+                issues.append(
+                    f"{file_name}: finding 标题格式非法：{line.strip()!r}"
+                    "（须 ### {tid}_{code|test|gen}_fNNNN - 标题）"
+                )
+                continue
+            finding_id, finding_title = match.group(1), match.group(2).strip()
+            if not FINDING_RE.fullmatch(finding_id) or finding_id.startswith("t0000_"):
+                issues.append(
+                    f"{file_name}: finding 编号非法：{finding_id!r}"
+                    "（须四位 f0001~f9999；禁止占位 t0000/f0000 或三位/五位）"
+                )
+                continue
+            if finding_id.endswith("_f0000"):
+                issues.append(f"{file_name}: finding_id 不得使用占位编号 f0000：{finding_id!r}")
+                continue
+            if finding_id.split("_", 1)[0] != task_tid:
+                continue
+            current = (finding_id, finding_title, [])
+            continue
+        if current is not None:
+            current[2].append(line)
+        elif in_findings and line.lstrip().startswith("|") and FINDING_LIKE_RE.search(line):
+            issues.append(
+                f"{file_name}: finding 须使用 ### 标题，禁止表格或行内格式：{line.strip()[:80]!r}"
+            )
+    flush_current()
     return tuple(found[fid] for fid in order), issues
 
 
@@ -387,6 +431,8 @@ def reported_findings(task_tid: str, *paths: Path) -> set[str]:
     found: set[str] = set()
     for path in paths:
         report = parse_review_report(path, task_tid, path.stem)
+        if report.format_issues:
+            raise ReviewDataError("; ".join(report.format_issues))
         found.update(finding.finding_id for finding in report.findings)
     return found
 

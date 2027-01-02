@@ -17,7 +17,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import spikes as spikes_mod
 from functools import partial
 from repo_persistence.context import RepoContext
-from _id_scan import IdScanError
+from repo_persistence.id_scan import IdScanError
 from repo_persistence.context import CREATED_AT_RE, TaskDataError
 from repo_persistence.markdown import parse_front_matter, write_front_matter
 from repo_domain.entity import schema_document

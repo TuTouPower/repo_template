@@ -5,8 +5,8 @@ import re
 import sys
 from pathlib import Path
 
-from _id_scan import validate_snapshot_ids
-import repo_cleanup
+from repo_persistence.id_scan import validate_snapshot_ids
+from repo_services import cleanup_service as repo_cleanup
 from repo_persistence import context as ctx
 from repo_services.attempts import current_attempt_record
 from repo_persistence.markdown import parse_front_matter
@@ -43,12 +43,8 @@ def _fill_draft_background(task_md: Path, replacements: dict[str, str]) -> None:
 
 def _inject_structured_finding(review_code_md: Path, finding_id: str, title: str) -> None:
     text = review_code_md.read_text(encoding="utf-8")
-    finding_block = f"### Findings\n\n### {finding_id} - {title}\n\n- 严重度：minor\n\n"
-    assert "### AC 复验方式" in text
-    review_code_md.write_text(
-        text.replace("### AC 复验方式", finding_block + "### AC 复验方式", 1),
-        encoding="utf-8",
-    )
+    finding_block = f"## Findings\n\n### {finding_id} - {title}\n\n- 严重度：minor\n"
+    review_code_md.write_text(text.rstrip() + "\n\n" + finding_block, encoding="utf-8")
 
 
 def test_worktree_draft_followup_passes_gates_and_integrates(git_repo: Path) -> None:

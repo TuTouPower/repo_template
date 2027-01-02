@@ -344,7 +344,7 @@ def test_close_task_in_place_done(fake_repo, repo_ctx, monkeypatch):
     )
     monkeypatch.setattr(lifecycle_execution_service, "require_own_task_worktree", lambda fm, **kwargs: None)
     monkeypatch.setattr(lifecycle_execution_service, "in_own_task_worktree", lambda fm, **kwargs: True)
-    monkeypatch.setattr(lifecycle_execution_service, "_check_done_ready", lambda tid, d, repo=None: None)
+    monkeypatch.setattr(lifecycle_execution_service, "check_done_ready", lambda tid, d, repo=None: None)
 
     lifecycle_execution_service._close_task(argparse.Namespace(tid="t0001"), "done", None, repo=repo_ctx)
 
@@ -466,7 +466,7 @@ def test_finish_direct_commits_draft_on_default_branch(tmp_path):
     _git(repo, "commit", "-m", "chore: record draft t0001")
 
     # 在主仓默认分支原位填实草稿 task.md、修改实现并更新 progress.md
-    import md_format
+    from repo_persistence import markdown_format as md_format
 
     draft_spec = (task_dir / "task.md").read_text(encoding="utf-8")
     (task_dir / "task.md").write_text(re.sub(r"\{[^{}\n]+\}", "已确认", draft_spec), encoding="utf-8")
@@ -523,7 +523,7 @@ def test_add_publishes_task_atomically_without_partial_window(tmp_path, monkeypa
     """cmd_add 发布瞬间前目标路径不存在、scan_tasks 不受 staging 影响；发布后即完整就绪。"""
     import argparse
     import os
-    import _id_scan
+    from repo_persistence import id_scan
 
     repo, rctx = _init_lifecycle_git_repo(tmp_path)
     (repo / "docs/tasks/.tmp_t0001_crashed_00001111").mkdir(parents=True)
@@ -541,7 +541,7 @@ def test_add_publishes_task_atomically_without_partial_window(tmp_path, monkeypa
             ))
         return real_replace(src, dst, *args, **kwargs)
 
-    monkeypatch.setattr(_id_scan.os, "replace", spy_replace)
+    monkeypatch.setattr(id_scan.os, "replace", spy_replace)
     lifecycle_task_service.cmd_add(argparse.Namespace(
         title="原子创建", slug="atomic_demo", draft=True, kind="bug",
         note="", review_level=None, repo=rctx,

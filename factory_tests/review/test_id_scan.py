@@ -1,4 +1,4 @@
-"""test_id_scan.py - _id_scan.py 跨分支/跨 worktree 四位编号扫描、互斥分配与 findings/spikes CLI。"""
+"""repo_persistence.id_scan 跨分支/跨 worktree 四位编号扫描、互斥分配与 findings/spikes CLI。"""
 
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
@@ -16,7 +16,7 @@ from repo_services import task_service as lifecycle_task_service
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from _id_scan import IdScanError, allocate, allocate_dir, scan_max_id
+from repo_persistence.id_scan import IdScanError, allocate, allocate_dir, scan_max_id
 import findings as findings_mod
 from git_repo_support import entity_schema_text, get_controlled_git_env
 from repo_persistence.context import RepoContext
@@ -264,7 +264,7 @@ def test_spikes_new_creates_dir_from_template(tmp_path, monkeypatch, capsys):
 
 def test_spikes_new_format_failure_publishes_no_directory(tmp_path, monkeypatch, capsys):
     """A18：目录条目在临时目录准备并格式化，失败不发布、不残留临时目录。"""
-    from md_format import MdFormatError
+    from repo_persistence.markdown_format import MdFormatError
 
     repo = _init_repo(tmp_path)
     _init_spikes(repo)
@@ -378,7 +378,7 @@ def test_allocation_blocks_on_legacy_ledger_and_hints_migration(tmp_path):
 
 def test_historical_branch_is_isolated_from_current_allocation(tmp_path, monkeypatch):
     """旧协议来源保留作历史；不阻断当前取号，也不能作为新协议来源。"""
-    from _id_scan import branch_uses_current_schema
+    from repo_persistence.id_scan import branch_uses_current_schema
 
     repo = _init_repo(tmp_path)
     _bind(monkeypatch, repo)
@@ -406,7 +406,7 @@ def test_spike_duplicate_within_branch_fails(tmp_path):
 def _allocate_worker(repo_str: str, slug: str) -> str:
     """进程池 worker：跨进程调用 allocate，验证 id_lock 的互斥取号。"""
     sys.path.insert(0, str(SCRIPTS_DIR))
-    from _id_scan import allocate
+    from repo_persistence.id_scan import allocate
 
     repo = Path(repo_str)
     return allocate(
@@ -453,15 +453,15 @@ def test_allocate_dir_rejects_paths_escaping_target(tmp_path):
 
 
 def test_dead_allocation_helpers_removed() -> None:
-    import _id_scan
+    from repo_persistence import id_scan
 
     for dead in (
         "scan_occupied_max_id", "_numbers_from_branch",
         "_numbers_from_index", "_effective_history_dirs",
     ):
-        assert not hasattr(_id_scan, dead), f"dead helper still present: {dead}"
-    assert "extra_specs" not in inspect.signature(_id_scan.scan_occupied_max_ids).parameters
-    assert list(inspect.signature(_id_scan.scan_max_id).parameters) == ["repo_root", "prefix"]
+        assert not hasattr(id_scan, dead), f"dead helper still present: {dead}"
+    assert "extra_specs" not in inspect.signature(id_scan.scan_occupied_max_ids).parameters
+    assert list(inspect.signature(id_scan.scan_max_id).parameters) == ["repo_root", "prefix"]
 
 
 def test_scan_max_id_prefix_lookup_is_equivalent(tmp_path: Path) -> None:
@@ -487,15 +487,15 @@ def test_task_add_uses_unified_id_lock() -> None:
 
 
 def test_single_entity_description_is_only_path_source() -> None:
-    import _id_scan
+    from repo_persistence import id_scan
 
-    assert hasattr(_id_scan, "ENTITIES"), "missing single entity table"
-    assert not hasattr(_id_scan, "HISTORY_SCAN_DIRS"), "history dirs must come from ENTITIES"
-    for prefix, spec in _id_scan.ENTITIES.items():
+    assert hasattr(id_scan, "ENTITIES"), "missing single entity table"
+    assert not hasattr(id_scan, "HISTORY_SCAN_DIRS"), "history dirs must come from ENTITIES"
+    for prefix, spec in id_scan.ENTITIES.items():
         assert spec.prefix == prefix
         assert spec.current_dir in spec.history_dirs
-    assert _id_scan.ENTRY_KINDS == tuple(
-        (p, s.current_dir, s.kind) for p, s in _id_scan.ENTITIES.items()
+    assert id_scan.ENTRY_KINDS == tuple(
+        (p, s.current_dir, s.kind) for p, s in id_scan.ENTITIES.items()
     )
-    assert "dirs" not in inspect.signature(_id_scan.allocate).parameters
-    assert "dirs" not in inspect.signature(_id_scan.allocate_dir).parameters
+    assert "dirs" not in inspect.signature(id_scan.allocate).parameters
+    assert "dirs" not in inspect.signature(id_scan.allocate_dir).parameters

@@ -21,12 +21,6 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from _runtime import require_python, run
-
-require_python()
-
-
 import repo_persistence.context as ctx
 
 LOGGER = logging.getLogger(__name__)
@@ -386,7 +380,3 @@ def main() -> int:
     else:
         print(worktree)
     return 0
-
-
-if __name__ == "__main__":
-    run(main)

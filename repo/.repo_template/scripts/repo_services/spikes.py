@@ -3,8 +3,8 @@
 import re
 from pathlib import Path
 
+from repo_domain.errors import SpikeMetadataError
 from repo_persistence import context as repo_ctx
-from repo_persistence.context import TaskDataError
 from repo_persistence.markdown import parse_front_matter_text, parse_front_matter
 
 _CANONICAL_SPIKE_NUM = r"(?:000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})"
@@ -17,10 +17,6 @@ ALLOWED_FRONT_MATTER_KEYS = frozenset({
     "sid", "slug", "status", "created_at", "created_at_source",
     "superseded_by", "reason",
 })
-
-
-class SpikeMetadataError(TaskDataError, ValueError):
-    """Spike front matter schema or state error."""
 
 
 def _canonical_sid(sid: str) -> int:

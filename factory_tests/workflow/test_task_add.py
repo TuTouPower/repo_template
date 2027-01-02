@@ -203,7 +203,7 @@ def test_add_concurrent_readers_never_observe_unfilled_or_partial_dir(git_repo):
 
 def test_add_publish_failure_leaves_no_target_or_staging_leftover(git_repo, monkeypatch):
     """发布失败时目标目录从未出现、清理暂存目录且不占用编号。"""
-    import _id_scan
+    from repo_persistence import id_scan
 
     real_replace = os.replace
 
@@ -212,14 +212,14 @@ def test_add_publish_failure_leaves_no_target_or_staging_leftover(git_repo, monk
             raise OSError("simulated replace failure")
         return real_replace(src, dst, *args, **kwargs)
 
-    monkeypatch.setattr(_id_scan.os, "replace", fail_replace)
+    monkeypatch.setattr(id_scan.os, "replace", fail_replace)
     res = _task_cli(git_repo, "add", "--title", "失败", "--slug", "fail_case", "--draft")
     assert res.returncode != 0
     assert "I/O 失败" in res.stderr
     assert not (git_repo / "docs/tasks/t0004_fail_case").exists()
     assert not list((git_repo / "docs/tasks").glob(".tmp_*"))
 
-    monkeypatch.setattr(_id_scan.os, "replace", real_replace)
+    monkeypatch.setattr(id_scan.os, "replace", real_replace)
     retry = _task_cli(git_repo, "add", "--title", "重试成功", "--slug", "fail_case", "--draft")
     assert retry.returncode == 0, retry.stdout + retry.stderr
     assert (git_repo / "docs/tasks/t0004_fail_case/progress.md").is_file()

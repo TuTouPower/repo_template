@@ -9,7 +9,7 @@ from pathlib import Path
 
 from repo_persistence.transaction_store import FileTransaction, SYNC_TRANSACTION_DIR, state_transaction
 
-import skill_registry
+from repo_services import skill_registry
 
 from . import context as ctx
 from .assets import _dir_has_diff

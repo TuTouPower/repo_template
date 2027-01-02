@@ -406,7 +406,7 @@ def test_impl_note_append_and_finish_direct_pass_precommit_md_format_hook(
     git_repo: Path, tmp_path: Path,
 ) -> None:
     """审阅 #1：_append_impl_note_entry 保持列表前置空行，安装 pre-commit hook 时 finish --direct 不漂移回滚。"""
-    import md_format as mdf
+    from repo_persistence import markdown_format as mdf
     from factory_paths import FACTORY_ROOT
 
     if not mdf.find_md_kx():

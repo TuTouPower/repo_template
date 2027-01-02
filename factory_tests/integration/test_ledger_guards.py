@@ -8,6 +8,7 @@ import pytest
 from repo_persistence import context as ctx
 from repo_services.integration import verify as integration_verify
 from git_repo_support import state_dir
+from git_env_support import init_repo
 
 
 def test_ledger_read_filtered_by_tid_and_fast_allocate(tmp_path):
@@ -113,12 +114,12 @@ def test_chain_locked_uses_shared_file_lock(tmp_path, monkeypatch):
         return real_file_lock(path)
 
     monkeypatch.setattr(integration_verify, "file_lock", spy_file_lock)
-    monkeypatch.setattr(integration_verify, "_integration_lock_path", lambda repo=None: tmp_path / "integrate.lock")
+    repo_root = init_repo(tmp_path / "repo")
 
     @integration_verify._chain_locked
     def my_action(val, repo=None):
         return val * 2
 
-    assert my_action(21, repo=ctx.RepoContext.for_root(tmp_path)) == 42
+    assert my_action(21, repo=ctx.RepoContext.for_root(repo_root)) == 42
     assert len(lock_calls) == 1
-    assert lock_calls[0] == tmp_path / "integrate.lock"
+    assert lock_calls[0] == repo_root / ".git" / "repo-task" / "integrate.lock"

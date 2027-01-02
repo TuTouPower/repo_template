@@ -97,7 +97,7 @@ def test_os_error_is_wrapped_as_task_data_error(git_repo, monkeypatch):
     def boom(*_args, **_kwargs):
         raise OSError("disk failure")
 
-    monkeypatch.setattr(monitoring_review_scope, "_review_worktree", boom)
+    monkeypatch.setattr(monitoring_review_scope, "review_worktree", boom)
     with pytest.raises(monitoring_review_scope.ctx.TaskDataError, match="disk failure"):
         monitoring_review_scope.review_scope_fingerprint(anchor, TASK_REL, repo_root=repo)
 
@@ -177,7 +177,7 @@ def test_review_scope_large_file_limit_and_streaming(git_repo, monkeypatch):
     repo, anchor = git_repo
 
     # 1. 模拟将上限调小为 100 字节以进行超限验证
-    monkeypatch.setattr(monitoring_review_scope, "_REVIEW_MAX_FILE_SIZE", 100)
+    monkeypatch.setattr(monitoring_review_scope, "REVIEW_MAX_FILE_SIZE", 100)
 
     oversized = repo / "huge.bin"
     oversized.write_bytes(b"x" * 150)
@@ -188,7 +188,7 @@ def test_review_scope_large_file_limit_and_streaming(git_repo, monkeypatch):
 
     # 直接调用 _review_worktree 同样触发 TaskDataError 并指出文件过大
     with pytest.raises(monitoring_review_scope.ctx.TaskDataError, match="review scope 文件过大"):
-        monitoring_review_scope._review_worktree(repo, "t0001_first")
+        monitoring_review_scope.review_worktree(repo, "t0001_first")
 
 
 @pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])

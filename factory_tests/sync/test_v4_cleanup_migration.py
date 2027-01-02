@@ -272,7 +272,7 @@ def test_v4_cleanup_rejects_dangling_or_invalid_spec_tasks_without_mutating(
 
 def test_v4_cleanup_security_and_migration_edge_cases(tmp_path: Path) -> None:
     """#9/#10/#11/#13/#14/#15/#18/#19/#20/#21/#22/#23/#25/#26/#32 全面回归。"""
-    import _id_scan
+    from repo_persistence import id_scan
     from repo_persistence.transaction_store import SYNC_TRANSACTION_DIR, state_transaction
     from repo_services.sync.preflight import build_sync_plan
     from repo_services.sync.reviews_migration import migrate_reviews, reviews_migration_status
@@ -360,7 +360,7 @@ def test_v4_cleanup_security_and_migration_edge_cases(tmp_path: Path) -> None:
     migrate_reviews(sync, write=True)
     assert not arch_rev.exists()
 
-    # #14：含历史 v1/v2 分支的 v4 仓不得阻断 _id_scan.scan_max_id
+    # #14：含历史 v1/v2 分支的 v4 仓不得阻断 id_scan.scan_max_id
     _git(root, "add", "-A")
     _git(root, "commit", "-m", "v4 upgraded")
     _git(root, "checkout", "-b", "legacy_v2_branch")
@@ -370,7 +370,7 @@ def test_v4_cleanup_security_and_migration_edge_cases(tmp_path: Path) -> None:
     _git(root, "add", ".repo_template/entity_schema.json")
     _git(root, "commit", "-m", "legacy v2 schema")
     _git(root, "checkout", "main")
-    assert _id_scan.scan_max_id(root, "t") >= 1
+    assert id_scan.scan_max_id(root, "t") >= 1
 
     # #13：检出到 task 分支时，unmerged_task_branches 仍以默认分支 main 为比较基准并检出该分支
     _git(root, "checkout", "-b", "t0012_on_head")

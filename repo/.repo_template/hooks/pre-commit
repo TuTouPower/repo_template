@@ -15,11 +15,12 @@ from _runtime import require_python, run
 require_python()
 
 
-import md_format  # noqa: E402
-from _id_scan import IdScanError, validate_merge_sources, validate_snapshot_ids  # noqa: E402
+from repo_persistence import markdown_format as md_format  # noqa: E402
+from repo_persistence.id_scan import IdScanError, validate_merge_sources, validate_snapshot_ids  # noqa: E402
 from repo_persistence.context import RepoContext, TaskDataError
 from repo_persistence.markdown import PROJECT_HANDOFF_PATH, TASK_SPEC_GLOB, is_managed_markdown, managed_markdown_issue
 from repo_persistence.git_runner import _git_bytes
+from repo_services import architecture_guard, code_line_limit, link_check  # noqa: E402
 
 # git pre-commit 保证 cwd 为仓库根；用 cwd 而非 __file__ 推导，消费仓/测试仓也正确。
 repo = RepoContext.for_root(Path.cwd())
@@ -141,6 +142,45 @@ def dirty_vs_index(rels: list[str]) -> list[str]:
     return [rel for rel in result.stdout.split("\0") if rel]
 
 
+def architecture_check() -> bool:
+    violations = architecture_guard.check_tree(TOOLKIT_ROOT / "scripts")
+    if not violations:
+        return True
+    print("pre-commit: 架构检查失败：", file=sys.stderr)
+    for item in violations:
+        print(f"  {item}", file=sys.stderr)
+    return False
+
+
+def line_limit_check() -> bool:
+    try:
+        prefix = Path(TOOLKIT_ROOT).resolve().relative_to(repo.root.resolve()).as_posix()
+    except ValueError:
+        prefix = ".repo_template"
+    found = code_line_limit.violations(repo.root, 1000, roots=[prefix])
+    if not found:
+        return True
+    print("pre-commit: 受管代码文件超过 1000 行：", file=sys.stderr)
+    for lines, path in found:
+        print(f"  {lines} {path}", file=sys.stderr)
+    return False
+
+
+def markdown_link_check() -> bool:
+    rels = _git_z([
+        "diff", "--cached", "--name-only", "--diff-filter=AMR", "-z", "--", "*.md",
+    ])
+    if not rels:
+        return True
+    issues = link_check.broken_links(repo.root, rels=rels)
+    if not issues:
+        return True
+    print("pre-commit: Markdown 相对链接断链：", file=sys.stderr)
+    for rel, lineno, target in issues:
+        print(f"  {rel}:{lineno}: {target}", file=sys.stderr)
+    return False
+
+
 def main() -> int:
     try:
         validate_merge_sources(repo.root)
@@ -148,9 +188,15 @@ def main() -> int:
     except IdScanError as error:
         print(f"pre-commit: 编号校验失败（fail-closed）：{error}", file=sys.stderr)
         return 1
+    if not architecture_check():
+        return 1
+    if not line_limit_check():
+        return 1
     if review_retention_check():
         return 1
     if not managed_markdown_check():
+        return 1
+    if not markdown_link_check():
         return 1
     rels = staged_md()
     if not rels:

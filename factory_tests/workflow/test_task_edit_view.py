@@ -224,7 +224,7 @@ def test_view_resolves_done_task_in_place_to_unblock_dependents(git_repo):
     assert "▸ 下一批可跑" in result.stdout
     assert "t0002" in result.stdout
 
-def test_view_rejectsdependency_cycle(git_repo):
+def test_view_rejects_dependency_cycle(git_repo):
     """view 对依赖环报错（edit 已在写入前拦截新环，此处构造历史脏数据）。"""
     first_path = git_repo / "docs/tasks/t0001_alpha/progress.md"
     first, first_body = parse_front_matter(first_path)

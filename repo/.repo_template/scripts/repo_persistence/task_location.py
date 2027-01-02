@@ -1,7 +1,5 @@
 """Task location, review templates, and loading helpers."""
 import copy
-import json
-import os
 import re
 import sys
 from dataclasses import dataclass
@@ -9,23 +7,8 @@ from datetime import datetime
 from pathlib import Path
 
 import repo_persistence.context as ctx
-from repo_persistence.markdown import (
-    atomic_write_text, parse_front_matter, parse_front_matter_text, parse_tid_list,
-)
-from repo_persistence.git_runner import (
-    _HEX_OID_RE,
-    _get_head_short,
-    _git,
-    _list_local_branches_fast,
-    _read_ref_sha,
-    _standard_git_dirs,
-    batch_cat_file,
-    default_branch,
-    has_unmerged_commits,
-    primary_worktree_path,
-    require_primary_worktree,
-    worktree_paths,
-)
+from repo_persistence.markdown import parse_front_matter, parse_front_matter_text
+from repo_persistence.git_runner import _HEX_OID_RE, _get_head_short, _git, batch_cat_file, default_branch, worktree_paths
 from repo_persistence.ledger_store import ledger_read
 from repo_persistence.task_store import (
     CommitSnapshotCache, _cache_key, _load_tasks_at_commit, _resolve_commit_sha,

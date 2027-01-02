@@ -251,7 +251,7 @@ def validate_review_freeze_gate(
         return
 
     # 2. Markdown 零格式漂移
-    import md_format
+    from repo_persistence import markdown_format as md_format
     try:
         changed_md = md_format.collect_changed(repo=repo)
         if changed_md:

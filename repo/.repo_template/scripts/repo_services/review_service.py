@@ -69,7 +69,6 @@ def evaluate_review(
     expected = None if spec_text is None else dict(extract_ac_statuses(spec_text))
     dispositions = parse_dispositions(task_dir / PROGRESS_FILE)
     return evaluate_review_domain(
-        tid=tid,
         level=level,
         current_scope=current_scope,
         expected_ac=expected,
@@ -136,10 +135,3 @@ def main(argv: list[str] | None = None, *, repo: ctx.RepoContext | None = None) 
             repo = ctx.RepoContext.for_root(root)
     args.repo = repo
     cmd_review_status(args)
-
-
-if __name__ == "__main__":
-    from _runtime import require_python, run
-
-    require_python()
-    run(main)

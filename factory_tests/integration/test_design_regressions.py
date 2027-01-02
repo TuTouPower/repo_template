@@ -27,8 +27,8 @@ from repo_services.sync.apply import cmd_apply
 from repo_services.sync.skills_links import opencode_commands_status
 from repo_services.sync.source import resolve_src
 from repo_services.sync.state import active_prompts, cmd_init, cmd_prompt, read_state
-from export_template import export_template
-from skill_registry import render_registry
+from repo_services.export_template_service import export_template
+from repo_services.skill_registry import render_registry
 from review_support import configure_project_verification
 from git_repo_support import state_file
 

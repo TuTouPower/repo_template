@@ -17,7 +17,7 @@ SCRIPTS_DIR = FACTORY_DIR.parent / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(FACTORY_DIR))
 
-from _id_scan import (  # noqa: E402
+from repo_persistence.id_scan import (  # noqa: E402
     IdScanError,
     allocate,
     allocate_dir,
@@ -112,7 +112,7 @@ def test_allocate_rejects_symlinked_target_dir(tmp_path: Path):
 
 def test_publish_staged_file_rejects_symlinked_target(tmp_path: Path):
     """发布前显式拒绝目标软链，不得 os.replace 到软链上覆写仓外文件。"""
-    import _id_scan
+    from repo_persistence import id_scan
 
     parent = tmp_path / "staging_area"
     parent.mkdir()
@@ -124,7 +124,7 @@ def test_publish_staged_file_rejects_symlinked_target(tmp_path: Path):
     target.symlink_to(outside)
 
     with pytest.raises(IdScanError, match="软链|已存在"):
-        _id_scan._publish_staged_file(staging, target)
+        id_scan._publish_staged_file(staging, target)
     assert outside.read_text(encoding="utf-8") == "CRITICAL OUTSIDE DATA\n"
     assert staging.is_file()
 
@@ -297,7 +297,7 @@ def test_non_canonical_padding_is_ignored_by_scan(tmp_path: Path, bad_rel: str):
 
 def test_publish_dir_atomic_and_rejects_invalid_inputs(tmp_path: Path):
     """共享 publish_dir 支持字节附加文件、校验文本非空并在异常/非法参数时零副作用。"""
-    from _id_scan import publish_dir
+    from repo_persistence.id_scan import publish_dir
 
     repo = _init_repo(tmp_path)
     target_dir = repo / "docs/tasks"

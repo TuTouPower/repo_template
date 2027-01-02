@@ -1,8 +1,6 @@
 """Task worktree start and setup helpers."""
 
-import functools
 
-import hashlib
 
 import json
 
@@ -10,13 +8,10 @@ import logging
 
 import os
 
-import re
 
-import shlex
 
 import shutil
 
-import subprocess
 
 import sys
 
@@ -24,52 +19,25 @@ from pathlib import Path
 
 import repo_persistence.context as ctx
 
-from repo_persistence.locks import control_locked, file_lock, validation_environment
+from repo_persistence.locks import control_locked
 
-from repo_services.attempts import (
-    append_integrated,
-    append_integrated_batch,
-    current_attempt_record,
-    require_exact_terminal,
-    resolve_identity,
-)
+from repo_services.attempts import require_exact_terminal
 
-from repo_persistence.markdown import (
-    parse_front_matter,
-    parse_front_matter_text,
-    validate_task_documents,
-    write_front_matter,
-)
+from repo_persistence.markdown import parse_front_matter, validate_task_documents, write_front_matter
 
-from repo_persistence.git_runner import (
-    _HEX_OID_RE,
-    _get_head,
-    _get_head_short,
-    _git,
-    _git_bytes,
-    _read_ref_sha,
-    _standard_git_dirs,
-    batch_cat_file,
-    default_branch,
-    has_unmerged_commits,
-    is_ancestor,
-    porcelain_entries,
-    require_primary_worktree,
-    resolve_local_branch,
-    tracked_dirty_entries,
-    worktree_paths,
-)
+from repo_persistence.git_runner import _get_head, _git, batch_cat_file, default_branch, has_unmerged_commits, is_ancestor, porcelain_entries, require_primary_worktree, resolve_local_branch, worktree_paths
 
 from repo_domain.handoff import validate_handoff
 
 from repo_persistence.ledger_store import _ledger_append_safely, ledger_read
 
-from repo_services.monitoring.artifact_checks import collect_e2e_evidence, git_tree_entries, is_task_core_asset_name, validate_task_core_asset_changes
+from repo_services.monitoring.artifact_checks import collect_e2e_evidence, git_tree_entries
 from repo_services.monitoring.integrate_ready import verify_integrate_ready
 
-from repo_persistence.task_location import append_audit, load_task_at_ref, load_task_todo_baseline, require_status
+from repo_domain.task import require_transition
+from repo_persistence.task_location import load_task_at_ref, load_task_todo_baseline, require_status
 
-from repo_persistence.task_store import CommitSnapshotCache, _local_task_branches, _resolve_commit_sha, _task_branch_names, discover_effective_tasks, git_text_at_ref
+from repo_persistence.task_store import CommitSnapshotCache, _resolve_commit_sha, _task_branch_names, discover_effective_tasks, git_text_at_ref
 
 from repo_services.worktrees import (
     create_worktree,
@@ -409,6 +377,10 @@ def cmd_start(args):
         fm, body = parse_front_matter(task_path)
         if fm.get("status") != "todo":
             raise ctx.TaskDataError(f"{task['dir']}/{ctx.PROGRESS_FILE} status={fm.get('status')!r}，需要 todo")
+        try:
+            require_transition(fm["status"], "active")
+        except ValueError as error:
+            raise ctx.TaskDataError(str(error)) from error
         fm["status"] = "active"
         fm["branch"] = branch
         fm["worktree"] = worktree_rel

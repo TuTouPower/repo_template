@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from export_template import export_template, is_non_distributable
+from repo_services.export_template_service import export_template, is_non_distributable
 from repo_persistence.transaction_store import SYNC_TRANSACTION_DIR, open_transactions, state_transaction
 from repo_persistence.policy import load_policy
 
@@ -69,7 +69,7 @@ def _preflight(src: Path, sync: ctx.SyncContext):
     if unfinished:
         raise ctx.SyncError(f"存在未结束或损坏文件事务：{unfinished}；先恢复或 accept")
     finished_legacy_transactions(sync)
-    from md_format import find_md_kx
+    from repo_persistence.markdown_format import find_md_kx
     if not find_md_kx():
         raise ctx.SyncError("找不到 md_kx；安装 md-kx 或修正 PATH 后重试")
     plan = build_sync_plan(src, sync)
@@ -79,20 +79,20 @@ def _preflight(src: Path, sync: ctx.SyncContext):
 
 
 def _changed_markdown(sync, paths):
-    from md_format import collect_changed
+    from repo_persistence.markdown_format import collect_changed
     from repo_persistence.context import RepoContext
     return [rel for rel in collect_changed(repo=RepoContext.for_root(sync.consumer))
             if any(rel == root or rel.startswith(root + "/") for root in paths)]
 
 
 def _format_markdown(sync, paths):
-    from md_format import format_paths
+    from repo_persistence.markdown_format import format_paths
     from repo_persistence.context import RepoContext
     format_paths(_changed_markdown(sync, paths), repo=RepoContext.for_root(sync.consumer))
 
 
 def _validate_result(src, sync, paths, changed):
-    from md_format import format_paths
+    from repo_persistence.markdown_format import format_paths
     from repo_persistence.context import RepoContext
     plan = build_sync_plan(src, sync)
     if plan.error or plan.migrations:
@@ -199,7 +199,7 @@ def _collect_delivery_paths(sync: ctx.SyncContext) -> set[Path]:
 @consumer_locked
 def cmd_apply(args: argparse.Namespace) -> int:
     """控制面锁在前、公共 ID 锁在后：锁覆盖占用扫描、计划、写盘、校验与回滚全轮 apply。"""
-    from _id_scan import id_lock
+    from repo_persistence.id_scan import id_lock
 
     with id_lock(args.sync.consumer):
         return _apply_body(args)
@@ -219,8 +219,6 @@ def _apply_body(args: argparse.Namespace) -> int:
     expected = getattr(args, "expected_commit", None)
     if expected and source_commit != expected:
         raise ctx.SyncError(f"来源版本已变化：预期 {expected}，实际 {source_commit}；重新 plan")
-    if (sync.consumer / "AGENTS.md").is_symlink():
-        raise ctx.SyncError("apply 不支持软链 AGENTS.md，先替换为真实文件后重跑")
     changed: set[Path] = set()
     try:
         plan = _preflight(src, sync)
@@ -287,6 +285,8 @@ def _apply_body(args: argparse.Namespace) -> int:
                     remote = None
             manifest = {"version": 1, "resolved_commit": head, "source_url": remote}
             changed.add(_write_sync_manifest(sync.consumer, manifest))
+        if "legacy-state" in plan.migration_kinds and "_original_template_source" in state:
+            state["template_source"] = state.pop("_original_template_source")
         state["last_synced_at"] = _now_iso()
         state["resolved_checkout"] = str(src)
         write_state(state, sync=sync)

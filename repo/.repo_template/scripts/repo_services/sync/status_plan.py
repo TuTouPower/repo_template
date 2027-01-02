@@ -193,9 +193,16 @@ def cmd_plan(args: argparse.Namespace) -> int:
         print("apply 不支持软链 AGENTS.md，先替换为真实文件")
     section_status = agents_section_status(src, sync=sync)
     if section_status is None:
-        print("未识别到完整两区标记，预检阻断；修复后重新执行 status / plan")
-        for issue in agents_section_diagnosis(src, sync=sync):
-            print(f"- {issue}")
+        issues = agents_section_diagnosis(src, sync=sync)
+        consumer_agents = sync.consumer / "AGENTS.md"
+        if issues:
+            print("未识别到完整两区标记，预检阻断；修复后重新执行 status / plan")
+            for issue in issues:
+                print(f"- {issue}")
+        elif not consumer_agents.exists():
+            print("消费仓缺 AGENTS.md；apply 将按模板初始化（非预检阻断）")
+        else:
+            print("模板源或消费仓缺 AGENTS.md；当前无可同步分区（非预检阻断）")
     else:
         rows = [
             ["项目区", section_status["project"], "消费仓所有，原样保留"],

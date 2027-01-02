@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from repo_domain.errors import SyncError
 from repo_persistence.context import TaskDataError, common_state_dir
 
 TOOLKIT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -78,10 +79,6 @@ RETIRED_TEMPLATE_SKILLS = frozenset({
     "task-run",
     "task-schedule",
 })
-
-
-class SyncError(Exception):
-    pass
 
 
 @dataclass(frozen=True)

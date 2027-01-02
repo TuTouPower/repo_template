@@ -22,7 +22,7 @@ import repo_persistence.locks as locks
 from repo_services.sync import context as ctx
 from repo_services.sync.apply import cmd_apply
 from repo_services.sync.gates import _run_tests
-from export_template import _extract_product
+from repo_services.export_template_service import _extract_product
 from git_repo_support import state_file, worktree_state_file
 
 from repo_services.integration import start as integration_start

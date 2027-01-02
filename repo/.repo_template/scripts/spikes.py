@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _id_scan import (
+from repo_persistence.id_scan import (
     IdScanError,
     _assert_no_symlink,
     allocate_dir,
@@ -32,7 +32,7 @@ from _id_scan import (
     id_lock,
     parse_entry_dir_name,
 )
-from md_format import MdFormatError, format_file
+from repo_persistence.markdown_format import MdFormatError, format_file
 from repo_persistence import context as ctx
 from repo_persistence.markdown import (
     parse_front_matter,

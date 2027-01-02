@@ -10,8 +10,10 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from repo_domain.errors import LockBusyError
 from functools import wraps
+
+from repo_domain.errors import LockBusyError
+from repo_persistence.context import TaskDataError, git_common_dir
 
 if os.name == "nt":
     import msvcrt
@@ -35,10 +37,6 @@ def _reset_after_fork():
 
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_after_fork)
-
-
-class LockBusyError(OSError):
-    """非阻塞取锁失败：锁已被其他进程或线程持有。"""
 
 
 def lock_fh(fh, *, blocking: bool = True) -> None:
@@ -67,60 +65,6 @@ def unlock_fh(fh) -> None:
         msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
     else:
         fcntl.flock(fh, fcntl.LOCK_UN)
-
-
-def _fast_common_dir(repo_root: Path) -> Path | None:
-    if any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")):
-        return None
-    dot_git = repo_root / ".git"
-    try:
-        if dot_git.is_symlink():
-            return None
-        if dot_git.is_dir():
-            if (dot_git / "HEAD").is_file() and not (dot_git / "commondir").exists():
-                return dot_git.resolve()
-            return None
-        if dot_git.is_file():
-            raw = dot_git.read_text(encoding="utf-8", errors="strict").strip()
-            if not raw.startswith("gitdir:"):
-                return None
-            target = raw[len("gitdir:"):].strip()
-            if not target or "\n" in target:
-                return None
-            private = Path(target)
-            private = private.resolve() if private.is_absolute() else (repo_root / private).resolve()
-            cd_file = private / "commondir"
-            if cd_file.is_file():
-                rel = cd_file.read_text(encoding="utf-8", errors="strict").strip()
-                if rel and "\n" not in rel:
-                    common = Path(rel)
-                    common = common.resolve() if common.is_absolute() else (private / common).resolve()
-                    if (common / "HEAD").is_file():
-                        return common
-    except (OSError, UnicodeError):
-        return None
-    return None
-
-
-def git_common_dir(repo_root: Path) -> Path:
-    """返回所有 worktree 共享的 git 公共目录绝对路径。"""
-    fast = _fast_common_dir(repo_root)
-    if fast is not None:
-        return fast
-    import subprocess
-
-    result = subprocess.run(
-        ["git", "-C", str(repo_root), "rev-parse", "--git-common-dir"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=30,
-    )
-    if result.returncode != 0:
-        raise OSError(f"无法解析 git 公共目录：{result.stderr.strip()}")
-    text = result.stdout.strip()
-    if not text:
-        raise OSError("无法解析 git 公共目录（空输出）")
-    path = Path(text)
-    return path if path.is_absolute() else (repo_root / path).resolve()
 
 
 @contextmanager
@@ -179,7 +123,6 @@ def git_common_lock(
     common = (common_dir if common_dir is not None else git_common_dir(repo_root)).resolve()
     validating = os.environ.get(VALIDATION_COMMON_DIR)
     if name == CONTROL_LOCK_NAME and validating and Path(validating).resolve() == common:
-        from repo_persistence.context import TaskDataError
         raise TaskDataError("同步验证期间禁止修改当前仓库控制面；请在隔离 Git 仓库中测试 task CLI，避免父子进程锁死锁")
     with file_lock(common / name, blocking=blocking):
         yield
@@ -197,8 +140,7 @@ def _repo_from_call(args, kwargs):
     if repo is None and args:
         repo = getattr(args[0], "repo", None)
     if repo is None:
-        from repo_persistence import context as ctx
-        raise ctx.TaskDataError("控制面命令必须显式携带 repo 上下文")
+        raise TaskDataError("控制面命令必须显式携带 repo 上下文")
     return repo
 
 

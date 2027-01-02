@@ -124,7 +124,6 @@ def _build_workflow_tasks_seed(seed_dir: Path, tasks: list[tuple[str, str]]) -> 
         tasks_dir.mkdir(parents=True)
         scripts_dir.mkdir(parents=True)
         (scripts_dir.parent / "entity_schema.json").write_text(entity_schema_text())
-        shutil.copy2(SCRIPTS_DIR / "_id_scan.py", scripts_dir / "_id_scan.py")
         shutil.copy2(SCRIPTS_DIR / "_runtime.py", scripts_dir / "_runtime.py")
 
         shutil.copy2(SCRIPTS_DIR / "task.py", scripts_dir / "task.py")

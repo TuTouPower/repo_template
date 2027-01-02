@@ -5,6 +5,7 @@ import subprocess
 from functools import wraps
 from pathlib import Path
 
+from repo_persistence.git_runner import run_git
 from repo_persistence.transaction_store import FINISHED_STATUSES
 from repo_persistence.locks import CONTROL_LOCK_NAME, git_common_lock
 
@@ -67,13 +68,9 @@ def consumer_locked(function):
 
 def _git(repo: Path, *args: str, timeout: int = 30) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo), *args],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise ctx.SyncError(f"git {' '.join(args)} 超时（{timeout}s）") from error
+        return run_git(list(args), root=repo, timeout=timeout)
+    except ctx.TaskDataError as error:
+        raise ctx.SyncError(str(error)) from error
 
 
 def _load_json_object(path: Path, label: str) -> dict:

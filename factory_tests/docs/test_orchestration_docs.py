@@ -1,6 +1,7 @@
 """Structural contracts for skills, orchestration docs, and local/ignored assets."""
 
 import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -108,12 +109,25 @@ def test_docs_have_structural_anchors_and_no_legacy_package_paths():
         for heading in headings:
             assert heading in text, (filename, heading)
 
+    legacy = re.compile(r"\b(repo_task|template_sync)\b")
     paths = [PRODUCT / "AGENTS.md", PRODUCT / "README.md", *DOCS.glob("*.md"), *SKILLS.glob("*/SKILL.md")]
     for path in paths:
         text = _text(path)
-        assert "repo_task." not in text, str(path)
-        assert "template_sync." not in text, str(path)
+        assert legacy.search(text) is None, str(path)
         assert "`repo-cleanup`" not in text, str(path)
+
+
+def test_task_work_review_section_withdraws_all_ac_ticks_after_fail():
+    skill = _text(SKILLS / "task-work" / "SKILL.md")
+    assert "先把 `task.md` 全部 `AC-NNNN` 撤回为 `- [ ]`" in skill
+    assert "执行端靶向测试与实景黑盒" in skill or "重跑靶向测试与实景黑盒，逐条重新打勾" in skill
+    assert "不改交付内容的 INCOMPLETE 不撤回" in skill
+    assert "PASS + minor 收敛铁律" in skill
+
+
+def test_evidence_commit_is_removed_from_distributed_docs():
+    paths = [PRODUCT / "AGENTS.md", *DOCS.glob("*.md"), *SKILLS.glob("*/SKILL.md")]
+    assert [str(path) for path in paths if "证据 commit" in _text(path)] == []
 
 
 def test_agents_md_sections_and_rows_are_structural():
@@ -135,7 +149,7 @@ def test_recovery_is_the_only_amend_runbook_section():
     head, rest = recovery.split("## review 门禁失败后的修复", 1)
     section, tail = rest.split("\n## ", 1)
     assert "amend" not in head and "amend" not in tail
-    assert "amend" in section and "handoff.json" in section
+    assert "amend" in section and "handoff.json" in section and "后继分支" in section
 
 
 def test_local_dir_is_present_but_contents_ignored():

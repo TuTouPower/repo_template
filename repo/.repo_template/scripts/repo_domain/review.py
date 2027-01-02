@@ -1,11 +1,11 @@
 """Pure review evidence domain model and evaluator."""
 
+import re
 from dataclasses import dataclass
 from typing import Mapping
 
 from repo_domain.entity import CANONICAL_4DIGIT_RE
 from repo_domain.errors import ReviewDataError
-import re
 
 VALID_REVIEW_LEVELS = {"full", "single"}
 STATUSES = ("已修", "遗留", "撤回")
@@ -125,7 +125,6 @@ def _regression_rounds(reports: tuple[ReviewReport, ...]) -> int:
 
 def evaluate_review(
     *,
-    tid: str,
     level: str,
     current_scope: str | None,
     expected_ac: dict[str, bool] | None,

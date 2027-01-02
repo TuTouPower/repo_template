@@ -20,8 +20,16 @@ def legacy_state_roots(sync: ctx.SyncContext) -> tuple[str, ...]:
 def legacy_state_status(sync: ctx.SyncContext) -> list[str]:
     try:
         return migrate_legacy_state(sync, write=False)
+    except ctx.SyncError:
+        return []
+
+
+def legacy_state_blockers(sync: ctx.SyncContext) -> list[str]:
+    try:
+        migrate_legacy_state(sync, write=False)
     except ctx.SyncError as error:
         return [str(error)]
+    return []
 
 
 def require_no_legacy_state(sync: ctx.SyncContext) -> None:
@@ -85,14 +93,15 @@ def read_state(sync: ctx.SyncContext) -> dict | None:
     return data
 
 
+def persisted_state(data: dict) -> dict:
+    """去掉内存态临时标记后可供落盘的字段。"""
+    return {key: value for key, value in data.items() if not key.startswith("_")}
+
+
 def write_state(data: dict, sync: ctx.SyncContext) -> None:
     from repo_persistence.markdown import atomic_write_text
     sync.state_path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(
-        {key: value for key, value in data.items() if not key.startswith("_")},
-        ensure_ascii=False,
-        indent=2,
-    ) + "\n"
+    text = json.dumps(persisted_state(data), ensure_ascii=False, indent=2) + "\n"
     atomic_write_text(sync.state_path, text)
 
 
@@ -184,6 +193,13 @@ def migrate_legacy_state(sync: ctx.SyncContext, *, write: bool = False) -> list[
         "user_prompts": [],
     }
     merged_data = dict(data)
+    if merged_data.get("_ephemeral_source") or "_original_template_source" in merged_data:
+        preserved = merged_data.pop("_original_template_source", None)
+        if preserved is None and "template_source" in legacy_data:
+            preserved = legacy_data["template_source"]
+        if preserved is not None:
+            merged_data["template_source"] = preserved
+        merged_data.pop("_ephemeral_source", None)
     merged = _merge_legacy_state(merged_data, legacy_data)
     if not write:
         return [
@@ -191,7 +207,7 @@ def migrate_legacy_state(sync: ctx.SyncContext, *, write: bool = False) -> list[
             + (f"（并入字段 {', '.join(sorted(set(merged)))}）" if merged else "")
         ]
     write_state(merged_data, sync)
-    expected = {key: value for key, value in merged_data.items() if not key.startswith("_")}
+    expected = persisted_state(merged_data)
     if json.loads(sync.state_path.read_text(encoding="utf-8")) != expected:
         raise ctx.SyncError("迁移后回读新 state 与合并结果不一致")
     legacy.unlink()

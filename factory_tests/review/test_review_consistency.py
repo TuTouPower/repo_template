@@ -144,7 +144,7 @@ def test_native_merge_hook_rejects_source_without_current_protocol(consumer):
 
 
 def test_final_snapshot_rejects_duplicate_entry_ids(consumer):
-    from _id_scan import IdScanError, validate_snapshot_ids
+    from repo_persistence.id_scan import IdScanError, validate_snapshot_ids
     entries = consumer / "docs/findings"
     entries.mkdir(parents=True)
     (entries / "d0001_first.md").write_text("first\n")

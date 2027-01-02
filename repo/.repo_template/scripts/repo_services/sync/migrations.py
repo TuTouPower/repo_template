@@ -8,7 +8,7 @@ from .context import SyncContext, SyncError
 from repo_domain.errors import TaskDataError
 from .hooks import migrate_retired_hooks, retired_hooks_status
 from .reviews_migration import migrate_reviews, reviews_migration_status
-from .state import legacy_state_roots, legacy_state_status, migrate_legacy_state
+from .state import legacy_state_blockers, legacy_state_roots, legacy_state_status, migrate_legacy_state
 from .v4_cleanup_migration import migrate_v4, v4_migration_status, v4_state_roots
 
 
@@ -43,7 +43,7 @@ MIGRATIONS = (
         kind="legacy-state",
         roots=(".agents/skills",),
         findings=legacy_state_status,
-        blockers=_no_blockers,
+        blockers=legacy_state_blockers,
         execute=partial(migrate_legacy_state, write=True),
         state_roots=legacy_state_roots,
     ),

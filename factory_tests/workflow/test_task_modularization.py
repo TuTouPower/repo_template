@@ -122,7 +122,6 @@ def test_direct_cli_from_external_cwd_and_copied_toolchain(tmp_path):
     copied.mkdir(parents=True)
     shutil.copy2(SCRIPTS_DIR / "task.py", copied / "task.py")
     shutil.copy2(SCRIPTS_DIR / "_runtime.py", copied / "_runtime.py")
-    shutil.copy2(SCRIPTS_DIR / "_id_scan.py", copied / "_id_scan.py")
     for layer in ("repo_domain", "repo_persistence", "repo_services", "repo_cli"):
         shutil.copytree(SCRIPTS_DIR / layer, copied / layer, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     result = subprocess.run(

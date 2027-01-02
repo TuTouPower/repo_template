@@ -210,7 +210,7 @@ def in_progress_git_operations(
     return [name for name in IN_PROGRESS_GIT_STATE_MARKERS if (git_dir / name).exists()]
 
 
-def _git(
+def run_git(
     args: list, *, repo: ctx.RepoContext | None = None, root: Path | None = None,
     timeout: int = 60,
 ) -> subprocess.CompletedProcess:
@@ -227,6 +227,13 @@ def _git(
     except subprocess.TimeoutExpired as error:
         # TimeoutExpired 非 OSError，CLI 捕不到会裸 traceback；统一包装（F22）
         raise ctx.TaskDataError(f"git {' '.join(args)} 超时（{timeout}s）") from error
+
+
+def _git(
+    args: list, *, repo: ctx.RepoContext | None = None, root: Path | None = None,
+    timeout: int = 60,
+) -> subprocess.CompletedProcess:
+    return run_git(args, repo=repo, root=root, timeout=timeout)
 
 
 def _git_bytes(

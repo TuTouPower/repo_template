@@ -134,12 +134,12 @@ def test_git_env_support_module_is_single_source():
 
 def test_production_controlled_git_env_single_source(monkeypatch):
     """#66/#67/#68：_id_scan / md_format / repo_cleanup 统一复用 git_ops.controlled_git_env。"""
-    import _id_scan
-    import md_format
-    import repo_cleanup
+    from repo_persistence import id_scan
+    from repo_persistence import markdown_format as md_format
+    from repo_services import cleanup_service as repo_cleanup
     from repo_persistence import git_runner as git_ops
 
-    for mod in (_id_scan, md_format, repo_cleanup):
+    for mod in (id_scan, md_format, repo_cleanup):
         assert not hasattr(mod, "_GIT_REDIRECT_VARS"), f"{mod.__name__} 仍维护独立 _GIT_REDIRECT_VARS"
         assert getattr(mod, "controlled_git_env", None) is git_ops.controlled_git_env
 

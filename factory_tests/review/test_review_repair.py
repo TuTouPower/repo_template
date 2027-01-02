@@ -146,6 +146,28 @@ def test_amend_then_integrate_archives_single_commit(git_repo):
     assert len([e for e in _read_ledger(git_repo) if e["event"] == "integrated"]) == 1
 
 
+def test_integrate_ready_detail_reports_review_format_diagnostics(git_repo):
+    identity, branch, _ = _prepare_done(git_repo, "t0001", "alpha")
+    worktree = _worktree(git_repo, "t0001")
+    scope = _write_reports(worktree)
+    task_dir = worktree / REL
+    spec_text = (task_dir / "task.md").read_text(encoding="utf-8")
+    report = pass_report(scope, spec_text, round_no=3).replace(
+        "verdict: PASS",
+        "## Findings\n\n| t0001_code_f0001 | critical |\n\nverdict: PASS",
+    )
+    (task_dir / "review_code.md").write_text(report, encoding="utf-8")
+    _git(worktree, "add", "-A")
+    _git(worktree, "commit", "--amend", "--no-edit")
+
+    verdict, kind, detail = _verify(identity)
+
+    assert verdict != "ready"
+    assert "review_format=invalid" in detail
+    assert "review_format_detail=" in detail and "禁止表格" in detail
+    assert "blocking_findings=" in detail
+
+
 def test_merge_commit_in_execution_branch_is_rejected(git_repo):
     identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
     worktree = _worktree(git_repo, "t0001")

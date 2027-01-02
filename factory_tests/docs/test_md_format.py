@@ -15,7 +15,7 @@ SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from git_repo_support import get_controlled_git_env
-import md_format as mdf
+from repo_persistence import markdown_format as mdf
 
 
 from repo_persistence.context import RepoContext

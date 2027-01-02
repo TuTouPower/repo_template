@@ -6,7 +6,6 @@ import json
 
 import os
 
-import re
 
 import subprocess
 
@@ -18,50 +17,20 @@ import repo_persistence.context as ctx
 
 from repo_persistence.locks import control_locked
 
-from repo_persistence.markdown import (
-    append_contract_skeleton,
-    atomic_write_text,
-    draft_task_md,
-    dump_front_matter,
-    dump_tid_list,
-    has_contract_section,
-    parse_front_matter,
-    parse_tid_list,
-    tid_sort_key,
-    validate_draft_task_documents,
-    validate_task_documents,
-    validate_tid_references,
-    write_front_matter,
-    write_front_matter_many,
-)
+from repo_persistence.markdown import dump_front_matter, has_contract_section, parse_front_matter, validate_draft_task_documents, write_front_matter
 
-from repo_persistence.git_runner import (
-    _get_head,
-    _git,
-    default_branch,
-    has_unmerged_commits,
-    in_own_task_worktree,
-    in_primary_worktree,
-    in_progress_git_operations,
-    is_ancestor,
-    porcelain_entries,
-    require_own_task_worktree,
-    require_primary_or_task_worktree,
-    require_primary_worktree,
-    resolve_local_branch,
-    worktree_paths,
-)
+from repo_persistence.git_runner import _get_head, _git, default_branch, in_own_task_worktree, in_progress_git_operations, require_own_task_worktree, require_primary_worktree, worktree_paths
 
-from repo_domain.graph import dependency_cycle
+from repo_domain.task import require_transition
 
-from repo_persistence.task_location import append_audit, append_note, load_task, load_task_at_ref, load_task_document_at_ref, require_status
+from repo_persistence.task_location import append_audit, append_note, load_task, require_status
 
-from repo_persistence.task_store import _task_branch_names, discover_effective_bundle, find_task, git_text_at_ref, scan_tasks, scan_tasks_at_ref, task_effective_state, task_schedule_references
+from repo_persistence.task_store import _task_branch_names, scan_tasks, scan_tasks_at_ref, task_effective_state
 
-from repo_services.worktrees import discard_worktree, remove_worktree
+from repo_services.worktrees import remove_worktree
 
 from repo_services.task_service import _append_impl_note_entry
-from repo_services.preflight_service import _check_done_ready, cmd_preflight
+from repo_services.preflight_service import check_done_ready, cmd_preflight
 
 
 def _closed_task_front_matter(
@@ -99,7 +68,7 @@ def _close_task(
     if status == "done":
         require_status(fm, "active")
         require_own_task_worktree(fm, repo=repo)
-        _check_done_ready(args.tid, path.parent, repo=repo)
+        check_done_ready(args.tid, path.parent, repo=repo)
     elif fm["status"] in ctx.TERMINAL_STATUSES:
         sys.exit(f"{args.tid} 已是 {fm['status']}")
     elif fm["status"] == "active":
@@ -113,6 +82,10 @@ def _close_task(
                     f"{args.tid} 在主干中为 {fm['status']}，但{covered}；"
                     "主干副本已滞后。请到对应 worktree 执行 drop，或先合并该 task 分支"
                 )
+    try:
+        require_transition(fm["status"], status)
+    except ValueError as error:
+        sys.exit(str(error))
 
     in_own_worktree = in_own_task_worktree(fm, repo=repo)
     if in_own_worktree:
@@ -158,14 +131,6 @@ def _unstaged_outside(task_dirs: tuple[str, ...], *, repo) -> list[str]:
     return sorted(found)
 
 
-def _load_md_format():
-    try:
-        import md_format
-    except ImportError:
-        return None
-    return md_format
-
-
 def _markdown_paths_to_check(md_format, task_dir: Path, *, repo) -> list[str]:
     result = _git(["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", "*.md"], repo=repo)
     if result.returncode != 0:
@@ -182,9 +147,7 @@ def _markdown_paths_to_check(md_format, task_dir: Path, *, repo) -> list[str]:
 
 
 def _check_markdown_format(task_dir: Path, *, repo) -> None:
-    md_format = _load_md_format()
-    if md_format is None:
-        sys.exit("finish=FAIL：缺 md_format.py，无法执行 Markdown 格式检查；零写入退出")
+    from repo_persistence import markdown_format as md_format
     rels = _markdown_paths_to_check(md_format, task_dir, repo=repo)
     if not rels:
         return
@@ -370,7 +333,7 @@ def _finish_prechecks(args) -> dict:
         raise
 
     # 2. AC 全部打勾 + finalization 闭环
-    _check_done_ready(tid, task_dir, repo=repo)
+    check_done_ready(tid, task_dir, repo=repo)
 
     # 3. 核心资产所有权校验：diff_anchor 与本次完整交付候选；owner 只能是当前 tid 目录（放行纯新增合法 draft 旁支）
     from repo_services.monitoring.artifact_checks import git_tree_entries, git_worktree_entries, validate_task_core_asset_changes
@@ -424,6 +387,9 @@ def _finish_prechecks(args) -> dict:
             f"missing_disposition={review['missing_disposition'] or '-'} "
             f"ac_review={review['ac_review']} "
             f"ac_review_detail={review['ac_review_detail']} "
+            f"review_format={review.get('review_format', 'ok')} "
+            f"review_format_detail={review.get('review_format_detail') or '-'} "
+            f"blocking_findings={review.get('blocking_findings') or '-'} "
             f"next_action={review['next_action']}；零写入退出"
         )
 

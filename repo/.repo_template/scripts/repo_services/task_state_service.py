@@ -1,64 +1,30 @@
 """Task drop, rewind, and finish-unwind state services."""
 
-import argparse
 
 import json
 
 import os
 
-import re
 
-import subprocess
 
 import sys
 
-from pathlib import Path
 
 import repo_persistence.context as ctx
 
 from repo_persistence.locks import control_locked
 
-from repo_persistence.markdown import (
-    append_contract_skeleton,
-    atomic_write_text,
-    draft_task_md,
-    dump_front_matter,
-    dump_tid_list,
-    has_contract_section,
-    parse_front_matter,
-    parse_tid_list,
-    tid_sort_key,
-    validate_draft_task_documents,
-    validate_task_documents,
-    validate_tid_references,
-    write_front_matter,
-    write_front_matter_many,
-)
+from repo_persistence.markdown import has_contract_section, parse_front_matter, validate_task_documents, write_front_matter
 
-from repo_persistence.git_runner import (
-    _get_head,
-    _git,
-    default_branch,
-    has_unmerged_commits,
-    in_own_task_worktree,
-    in_primary_worktree,
-    in_progress_git_operations,
-    is_ancestor,
-    porcelain_entries,
-    require_own_task_worktree,
-    require_primary_or_task_worktree,
-    require_primary_worktree,
-    resolve_local_branch,
-    worktree_paths,
-)
+from repo_persistence.git_runner import _git, is_ancestor, porcelain_entries, require_primary_worktree, worktree_paths
 
-from repo_domain.graph import dependency_cycle
+from repo_domain.task import require_transition
 
-from repo_persistence.task_location import append_audit, append_note, load_task, load_task_at_ref, load_task_document_at_ref, require_status
+from repo_persistence.task_location import append_audit, append_note, load_task, load_task_at_ref
 
-from repo_persistence.task_store import _task_branch_names, discover_effective_bundle, find_task, git_text_at_ref, scan_tasks, scan_tasks_at_ref, task_effective_state, task_schedule_references
+from repo_persistence.task_store import _task_branch_names, git_text_at_ref, task_schedule_references
 
-from repo_services.worktrees import discard_worktree, remove_worktree
+from repo_services.worktrees import discard_worktree
 
 from repo_services.task_service import _append_impl_note_entry
 from repo_services.execution_service import _close_task
@@ -359,6 +325,10 @@ def cmd_rewind(args):
     elif not fm.get("review_level"):
         fm["review_level"] = ctx.DEFAULT_REVIEW_LEVEL
 
+    try:
+        require_transition(effective, target)
+    except ValueError as error:
+        sys.exit(str(error))
     fm["status"] = target
     if effective == recorded:
         transition = f"{effective} -> {target}"

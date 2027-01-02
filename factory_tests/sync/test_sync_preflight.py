@@ -230,8 +230,9 @@ def test_legacy_state_migration_previews_and_applies_in_transaction(env, capsys)
     consumer, src = env["consumer"], env["src"]
     legacy = env["sync"].legacy_state_path()
     legacy.parent.mkdir(parents=True)
+    original_source = {"kind": "url", "value": "https://example.com/tpl.git"}
     legacy.write_text(json.dumps({
-        "template_source": {"kind": "path", "value": str(src)},
+        "template_source": original_source,
         "last_synced_commit": "abc123",
         "user_prompts": [{"at": "2026-01-01T00:00:00+08:00", "text": "旧规则", "tags": []}],
     }, ensure_ascii=False), encoding="utf-8")
@@ -246,6 +247,7 @@ def test_legacy_state_migration_previews_and_applies_in_transaction(env, capsys)
     assert cmd_apply(argparse.Namespace(sync=sync, skip_tests=True, decisions={})) == 0
     assert not legacy.exists()
     state = json.loads(env["state_file"].read_text(encoding="utf-8"))
+    assert state["template_source"] == original_source
     assert state["user_prompts"][0]["text"] == "旧规则"
     assert state["last_synced_commit"] is not None
 
@@ -267,6 +269,30 @@ def test_legacy_state_migration_failure_restores_legacy_and_state(env, monkeypat
     assert legacy.exists()
     assert "旧规则" in json.loads(legacy.read_text(encoding="utf-8"))["user_prompts"][0]["text"]
     assert not env["state_file"].exists()
+
+
+def test_corrupt_or_symlink_legacy_state_blocks_preview_and_apply_zero_writes(env, capsys, tmp_path):
+    legacy = env["sync"].legacy_state_path()
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("{broken", encoding="utf-8")
+    previews, error = _blocked_outputs(env, capsys)
+    for output in [*previews, error]:
+        assert "legacy-state" in output and "旧布局 state 无法解析" in output
+
+    legacy.unlink()
+    legacy.write_text("[1, 2]\n", encoding="utf-8")
+    previews, error = _blocked_outputs(env, capsys)
+    for output in [*previews, error]:
+        assert "legacy-state" in output and "顶层不是对象" in output
+
+    target = tmp_path / "outside_state.json"
+    target.write_text("{}", encoding="utf-8")
+    legacy.unlink()
+    legacy.symlink_to(target)
+    previews, error = _blocked_outputs(env, capsys)
+    for output in [*previews, error]:
+        assert "legacy-state" in output and "软链" in output
+    assert target.read_text(encoding="utf-8") == "{}"
 
 
 def test_legacy_state_error_guidance_points_to_existing_sync_doc_section(env):

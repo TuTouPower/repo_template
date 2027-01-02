@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""_id_scan.py - 跨 worktree 跨分支的条目编号扫描与互斥分配。
+"""id_scan.py - 跨 worktree 跨分支的条目编号扫描与互斥分配。
 
 task.py / findings.py / spikes.py 共用。三类条目分别递增（四位定长 0001~9999，0000 占位）：
 - `docs/tasks/tNNNN_{slug}/`

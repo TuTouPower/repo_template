@@ -684,7 +684,7 @@ def test_review_freeze_gate_blocks_unchecked_ac_drift_untracked_and_bad_side_dra
         'depends_on: ""\nconflicts_with: ""\nspec: ""\nnote: ""\n---\n\n' + tpl_body.lstrip("\n"),
         encoding="utf-8",
     )
-    import md_format
+    from repo_persistence import markdown_format as md_format
     md_format.format_file(side_dir / "progress.md")
     _git(root, "add", "-N", "docs/tasks/t0009_side/task.md", "docs/tasks/t0009_side/progress.md")
     with pytest.raises(SystemExit, match="旁支草稿.*占位符"):

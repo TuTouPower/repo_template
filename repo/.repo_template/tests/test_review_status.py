@@ -617,26 +617,33 @@ def test_reported_findings_ignores_foreign_task(tmp_path):
     assert reported_findings("t0001", p) == {"t0001_gen_f0001"}
 
 
-def test_reported_findings_accepts_heading_format(tmp_path):
-    """prompt 模板标题格式 finding 与表行同等进入集合；代码块/引用块/正文提及不算。"""
+def test_reported_findings_accepts_only_canonical_headings(tmp_path):
+    """只接受 ## Findings 下的规范三级标题；代码块/引用块/正文提及不算。"""
     p = tmp_path / "review_general.md"
     p.write_text(
         "# Task review t0001\n\n"
         "## Findings\n\n"
         "### t0001_gen_f0001 - 标题一\n\n- 严重度：important\n\n"
-        "#### t0001_gen_f0002 - 二级标题\n\n"
-        "```markdown\n### t0001_gen_f0003 - 代码块示例\n```\n\n"
-        "> ### t0001_gen_f0004 - 引用块\n\n"
-        "### t0001_gen_f0005\n\n"
-        "### t0099_code_f0001 - 历史 task 标题\n\n"
-        "正文提及 t0001_gen_f0006 不计。\n\n"
-        "| finding_id | severity |\n|---|---|\n"
-        "| t0001_gen_f0007 | minor |\n",
+        "```markdown\n### t0001_gen_f0002 - 代码块示例\n```\n\n"
+        "> ### t0001_gen_f0003 - 引用块\n\n"
+        "### t0099_code_f0001 - 历史 task 标题\n\n- 严重度：minor\n\n"
+        "正文提及 t0001_gen_f0004 不计。\n",
         encoding="utf-8",
     )
-    assert reported_findings("t0001", p) == {
-        "t0001_gen_f0001", "t0001_gen_f0005",
-    }
+    assert reported_findings("t0001", p) == {"t0001_gen_f0001"}
+
+
+@pytest.mark.parametrize("finding_block", [
+    "#### t0001_gen_f0001 - 二级标题\n\n- 严重度：minor\n",
+    "### t0001_gen_f0001\n\n- 严重度：minor\n",
+    "### t0001_general_f0001 - 错轴\n\n- 严重度：minor\n",
+    "| finding_id | severity |\n|---|---|\n| t0001_gen_f0001 | critical |\n",
+])
+def test_reported_findings_rejects_noncanonical_finding_formats(tmp_path, finding_block):
+    p = tmp_path / "review_general.md"
+    p.write_text("# Task review t0001\n\n## Findings\n\n" + finding_block, encoding="utf-8")
+    with pytest.raises(ReviewDataError):
+        reported_findings("t0001", p)
 
 
 def test_malformed_three_digit_or_zero_finding_ids_raise_review_data_error(tmp_path):

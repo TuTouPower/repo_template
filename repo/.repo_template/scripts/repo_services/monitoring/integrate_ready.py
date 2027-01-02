@@ -1,53 +1,30 @@
 """Integration-ready verification gate."""
 
-import hashlib
 
 import json
 
-import os
 
-import re
 
-import stat
 
 import tempfile
 
 from pathlib import Path
 
-from typing import Callable, Iterable, Mapping
+from typing import Mapping
 
 import repo_persistence.context as ctx
 
-from repo_domain.handoff import validate_evidence_path, validate_handoff
+from repo_domain.handoff import validate_handoff
 
-from repo_persistence.markdown import (
-    _extract_markdown_section,
-    _visible_markdown_lines,
-    extract_ac_ids,
-    extract_ac_statuses,
-    parse_front_matter_text,
-    validate_draft_task_documents,
-)
+from repo_persistence.markdown import extract_ac_statuses, parse_front_matter_text
 
-from repo_persistence.git_runner import (
-    _git,
-    _git_bytes,
-    batch_cat_file,
-    default_branch,
-    has_unmerged_commits,
-    is_ancestor,
-    resolve_local_branch,
-    worktree_paths,
-)
+from repo_persistence.git_runner import _git, batch_cat_file, has_unmerged_commits, resolve_local_branch, worktree_paths
 
 from repo_persistence.task_location import load_task_at_ref
 
 from repo_persistence.task_store import _task_branch_names, git_text_at_ref, task_record
 
-from repo_services.monitoring.artifact_checks import (
-    _allowed_new_draft_task_dirs, collect_e2e_evidence, evidence_snapshot, git_tree_entries,
-    is_task_core_asset_name, validate_legacy_disposition_refs, validate_task_core_asset_changes,
-)
+from repo_services.monitoring.artifact_checks import _allowed_new_draft_task_dirs, evidence_snapshot, git_tree_entries, validate_legacy_disposition_refs, validate_task_core_asset_changes
 from repo_services.monitoring.review_scope import resolve_implementation_commit, review_scope_fingerprint
 
 
@@ -173,7 +150,7 @@ def verify_integrate_ready(
         return "incomplete", "incomplete", str(error)
 
     try:
-        from _id_scan import IdScanError, schema_text_is_current, validate_snapshot_ids
+        from repo_persistence.id_scan import IdScanError, schema_text_is_current, validate_snapshot_ids
         if schema_entry is None or schema_entry[0] == "160000":
             return "contract", "provenance", "执行分支未完成当前实体 schema 切换，禁止合入"
         raw_schema = blob_map.get(schema_entry[1])
@@ -436,7 +413,10 @@ def verify_integrate_ready(
                     f"review_scope={result['review_scope']} "
                     f"missing_disposition={result['missing_disposition']} "
                     f"ac_review={result['ac_review']} "
-                    f"ac_review_detail={result['ac_review_detail']}；"
+                    f"ac_review_detail={result['ac_review_detail']} "
+                    f"review_format={result.get('review_format', 'ok')} "
+                    f"review_format_detail={result.get('review_format_detail') or '-'} "
+                    f"blocking_findings={result.get('blocking_findings') or '-'}；"
                     "最终提交须有同内容的 PASS 证据"
                 )
             if handoff["follow_up_tasks"] != expected_follow_ups:

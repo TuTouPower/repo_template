@@ -137,7 +137,7 @@ def test_sync_apply_runs_contract_suite(monkeypatch):
 
 
 def test_consumer_skills_match_registry_invocation_policy():
-    from skill_registry import validate_skill_entry
+    from repo_services.skill_registry import validate_skill_entry
 
     skills_dir = REPO_ROOT / ".repo_template/skills"
     registry = json.loads((skills_dir / "registry.json").read_text(encoding="utf-8"))

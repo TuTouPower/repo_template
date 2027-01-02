@@ -57,7 +57,7 @@ from repo_services.sync.state import (
     write_state,
 )
 from repo_services.sync.status_plan import cmd_plan, cmd_status
-from export_template import export_template
+from repo_services.export_template_service import export_template
 from review_support import configure_project_verification
 
 
@@ -110,8 +110,11 @@ def test_symlinked_agents_warned_in_status_plan_and_rejected_by_apply(env, tmp_p
     assert warning in capsys.readouterr().out
 
     _commit_consumer_baseline(env["consumer"])
-    with pytest.raises(ctx.SyncError, match="apply 不支持软链 AGENTS.md"):
-        cmd_apply(Namespace(sync=env["sync"], allow_dirty_source=True, skip_tests=True, decisions={}))
+    assert cmd_apply(
+        Namespace(sync=env["sync"], allow_dirty_source=True, skip_tests=True, decisions={})
+    ) == 1
+    error_out = capsys.readouterr().err
+    assert "apply 不支持软链 AGENTS.md" in error_out
     assert not (repo_state_dir(consumer) / "sync_transaction" / "transaction.json").exists()
 
 def test_apply_skips_unresolved_shared_unit(env):

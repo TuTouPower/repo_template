@@ -10,39 +10,21 @@ import re
 
 import stat
 
-import tempfile
 
 from pathlib import Path
 
-from typing import Callable, Iterable, Mapping
+from typing import Mapping
 
 import repo_persistence.context as ctx
 
 from repo_domain.handoff import validate_evidence_path, validate_handoff
 
-from repo_persistence.markdown import (
-    _extract_markdown_section,
-    _visible_markdown_lines,
-    extract_ac_ids,
-    extract_ac_statuses,
-    parse_front_matter_text,
-    validate_draft_task_documents,
-)
+from repo_persistence.markdown import _extract_markdown_section, _visible_markdown_lines, parse_front_matter_text
 
-from repo_persistence.git_runner import (
-    _git,
-    _git_bytes,
-    batch_cat_file,
-    default_branch,
-    has_unmerged_commits,
-    is_ancestor,
-    resolve_local_branch,
-    worktree_paths,
-)
+from repo_persistence.git_runner import _git, default_branch, is_ancestor
 
-from repo_persistence.task_location import load_task_at_ref
 
-from repo_persistence.task_store import _task_branch_names, git_text_at_ref, task_record
+from repo_persistence.task_store import git_text_at_ref
 
 from repo_services.monitoring.artifact_checks import (
     REVIEW_PROCESS_FILES, _SUMMARY_LINES, _allowed_new_draft_task_dirs, _batch_hash_regular_files, _hash_part, _required_git_bytes, evidence_snapshot,
@@ -154,10 +136,10 @@ def _review_tree(root: Path, ref: str, task_name: str) -> dict[str, tuple[str, s
     return tree
 
 
-_REVIEW_MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB 单文件上限（Issue #50）
+REVIEW_MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB 单文件上限（Issue #50）
 
 
-def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
+def review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
     cached_data = _required_git_bytes(["ls-files", "--cached", "-z"], root)
     others_data = _required_git_bytes(["ls-files", "--others", "--exclude-standard", "-z"], root)
 
@@ -200,7 +182,7 @@ def _review_worktree(root: Path, task_name: str) -> dict[str, tuple[str, str]]:
         elif stat.S_ISREG(mode):
             git_mode = "100755" if mode & 0o111 else "100644"
             size = st.st_size
-            if size > _REVIEW_MAX_FILE_SIZE:
+            if size > REVIEW_MAX_FILE_SIZE:
                 raise ctx.TaskDataError(
                     f"review scope 文件过大（{physical} 达到 {size // (1024 * 1024)}MB，上限 50MB）；"
                     "请将其放入 .gitignore 或划入排除目录"
@@ -294,7 +276,7 @@ def review_scope_fingerprint(
         if after_entries is not None:
             after = _filter_review_entries(after_entries, task_name)
         else:
-            after = _review_tree(root, ref, task_name) if ref else _review_worktree(root, task_name)
+            after = _review_tree(root, ref, task_name) if ref else review_worktree(root, task_name)
         def _scope_blob_reader(path: str, _oid: str) -> str:
             if ref:
                 return git_text_at_ref(ref, path, root=root, repo=repo)
