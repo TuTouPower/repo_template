@@ -36,7 +36,7 @@ from .recovery import (
     cmd_recovery_resume,
     cmd_recovery_unwind,
 )
-from .review_status import cmd_review_status
+from repo_services.review_service import cmd_review_status
 from .specs import cmd_specs_list
 
 

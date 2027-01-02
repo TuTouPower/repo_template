@@ -7,11 +7,11 @@ import pytest
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task import review_status as crs
+from repo_services import review_service as crs
 from repo_task.context import RepoContext
-from repo_task.review import (
+from repo_domain.errors import ReviewDataError
+from repo_persistence.review_document import (
     AC_ROW_RE,
-    ReviewDataError,
     disposition_stats,
     disposed_findings,
     extract_verdicts,
@@ -106,8 +106,8 @@ def test_reviewed_scope_hint_ignores_fenced_only_mention(tmp_path):
     assert reviewed_scope_hint(p) is False
 
 
-def test_reviewed_scope_tolerates_list_continuation_indent(tmp_path):
-    """Issue #105：md_kx 把列表项续行缩进 4 空格后，reviewed_scope 仍可解析。
+def test_reviewed_scope_rejects_noncanonical_list_continuation_indent(tmp_path):
+    """规范要求 reviewed_scope 顶格独立成段；缩进续行不得静默放行。
 
     `- reviewed_at：…` 下一行的指纹是列表续行（非缩进代码块），格式化器按
     indent_width=4 缩进后不得被当代码块丢弃。
@@ -119,7 +119,7 @@ def test_reviewed_scope_tolerates_list_continuation_indent(tmp_path):
         "verdict: PASS\n",
         encoding="utf-8",
     )
-    assert reviewed_scope(p) == "0123456789abcdef"
+    assert reviewed_scope(p) is None
     assert reviewed_scope_hint(p) is True
 
 
@@ -500,10 +500,10 @@ def test_main_reports_missing_disposition(tmp_path, monkeypatch, capsys):
     )
     (task_dir / "task.md").write_text(SPEC_TICKED, encoding="utf-8")
     (task_dir / "review_general.md").write_text(
-        "verdict: PASS\n\n## 结论\n\n" + ac_review_section(SPEC_TICKED)
-        + "| finding_id | severity | 说明 |\n|---|---|---|\n"
-        "| t0001_gen_f0001 | minor | a |\n"
-        "| t0001_gen_f0002 | minor | b |\n",
+        "verdict: PASS\n\n## Findings\n\n"
+        "### t0001_gen_f0001 - a\n\n- 严重度：minor\n\n"
+        "### t0001_gen_f0002 - b\n\n- 严重度：minor\n\n"
+        "## 结论\n\n" + ac_review_section(SPEC_TICKED),
         encoding="utf-8",
     )
     monkeypatch.setattr(
@@ -589,8 +589,8 @@ def test_main_keeps_fail_when_disposition_missing(tmp_path, monkeypatch, capsys)
         encoding="utf-8",
     )
     (task_dir / "review_general.md").write_text(
-        "verdict: FAIL\n\n| finding_id | severity | 说明 |\n|---|---|---|\n"
-        "| t0001_gen_f0001 | critical | x |\n",
+        "verdict: FAIL\n\n## Findings\n\n"
+        "### t0001_gen_f0001 - x\n\n- 严重度：critical\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(
@@ -609,10 +609,9 @@ def test_reported_findings_ignores_foreign_task(tmp_path):
     """报告引用其它 task finding（t0099_...）→ 不进入本 task 的 missing 集合。"""
     p = tmp_path / "review_general.md"
     p.write_text(
-        "verdict: PASS\n\n"
-        "| finding_id | 说明 |\n|---|---|\n"
-        "| t0001_gen_f0001 | 本 task |\n"
-        "| t0099_code_f0001 | 历史引用 |\n",
+        "verdict: PASS\n\n## Findings\n\n"
+        "### t0001_gen_f0001 - 本 task\n\n- 严重度：minor\n\n"
+        "### t0099_code_f0001 - 历史引用\n\n- 严重度：minor\n",
         encoding="utf-8",
     )
     assert reported_findings("t0001", p) == {"t0001_gen_f0001"}
@@ -636,7 +635,7 @@ def test_reported_findings_accepts_heading_format(tmp_path):
         encoding="utf-8",
     )
     assert reported_findings("t0001", p) == {
-        "t0001_gen_f0001", "t0001_gen_f0002", "t0001_gen_f0005", "t0001_gen_f0007",
+        "t0001_gen_f0001", "t0001_gen_f0005",
     }
 
 
@@ -725,8 +724,8 @@ def test_main_accepts_finding_redisposed_in_later_round(tmp_path, monkeypatch, c
     report = task_dir / "review_general.md"
     report.write_text(
         report.read_text()
-        + "\n| finding_id | severity | 说明 |\n|---|---|---|\n"
-        "| t0001_gen_f0001 | important | a |\n",
+        + "\n## Findings\n\n"
+        "### t0001_gen_f0001 - a\n\n- 严重度：important\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(
@@ -773,8 +772,8 @@ def test_main_pass_missing_scope_fails(tmp_path, monkeypatch, capsys):
     assert "review_scope=missing" in out
 
 
-def test_main_scope_tolerates_backtick_wrapped(tmp_path, monkeypatch, capsys):
-    """指纹行被反引号整行包裹（历史误抄）→ 宽容解析自愈为 ok，不再误报。"""
+def test_main_scope_rejects_backtick_wrapped(tmp_path, monkeypatch, capsys):
+    """规范禁止反引号包裹 reviewed_scope；非规范格式判 format_error。"""
     task_dir = _scope_task_dir(
         tmp_path, monkeypatch, f"`reviewed_scope: {SCOPE}`\n"
     )
@@ -786,15 +785,15 @@ def test_main_scope_tolerates_backtick_wrapped(tmp_path, monkeypatch, capsys):
     )
     crs.main()
     out = capsys.readouterr().out
-    assert "overall=PASS" in out
-    assert "review_scope=ok" in out
+    assert "overall=INCOMPLETE" in out
+    assert "review_scope=format_error" in out
 
 
 @pytest.mark.parametrize("prefix", ["**", "- "])
-def test_main_scope_tolerates_bold_and_list_prefix(
+def test_main_scope_rejects_bold_and_list_prefix(
     prefix, tmp_path, monkeypatch, capsys
 ):
-    """加粗或列表前缀修饰 → 宽容解析自愈。"""
+    """规范禁止加粗或列表前缀修饰 reviewed_scope；非规范格式判 format_error。"""
     task_dir = _scope_task_dir(
         tmp_path, monkeypatch, f"{prefix}reviewed_scope: {SCOPE}\n"
     )
@@ -806,7 +805,8 @@ def test_main_scope_tolerates_bold_and_list_prefix(
     )
     crs.main()
     out = capsys.readouterr().out
-    assert "review_scope=ok" in out
+    assert "overall=INCOMPLETE" in out
+    assert "review_scope=format_error" in out
 
 
 def test_main_scope_reports_format_error(tmp_path, monkeypatch, capsys):
@@ -849,7 +849,10 @@ def test_incomplete_has_explicit_recovery_action(tmp_path, monkeypatch, capsys, 
     if defect == 'missing_report':
         report.unlink()
     elif defect == 'missing_disposition':
-        report.write_text(report.read_text() + '\n|t0001_gen_f0001|important|bug|\n')
+        report.write_text(
+            report.read_text()
+            + '\n## Findings\n\n### t0001_gen_f0001 - bug\n\n- 严重度：important\n'
+        )
     monkeypatch.setattr(crs, 'current_scope_fingerprint', lambda *args, **kwargs: '0' * 16 if defect == 'stale' else SCOPE)
     monkeypatch.setattr(sys, 'argv', ['task.py', '--task-dir', str(task_dir)])
     crs.main()

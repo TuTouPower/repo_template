@@ -28,6 +28,7 @@ CONTRACT_MODULES = frozenset({
     "test_task_archive_dir.py",
     "test_plan.py",
     "test_review_status.py",
+    "test_review_severity.py",
     "test_repo_cleanup.py",
     "test_specs.py",
     "test_contract_suite.py",

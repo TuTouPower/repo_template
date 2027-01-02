@@ -10,7 +10,7 @@ from git_repo_support import build_full_product_tree_repo, git_run
 from render_review_prompts import extract_section
 from repo_task import context as ctx
 from repo_task.documents import _visible_markdown_lines
-from repo_task.review import visible_markdown_lines as review_visible_lines
+from repo_persistence.review_document import visible_markdown_lines as review_visible_lines
 
 
 @pytest.fixture

@@ -86,7 +86,7 @@ reviewed_scope: {review_scope_fingerprint}
 
 ### {tid}_test_f0001 - 标题
 
-- 严重度：critical / important / minor
+- 严重度：critical|important|minor（三选一）
 - 锚点：违反的 AC 编号，或「行为缺陷」+ 一句话失败场景
 - 位置：`path:line` 或测试名
 - 问题：可复现或可验证的问题

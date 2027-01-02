@@ -11,7 +11,8 @@ import pytest
 from git_repo_support import get_controlled_git_env, git_run
 from git_repo_support import entity_schema_text
 from git_repo_support import state_file
-from repo_task import commit_txn, review_status as crs, statusline
+from repo_task import commit_txn, statusline
+from repo_services import review_service as crs
 from repo_task.context import RepoContext, TaskDataError
 from repo_task.monitoring import git_tree_entries, git_worktree_entries, review_scope_fingerprint, validate_task_core_asset_changes
 from review_support import ac_review_section

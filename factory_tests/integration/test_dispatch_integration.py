@@ -606,7 +606,7 @@ def test_porcelain_entries_fails_closed_on_git_error(git_repo, monkeypatch):
 
 def test_review_scope_fingerprint_includes_untracked(git_repo):
     """RT-002：未跟踪文件（未 git add -N）加入后 scope 指纹必须变，防静默绕过 review 门禁。"""
-    from repo_task import review_status as crs
+    from repo_services import review_service as crs
     from repo_task.context import RepoContext
 
     repo = RepoContext.for_root(git_repo)

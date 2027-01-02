@@ -1,68 +1,38 @@
-"""review 状态门禁：读 review 报告与处置表，输出 verdict、证据完整性与回归轮次。
-
-由 `task.py review-status --task-dir <task_dir>` 调用，与 `finish` / `integrate`
-共用同一 `repo_task.review` 评估器与持久化 limits。
-
-按 front matter 的 review_level 自动选报告文件：
-  full   → review_code.md + review_test.md（两轴）
-  single → review_general.md（一路）
-
-输出（stdout，一行键值）：
-  review_level=full|single
-  code_verdict=PASS|FAIL|MISSING       # full 才有
-  test_verdict=PASS|FAIL|MISSING       # full 才有
-  general_verdict=PASS|FAIL|MISSING    # single 才有
-  overall=PASS|FAIL|INCOMPLETE
-  round=N               # 回归轮次：上轮 FAIL、修完重审才计；首轮不计
-  max_review_round=N      # 来自 progress.md review_limit
-  max_verify_round=N      # 来自 progress.md verify_limit
-  next_action=finalize|fix_or_block|collect_reports|rerender_review|complete_ac_review|complete_disposition
-  review_scope=ok|stale|missing|format_error  # 指纹比对状态
-  ac_review=ok|void|incomplete|no_spec        # 每份报告最后一轮「AC 复验方式」小节门禁状态
-  ac_review_detail=...                        # void / incomplete 的具体原因（逐份报告）
-
-AC 复验门禁：每份应有报告最后一轮须逐条列出 task.md 全部 AC（格式见 share_prompt.md）。
-  - 全部 TICK-VALID、行集合与 task.md 的 AC 编号一致、task.md 全部已打勾 → 不影响 verdict
-  - 任一行 TICK-VOID → overall=FAIL（即使 verdict 写 PASS）
-  - 缺小节 / 缺行 / 多出未知 AC / 重复 / 格式无法解析 / task.md 有未打勾 AC 标了 TICK-VALID
-    → PASS 降为 INCOMPLETE，next_action=complete_ac_review
-  - no_spec：目录里没有 task.md，无法比对 AC 集合，只拦 TICK-VOID、缺小节与格式错误
-"""
+"""Review status service: parse task evidence and evaluate review gates."""
 
 import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from _runtime import require_python, run
-
-require_python()
-
+from repo_domain.errors import ReviewDataError
+from repo_domain.review import (
+    VALID_REVIEW_LEVELS,
+    evaluate_review as evaluate_review_domain,
+    review_limits,
+)
+from repo_persistence.review_document import (
+    parse_dispositions,
+    parse_front_matter,
+    parse_review_report,
+    read,
+)
 
 from repo_task import context as ctx
 from repo_task.context import PROGRESS_FILE, RepoContext, TaskDataError
+from repo_task.documents import extract_ac_statuses
 from repo_task.monitoring import review_scope_fingerprint as monitoring_scope_fingerprint
-from repo_task.review import (
-    ReviewDataError,
-    VALID_REVIEW_LEVELS,
-    evaluate_review,
-    parse_front_matter,
-    review_limits,
-)
+
 
 def current_scope_fingerprint(
     task_dir: Path, diff_anchor: str, *, repo: ctx.RepoContext,
 ) -> str | None:
-    """当前被审 diff 指纹；缺 diff_anchor 或目录越界返回 None，git 失败 fail-closed 抛错。"""
     if not diff_anchor:
         return None
     try:
         rel = task_dir.resolve().relative_to(repo.root.resolve())
     except ValueError:
         return None
-    return monitoring_scope_fingerprint(
-        diff_anchor, rel.as_posix(), repo_root=repo.root
-    )
+    return monitoring_scope_fingerprint(diff_anchor, rel.as_posix(), repo_root=repo.root)
 
 
 def resolve_task_dir(value: str, *, repo: ctx.RepoContext) -> Path:
@@ -82,8 +52,33 @@ def resolve_task_dir(value: str, *, repo: ctx.RepoContext) -> Path:
     return candidate
 
 
+def evaluate_review(
+    task_dir: Path, fm: dict, current_scope: str | None, spec_text: str | None = None
+) -> dict:
+    tid = fm.get("tid", "")
+    level = fm.get("review_level") or "full"
+    if level not in VALID_REVIEW_LEVELS:
+        raise ReviewDataError(f"review_level 非法：{level!r}")
+    names = ("general",) if level == "single" else ("code", "test")
+    reports = {}
+    for axis in names:
+        path = task_dir / f"review_{axis}.md"
+        reports[axis] = parse_review_report(path, tid, axis) if path.is_file() else None
+    if spec_text is None and (task_dir / "task.md").is_file():
+        spec_text = read(task_dir / "task.md")
+    expected = None if spec_text is None else dict(extract_ac_statuses(spec_text))
+    dispositions = parse_dispositions(task_dir / PROGRESS_FILE)
+    return evaluate_review_domain(
+        tid=tid,
+        level=level,
+        current_scope=current_scope,
+        expected_ac=expected,
+        reports=reports,
+        dispositions=dispositions,
+    )
+
+
 def run_review_status(task_dir: str, *, repo: ctx.RepoContext) -> tuple[dict, dict[str, int]]:
-    """评估指定 task 目录，返回 (评估结果, 持久化 limits)。"""
     resolved = resolve_task_dir(task_dir, repo=repo)
     fm = parse_front_matter(resolved / PROGRESS_FILE)
     if fm.get("review_level", "full") not in VALID_REVIEW_LEVELS:
@@ -144,4 +139,7 @@ def main(argv: list[str] | None = None, *, repo: ctx.RepoContext | None = None) 
 
 
 if __name__ == "__main__":
+    from _runtime import require_python, run
+
+    require_python()
     run(main)

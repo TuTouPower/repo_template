@@ -12,7 +12,7 @@ from repo_task.attempts import current_attempt_record
 from repo_task.documents import parse_front_matter
 from repo_task.ledger import ledger_read
 from repo_task.monitoring import review_scope_fingerprint
-from repo_task.review import evaluate_review
+from repo_services.review_service import evaluate_review
 from task_flow_support import _run, finish_cli, git_in, prepare_finish, run_task_cli
 
 
@@ -43,7 +43,7 @@ def _fill_draft_background(task_md: Path, replacements: dict[str, str]) -> None:
 
 def _inject_structured_finding(review_code_md: Path, finding_id: str, title: str) -> None:
     text = review_code_md.read_text(encoding="utf-8")
-    finding_block = f"### Findings\n\n### {finding_id} - {title}\n\n- minor：需后续跟进。\n\n"
+    finding_block = f"### Findings\n\n### {finding_id} - {title}\n\n- 严重度：minor\n\n"
     assert "### AC 复验方式" in text
     review_code_md.write_text(
         text.replace("### AC 复验方式", finding_block + "### AC 复验方式", 1),

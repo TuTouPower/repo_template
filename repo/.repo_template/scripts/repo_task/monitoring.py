@@ -1383,7 +1383,9 @@ def verify_integrate_ready(
         except ctx.TaskDataError as error:
             return "contract", "finish_tree_mismatch", str(error)
     if status == "done":
-        from .review import ReviewDataError, evaluate_review, legacy_follow_up_refs
+        from repo_domain.errors import ReviewDataError
+        from repo_persistence.review_document import legacy_follow_up_refs
+        from repo_services.review_service import evaluate_review
         from .store import scan_tasks, scan_tasks_at_ref
         try:
             with tempfile.TemporaryDirectory(prefix="repo-task-review-") as tmp:

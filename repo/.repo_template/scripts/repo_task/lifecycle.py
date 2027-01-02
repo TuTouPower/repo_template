@@ -406,7 +406,7 @@ def cmd_edit(args):
         return ",".join(slugs)
 
     def _apply_budget_limits(fm: dict, body: str, *, reason: str) -> tuple[str, list[str]]:
-        from .review import review_limits
+        from repo_domain.review import review_limits
         limits = review_limits(fm)
         limit_changes: list[str] = []
         for field, arg_name in (("review_limit", "review_limit"), ("verify_limit", "verify_limit")):
@@ -1249,7 +1249,9 @@ def _finish_prechecks(args) -> dict:
         review_scope_fingerprint,
         validate_legacy_disposition_refs,
     )
-    from .review import ReviewDataError, evaluate_review, legacy_follow_up_refs
+    from repo_domain.errors import ReviewDataError
+    from repo_persistence.review_document import legacy_follow_up_refs
+    from repo_services.review_service import evaluate_review
     from .store import scan_tasks, scan_tasks_at_ref
     from .validation import ValidationError, load_policy
 

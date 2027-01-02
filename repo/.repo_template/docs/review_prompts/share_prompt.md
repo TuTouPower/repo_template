@@ -58,7 +58,7 @@ reviewed_scope: {review_scope_fingerprint}
 ### 零发现合法与 finding 边界
 
 - clean review（0 finding）是有效输出；**禁止凑数**。
-- 范围内问题进 finding 表；范围外问题仅在结论段提示，**不进** finding 表。
+- 范围内问题进 `## Findings` 小节的 finding 标题结构；范围外问题仅在结论段提示，**不进** Findings。finding 必须使用 `### {tid}_{code|test|gen}_fNNNN - 标题` 标题，并紧跟唯一一行 `- 严重度：critical|important|minor`（三选一，不得保留多个选项）。
 
 ### 穷尽与零漏报
 
