@@ -16,7 +16,7 @@
 |路径|内容与状态语义|
 |---|---|
 |[`README.md`](README.md) / [`decision_log.md`](decision_log.md)|目录入口与跨文档裁决总账（现行裁决状态唯一权威表，附历史核验快照）|
-|[`architecture_reset_plan_20270102.md`](architecture_reset_plan_20270102.md)|未来状态计划（`In Progress`）；从 `812ffe6` 基线重置领域模型、模块边界、质量门禁与分阶段迁移|
+|[`architecture_reset_plan_20270102.md`](architecture_reset_plan_20270102.md)|未来状态计划（`Verified`）；从 `812ffe6` 基线重置领域模型、模块边界、质量门禁与分阶段迁移|
 |`archive/`|已废弃计划归档（过时证据）：[2027-01-02 首版重构计划](archive/refactor_plan_20270102.md)（`Abandoned`，由新架构重置计划取代）|
 |`audits/`|历史迁移前只读审计与隔离演练快照（过时证据）：[消费仓迁移就绪审计](audits/consumer_readiness_20261110.md)、[agent_rank 隔离迁移演练](audits/pilot_agent_rank_20261110.md)|
 |`reflections/`|历史实战复盘、会话反思与外部方案借鉴分析（过时证据，`workflow_reflection_1.md`–`workflow_reflection_6.md`、`reflection_*`、`analysis_*`）|
