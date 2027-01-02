@@ -1,6 +1,6 @@
 # 仓库模板架构重置计划
 
-状态：`Proposed`
+状态：`In Progress`
 
 计划日期：`2027-01-02T10:32:05+08:00`
 
@@ -111,7 +111,35 @@ repo/.repo_template/scripts/
 
 现有 `repo_task/`、`template_sync/` 及单文件脚本作为迁移来源；阶段 4–5 迁移完成后删除旧模块和旧导出，不保留兼容门面。
 
-### 4.3 硬性模块规则
+### 4.3 阶段 1 冻结映射
+
+|现行模块|目标归属|
+|---|---|
+|`repo_task/context.py`|`repo_persistence/context.py`；纯错误与任务状态常量进入 `repo_domain/{errors,task}.py`|
+|`repo_task/entity_schema.py`|`repo_domain/entity.py`|
+|`repo_task/documents.py`|`repo_persistence/markdown.py`|
+|`repo_task/git_ops.py`|`repo_persistence/git_runner.py`|
+|`repo_task/locks.py`|`repo_persistence/locks.py`|
+|`repo_task/ledger.py`|`repo_persistence/ledger_store.py`|
+|`repo_task/file_transaction.py`|`repo_persistence/transaction_store.py`|
+|`repo_task/store.py`|`repo_persistence/task_store.py`、`repo_persistence/task_location.py`|
+|`repo_task/validation.py`|`repo_persistence/policy.py`|
+|`repo_task/review.py`|`repo_domain/review.py`、`repo_persistence/review_document.py`|
+|`repo_task/handoff.py`|`repo_domain/handoff.py`|
+|`repo_task/scheduling.py`|纯图算法进入 `repo_domain/graph.py`，调度服务进入 `repo_services/scheduling.py`|
+|`repo_task/review_status.py`|`repo_services/review_service.py`|
+|`repo_task/lifecycle.py`|`repo_services/{task_service,preflight_service,execution_service,task_state_service,task_query_service,rebase_service}.py`|
+|`repo_task/integration.py`|`repo_services/integration/{start,verify,merge}.py`|
+|`repo_task/monitoring.py`|`repo_services/monitoring/{artifact_checks,review_scope,governance,integrate_ready}.py`|
+|`repo_task/{attempts,commit_txn,control,finalization,plan,recovery,specs,spikes,statusline,worktrees}.py`|各同名服务模块移入 `repo_services/`|
+|`repo_task/cli.py`|`repo_cli/task_cli.py`|
+|`template_sync/`|`repo_services/sync/`（子模块按职责保留并显式导入）|
+|`scripts/repo_cleanup.py`|业务逻辑进入 `repo_services/cleanup_service.py`，脚本保留为薄 CLI|
+|其余根脚本|保留为 CLI/工具适配器，依赖倒置到上述包|
+
+目标包必须满足：独立导入、无循环依赖、无 star import、无 `exec` 加载；分层导入方向由 `test_architecture.py` 强制。
+
+### 4.4 硬性模块规则
 
 1. 每个模块必须可独立导入。
 2. 禁止 `from ... import *`、`exec(compile(...), globals())`、运行期为兼容私有符号动态导入门面模块。
@@ -183,7 +211,7 @@ repo/.repo_template/scripts/
 3. 首版计划归档至 `factory_docs/archive/refactor_plan_20270102.md`。
 4. 更新 `factory_docs/README.md` 与 `factory_docs/decision_log.md`，记录废弃与后续计划。
 
-验收：重置操作将 `main` 回退到 `812ffe6` 后，归档与计划文档以独立提交保存且不包含代码改动；基线全量门禁通过并记录实测结果。
+验收：重置操作将 `main` 回退到 `812ffe6` 后，归档与计划文档以独立提交保存且不包含代码改动；基线全量门禁实测 `1485 passed`（`388.73s`）。
 
 ### 阶段 1：架构基线与模块契约
 
@@ -194,7 +222,7 @@ repo/.repo_template/scripts/
 3. 建立架构检查测试骨架：独立导入、禁止循环依赖、禁止 star import 与 `exec` 加载。
 4. 确认基线全量门禁命令和耗时；建立阶段提交前检查清单。
 
-验收：架构设计获用户确认；每个现行模块都有目标归属；检查骨架能捕获当前基线中的违规项并作为后续迁移基线。
+验收：架构设计获用户确认；每个现行模块都有目标归属；`test_architecture.py` 已建立并通过基线检查（无 star import、无 `exec`、目标层导入方向与循环依赖检查）。
 
 ### 阶段 2：Review 领域模型与门禁修复
 

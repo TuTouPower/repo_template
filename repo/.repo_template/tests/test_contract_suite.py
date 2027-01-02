@@ -21,6 +21,7 @@ from git_env_support import get_controlled_git_env
 pytestmark = pytest.mark.contract
 
 CONTRACT_MODULES = frozenset({
+    "test_architecture.py",
     "test_task_save.py",
     "test_task_unverified.py",
     "test_task_document_validation.py",
