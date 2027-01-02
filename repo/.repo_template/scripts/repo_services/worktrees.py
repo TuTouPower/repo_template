@@ -9,7 +9,7 @@ from typing import Iterable
 import repo_persistence.context as ctx
 
 from repo_persistence.markdown import atomic_write_text
-from repo_persistence.git_runner import _get_head, _git, current_branch, default_branch, resolve_local_branch, worktree_paths
+from repo_persistence.git_runner import _get_head, run_git, current_branch, default_branch, resolve_local_branch, worktree_paths
 from repo_persistence.locks import git_common_dir
 from repo_persistence.task_location import load_task_at_ref
 from repo_persistence.task_store import discover_effective_sources
@@ -22,7 +22,7 @@ EXCLUDE_BLOCK_END = "# repo_template:worktreeinclude end"
 
 
 def _ignored_others(*exclude_args: str, repo: ctx.RepoContext) -> list[str]:
-    r = _git(["ls-files", "-z", "--others", "--ignored", "--directory", *exclude_args], repo=repo)
+    r = run_git(["ls-files", "-z", "--others", "--ignored", "--directory", *exclude_args], repo=repo)
     if r.returncode != 0:
         raise ctx.TaskDataError(f"git ls-files 失败：{r.stderr.strip()}")
     return [entry for entry in r.stdout.split("\0") if entry]
@@ -50,8 +50,8 @@ def _include_sources(repo: ctx.RepoContext) -> list[Path]:
     return sources
 
 
-def _untracked_in(worktree: Path, paths: list[str]) -> list[str]:
-    r = _git(["ls-files", "-z", "--others", "--exclude-standard", "--", *paths], root=worktree)
+def untracked_in(worktree: Path, paths: list[str]) -> list[str]:
+    r = run_git(["ls-files", "-z", "--others", "--exclude-standard", "--", *paths], root=worktree)
     if r.returncode != 0:
         raise ctx.TaskDataError(f"git ls-files 失败：{r.stderr.strip()}")
     return [entry.rstrip("/") for entry in r.stdout.split("\0") if entry]
@@ -65,9 +65,9 @@ def _ensure_links_ignored(
     这些路径在主仓本已被忽略，规则对主仓与其它 worktree 语义不变。"""
     if not linked:
         return
-    # 不再因缺少 .git 而静默跳过边界保护：后续 _untracked_in/git_common_dir 会
+    # 不再因缺少 .git 而静默跳过边界保护：后续 untracked_in/git_common_dir 会
     # 对误配置显式报错（fail-closed），单测需用真实/注入的 git 上下文。
-    missing = _untracked_in(worktree, linked)
+    missing = untracked_in(worktree, linked)
     if not missing:
         return
     exclude = git_common_dir(repo.primary_root) / "info" / "exclude"
@@ -86,7 +86,7 @@ def _ensure_links_ignored(
         exclude,
         "\n".join([*before, EXCLUDE_BLOCK_START, *block, EXCLUDE_BLOCK_END, *after]) + "\n",
     )
-    still = _untracked_in(worktree, linked)
+    still = untracked_in(worktree, linked)
     if still:
         raise ctx.TaskDataError(f"软链在 worktree 中未被忽略：{', '.join(still)}")
 
@@ -122,7 +122,7 @@ def find_unignored_env_symlinks(root: Path, paths: Iterable[str]) -> dict[str, s
     symlinks = [_normalize_rel(p) for p in paths if (root / p).is_symlink()]
     if not symlinks:
         return {}
-    r = _git(["rev-parse", "--git-dir"], root=root)
+    r = run_git(["rev-parse", "--git-dir"], root=root)
     if r.returncode != 0:
         return {}
     git_dir_raw = r.stdout.strip()
@@ -155,7 +155,7 @@ def find_unignored_env_symlinks(root: Path, paths: Iterable[str]) -> dict[str, s
             "--git-dir", str(git_dir), "--work-tree", str(td_path),
             "check-ignore", "-v", "--no-index", "--", *check_paths,
         ]
-        check = _git(cmd, root=td_path)
+        check = run_git(cmd, root=td_path)
         results = {}
         if check.returncode == 0:
             for line in check.stdout.strip().splitlines():
@@ -207,7 +207,7 @@ def link_local_files(worktree: Path, *, repo: ctx.RepoContext) -> list[str]:
     if env_sources and ((repo.root / ".git").exists() or (repo.primary_root / ".git").exists()):
         # fail-closed：git 查询失败时无法确定忽略状态，让 TaskDataError 带诊断
         # 传播（由 start 流程回滚），不再静默按「无需补忽略规则」继续链接。
-        untracked_in_main = set(_untracked_in(repo.root, env_sources))
+        untracked_in_main = set(untracked_in(repo.root, env_sources))
         ignored_env = {p for p in env_sources if p not in untracked_in_main}
 
     to_ensure = []
@@ -368,9 +368,9 @@ def create_worktree(
     # 不存在的 target 而漏判，随后 git worktree add 因路径已存在失败。
     if os.path.lexists(raw) or str(path) in worktree_paths(repo=repo):
         raise ctx.TaskDataError(f"{rel} 已存在；请先清理后再 start")
-    if _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode == 0:
+    if run_git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode == 0:
         raise ctx.TaskDataError(f"分支 {branch!r} 已存在；请先处理后再 start")
-    r = _git(["worktree", "add", "-b", branch, str(path), base_sha], repo=repo)
+    r = run_git(["worktree", "add", "-b", branch, str(path), base_sha], repo=repo)
     if r.returncode != 0:
         raise ctx.TaskDataError(f"git worktree add 失败：{r.stderr.strip()}")
     return rel
@@ -395,7 +395,7 @@ def rollback_start(
     if registered_branch == branch:
         if os.path.lexists(raw):
             unlink_managed_links(worktree, repo=repo)
-        r = _git(["worktree", "remove", "--force", str(worktree)], repo=repo)
+        r = run_git(["worktree", "remove", "--force", str(worktree)], repo=repo)
         if r.returncode != 0:
             failures.append(
                 f"强制移除 worktree {worktree_rel} 失败：{r.stderr.strip()}"
@@ -407,18 +407,18 @@ def rollback_start(
         )
     elif os.path.lexists(raw):
         failures.append(f"路径 {worktree_rel} 存在但未登记本次分支，未自动删除未知内容")
-    _git(["worktree", "prune"], repo=repo)
+    run_git(["worktree", "prune"], repo=repo)
 
     branch_ref = f"refs/heads/{branch}"
-    if _git(["rev-parse", "--verify", "--quiet", branch_ref], repo=repo).returncode == 0:
-        r = _git(["rev-parse", branch_ref], repo=repo)
+    if run_git(["rev-parse", "--verify", "--quiet", branch_ref], repo=repo).returncode == 0:
+        r = run_git(["rev-parse", branch_ref], repo=repo)
         branch_head = r.stdout.strip() if r.returncode == 0 else ""
         if branch_head != base_sha:
             failures.append(
                 f"分支 {branch!r} 已从 base 前进到 {branch_head or 'unknown'}，未自动删除"
             )
         else:
-            r = _git(["branch", "-D", branch], repo=repo)
+            r = run_git(["branch", "-D", branch], repo=repo)
             if r.returncode != 0:
                 failures.append(f"删除分支 {branch!r} 失败：{r.stderr.strip()}")
 
@@ -430,7 +430,7 @@ def _prune_unregistered(
     path: Path, rel: str, *, repo: ctx.RepoContext,
 ) -> tuple[bool, str]:
     """未登记 worktree：prune 后必须确认路径确实消失，否则报告孤儿目录。"""
-    prune = _git(["worktree", "prune"], repo=repo)
+    prune = run_git(["worktree", "prune"], repo=repo)
     if prune.returncode != 0:
         return (
             False,
@@ -464,10 +464,10 @@ def discard_worktree(
     if Path.cwd().resolve().is_relative_to(path):
         return False, f"当前目录在 {rel} 内，无法移除；请 cd 回主仓"
     unlink_managed_links(path, repo=repo)
-    r = _git(["worktree", "remove", "--force", str(path)], repo=repo)
+    r = run_git(["worktree", "remove", "--force", str(path)], repo=repo)
     if r.returncode != 0:
         return False, f"git worktree remove --force 失败（{r.stderr.strip()}）"
-    prune = _git(["worktree", "prune"], repo=repo)
+    prune = run_git(["worktree", "prune"], repo=repo)
     if prune.returncode != 0:
         return (
             False,
@@ -510,10 +510,10 @@ def remove_worktree(
     if Path.cwd().resolve().is_relative_to(path):
         return False, f"当前目录在 {rel} 内，无法移除；请 cd 出去后执行 git worktree remove {rel}"
     unlink_managed_links(path, repo=repo)
-    r = _git(["worktree", "remove", str(path)], repo=repo)
+    r = run_git(["worktree", "remove", str(path)], repo=repo)
     if r.returncode != 0:
         return False, f"git worktree remove 失败（{r.stderr.strip()}）；请手动处理 {rel}"
-    prune = _git(["worktree", "prune"], repo=repo)
+    prune = run_git(["worktree", "prune"], repo=repo)
     if prune.returncode != 0:
         return (
             False,

@@ -8,7 +8,7 @@ from repo_persistence.policy import ValidationError, load_policy
 
 from . import context as ctx
 from .common import _git
-from .gates import _run_tests
+from .gates import run_contract_tests
 
 
 def _within_roots(path: str, roots) -> bool:
@@ -65,7 +65,7 @@ def cmd_transaction(args):
                         raise ctx.SyncError(scope_error)
                 load_policy(sync.consumer)
                 if not data.get("gates_verified"):
-                    if not _run_tests(sync.consumer):
+                    if not run_contract_tests(sync.consumer):
                         raise ctx.SyncError("accept 前 contract 复验失败，事务保持 applied")
                 transaction.accept(verified=True)
                 print("同步事务已接受；备份保留到下次同步")

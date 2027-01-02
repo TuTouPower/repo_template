@@ -224,7 +224,7 @@ def _member_paths_changed_between(
     return [p for p in diff.stdout.split("\0") if p]
 
 
-def _validate_member_core_from_tips(
+def validate_member_core_from_tips(
     after_entries: dict[str, tuple[str, str]],
     names: list[str],
     tips: dict[str, str],
@@ -342,7 +342,7 @@ def _validate_claimed_merge_commit(
         _validate_main_touched_from_tip(
             main_touched - conflict_paths, resolved_names, tips, merge_entries, repo=repo
         )
-        _validate_member_core_from_tips(merge_entries, resolved_names, tips, repo=repo)
+        validate_member_core_from_tips(merge_entries, resolved_names, tips, repo=repo)
     _validate_entry_snapshot(merge_sha, repo=repo, tree_entries=merge_entries)
     LOGGER.debug(
         "claimed merge validated: merge=%s first=%s second=%s conflicts=%d",
@@ -603,7 +603,7 @@ def _main_touched_member_paths(
     return _member_paths_changed_between(merge_base_sha, main_ref, names, repo=repo)
 
 
-def _expected_auto_merge(
+def expected_auto_merge(
     expected_head: str, *, repo: ctx.RepoContext,
 ) -> tuple[str, set[str]]:
     """Recompute Git's merge result without touching the current index.
@@ -628,15 +628,15 @@ def _validate_core_assets(
     第二层：成员核心资产必须等于该成员已验证实现 tip 中的相应条目，缺失也视为条目差异。
 
     注意：第一层要求 owner 集合完整。链恢复时部分成员分支已清理，owner 不完整，
-    认领路径不得用第一层误报合法合并（改用 _validate_member_core_from_tips 只做第二层）。
+    认领路径不得用第一层误报合法合并（改用 validate_member_core_from_tips 只做第二层）。
     """
     validate_task_core_asset_changes(
         head_entries, after_entries, set(names), blob_reader=blob_reader
     )
     if tip_trees is not None:
-        _validate_member_core_from_tips(after_entries, names, tips, repo=repo, tip_trees=tip_trees)
+        validate_member_core_from_tips(after_entries, names, tips, repo=repo, tip_trees=tip_trees)
     else:
-        _validate_member_core_from_tips(after_entries, names, tips, repo=repo)
+        validate_member_core_from_tips(after_entries, names, tips, repo=repo)
 
 
 def _validate_merge_staged_scope(
@@ -673,7 +673,7 @@ def _validate_merge_staged_scope(
             + "；移出暂存区后再继续"
         )
 
-    auto_tree, conflict_paths = _expected_auto_merge(expected_head, repo=repo)
+    auto_tree, conflict_paths = expected_auto_merge(expected_head, repo=repo)
     current_tree = _git(["write-tree"], repo=repo)
     if current_tree.returncode != 0 or not current_tree.stdout.strip():
         raise ctx.TaskDataError("无法读取当前 staged tree，不能校验 merge 内容")

@@ -40,7 +40,7 @@ from repo_persistence.markdown import (
     parse_front_matter as _parse_front_matter,
     validate_draft_task_documents,
 )
-from repo_persistence.git_runner import _git
+from repo_persistence.git_runner import run_git
 from repo_services.monitoring.artifact_checks import REVIEW_PROCESS_FILES, REVIEW_PROMPT_OUTPUT_FILES
 from repo_services.monitoring.review_scope import review_scope_fingerprint as monitoring_scope_fingerprint
 from repo_persistence.task_location import load_review_templates, resolve_baseline_spec_text, resolve_task_location
@@ -141,7 +141,7 @@ def sync_prompt_outputs(out_dir: Path, prompts: dict[str, str]) -> None:
 def validate_diff_anchor(diff_anchor: str, *, repo: RepoContext) -> str:
     """校验 revision 并返回完整 commit SHA（git 调用绑定注入的权威 repo）。"""
     try:
-        result = _git(
+        result = run_git(
             ["rev-parse", "--verify", "--end-of-options", f"{diff_anchor}^{{commit}}"],
             repo=repo, timeout=15,
         )
@@ -265,11 +265,11 @@ def validate_review_freeze_gate(
         sys.exit(f"派审冻结门禁失败（Markdown 格式校验）：{error}")
 
     # 3. 扫描未跟踪文件 & 4. 校验新增旁支 draft 合规性（同时覆盖未跟踪与已 git add -N / 暂存的新增旁支目录）
-    others_res = _git(["ls-files", "--others", "--exclude-standard", "-z"], repo=repo)
+    others_res = run_git(["ls-files", "--others", "--exclude-standard", "-z"], repo=repo)
     if others_res.returncode != 0:
         sys.exit(f"派审冻结门禁失败：git ls-files --others 失败：{others_res.stderr.strip()}")
     untracked = [p for p in others_res.stdout.split("\0") if p]
-    added_tasks_res = _git(["diff", "--name-only", "--diff-filter=A", "-z", "HEAD", "--", "docs/tasks"], repo=repo)
+    added_tasks_res = run_git(["diff", "--name-only", "--diff-filter=A", "-z", "HEAD", "--", "docs/tasks"], repo=repo)
     if added_tasks_res.returncode != 0:
         sys.exit(f"派审冻结门禁失败：git diff HEAD -- docs/tasks 失败：{added_tasks_res.stderr.strip()}")
     added_task_paths = [p for p in added_tasks_res.stdout.split("\0") if p]
@@ -301,7 +301,7 @@ def validate_review_freeze_gate(
             sys.exit(
                 f"派审冻结门禁失败：旁支目录 docs/tasks/{dir_name}/ 必须是常规目录（拒绝软链）"
             )
-        head_check = _git(
+        head_check = run_git(
             ["ls-tree", "-z", "--name-only", "HEAD", "--", f"docs/tasks/{dir_name}"],
             repo=repo,
         )

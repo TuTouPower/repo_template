@@ -124,7 +124,7 @@ def _remove(path):
         shutil.rmtree(path)
 
 
-def _copy(source, target):
+def copy_file(source, target):
     target.parent.mkdir(parents=True, exist_ok=True)
     if source.is_symlink():
         target.symlink_to(source.readlink())
@@ -150,7 +150,7 @@ def _snapshot_asset(base, name, backup, absent_parents=None):
                 absent_parents.append(rel)
     exists = path.exists() or path.is_symlink()
     if exists:
-        _copy(path, backup)
+        copy_file(path, backup)
     return exists
 
 
@@ -319,7 +319,7 @@ class FileTransaction:
                 path = base / name
                 _remove(path)
                 if existed:
-                    _copy(backup, path)
+                    copy_file(backup, path)
             for name in sorted(data.get("absent_parents", []), key=lambda name: name.count("/"), reverse=True):
                 path = self.root / name
                 if not path.is_symlink() and path.is_dir() and not any(path.iterdir()):

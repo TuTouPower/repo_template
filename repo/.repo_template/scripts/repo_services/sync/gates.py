@@ -9,7 +9,7 @@ from repo_persistence.locks import validation_environment
 from . import context as ctx
 
 
-def _run_tests(consumer: Path) -> bool:
+def run_contract_tests(consumer: Path) -> bool:
     try:
         r = subprocess.run(
             list(ctx.CONSUMER_TEST_COMMAND), cwd=str(consumer),

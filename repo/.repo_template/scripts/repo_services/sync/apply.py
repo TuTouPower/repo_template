@@ -18,7 +18,7 @@ from repo_persistence.policy import load_policy
 from . import context as ctx
 from .assets import retired_template_warnings, sync_dir, sync_file
 from .common import _git, _now_iso, consumer_locked, finished_legacy_transactions
-from .gates import _run_tests
+from .gates import run_contract_tests
 from .preflight import build_sync_plan
 from .migrations import MIGRATIONS
 from .v4_cleanup_migration import validate_current_entities
@@ -85,13 +85,13 @@ def _changed_markdown(sync, paths):
             if any(rel == root or rel.startswith(root + "/") for root in paths)]
 
 
-def _format_markdown(sync, paths):
+def format_markdown(sync, paths):
     from repo_persistence.markdown_format import format_paths
     from repo_persistence.context import RepoContext
     format_paths(_changed_markdown(sync, paths), repo=RepoContext.for_root(sync.consumer))
 
 
-def _validate_result(src, sync, paths, changed):
+def validate_sync_result(src, sync, paths, changed):
     from repo_persistence.markdown_format import format_paths
     from repo_persistence.context import RepoContext
     plan = build_sync_plan(src, sync)
@@ -106,7 +106,7 @@ def _validate_result(src, sync, paths, changed):
     assert_commit_stability(sync.consumer, changed)
 
 
-def _apply_sync_write(
+def apply_sync_write(
     src: Path, decisions: dict[str, str], changed: set[Path], blocked: list[str],
     sync: ctx.SyncContext,
 ) -> None:
@@ -245,7 +245,7 @@ def _apply_body(args: argparse.Namespace) -> int:
                 for report in migration.execute(migration_sync):
                     print(f"{migration.kind}: {report}")
             migrated_state = read_state(sync) or state
-            _apply_sync_write(snapshot, getattr(args, "decisions", None) or {}, changed,
+            apply_sync_write(snapshot, getattr(args, "decisions", None) or {}, changed,
                               prompt_substrings(migrated_state), sync=sync)
             changed.update(_collect_delivery_paths(sync))
             return migrated_state
@@ -253,18 +253,18 @@ def _apply_body(args: argparse.Namespace) -> int:
         if dirty:
             _assert_distributable_tree(src)
             state = write_snapshot(src)
-            _format_markdown(sync, paths)
-            _validate_result(src, sync, paths, changed)
+            format_markdown(sync, paths)
+            validate_sync_result(src, sync, paths, changed)
         else:
             with tempfile.TemporaryDirectory(prefix="source_", dir=transaction.backup) as directory:
                 snapshot = Path(directory)
                 export_template(src, snapshot, source_commit)
                 _as_product(snapshot)
                 state = write_snapshot(snapshot)
-                _format_markdown(sync, paths)
-                _validate_result(snapshot, sync, paths, changed)
+                format_markdown(sync, paths)
+                validate_sync_result(snapshot, sync, paths, changed)
         if not args.skip_tests:
-            if not _run_tests(sync.consumer):
+            if not run_contract_tests(sync.consumer):
                 raise ctx.SyncError("契约测试失败（uv run --project .repo_template/tooling --locked --group dev pytest .repo_template/tests/ -q -m contract）")
         else:
             print("跳过模板契约测试（--skip-tests，仅开发验证；项目策略仍须通过校验）")

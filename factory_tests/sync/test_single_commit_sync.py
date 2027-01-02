@@ -104,7 +104,7 @@ def test_failure_anywhere_rolls_back_all_types(env, tmp_path, monkeypatch, phase
 
     monkeypatch.setattr(module, "MIGRATIONS", tuple(wrap(item) for item in MIGRATIONS))
     if phase in {"sync", "format", "validate"}:
-        name = {"sync": "_apply_sync_write", "format": "_format_markdown", "validate": "_validate_result"}[phase]
+        name = {"sync": "apply_sync_write", "format": "format_markdown", "validate": "validate_sync_result"}[phase]
         original_phase = getattr(module, name)
 
         def fail(*a, **kw):
@@ -158,7 +158,7 @@ def test_accept_requires_single_commit_and_unchanged_common_state(env, tmp_path,
     assert cmd_apply(args) == 0
     from repo_services.sync import transaction as module
 
-    monkeypatch.setattr(module, "_run_tests", lambda root: True)
+    monkeypatch.setattr(module, "run_contract_tests", lambda root: True)
     action = argparse.Namespace(sync=env["sync"], action="accept")
     with pytest.raises(ctx.SyncError, match="须提交"):
         cmd_transaction(action)
@@ -186,7 +186,7 @@ def test_catchable_interrupt_restores_everything(env, tmp_path, monkeypatch, err
     def interrupt(*a, **kw):
         raise error_type("interrupted")
 
-    monkeypatch.setattr("repo_services.sync.apply._format_markdown", interrupt)
+    monkeypatch.setattr("repo_services.sync.apply.format_markdown", interrupt)
     with pytest.raises(error_type):
         cmd_apply(args)
     assert _assets(env["consumer"]) == before
@@ -211,7 +211,7 @@ def test_accept_rejects_commit_outside_transaction_scope(env, tmp_path, monkeypa
     (env["consumer"] / "notes.txt").write_text("outside\n", encoding="utf-8")
     _git(env["consumer"], "add", "-A")
     _git(env["consumer"], "commit", "-m", "sync plus unrelated")
-    monkeypatch.setattr("repo_services.sync.transaction._run_tests", lambda root: True)
+    monkeypatch.setattr("repo_services.sync.transaction.run_contract_tests", lambda root: True)
     with pytest.raises(ctx.SyncError, match="事务范围外"):
         cmd_transaction(argparse.Namespace(sync=env["sync"], action="accept"))
     assert state_transaction(env["consumer"], SYNC_TRANSACTION_DIR).read()["status"] == "applied"

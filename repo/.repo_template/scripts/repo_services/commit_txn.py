@@ -187,7 +187,7 @@ def _file_digest(path: Path) -> str:
     return mode + ":" + digest.hexdigest()
 
 
-def _snapshot_task_dir(task_dir: Path, directory: Path) -> dict[str, str]:
+def snapshot_task_dir(task_dir: Path, directory: Path) -> dict[str, str]:
     """落盘并 fsync 后回读副本；副本摘要与源文件不一致时中止 begin。"""
     files: dict[str, str] = {}
     for path in sorted(task_dir.rglob("*")):
@@ -274,7 +274,7 @@ def begin(
         shutil.copy2(index_path, directory / INDEX_BACKUP)
         _fsync_path(directory / INDEX_BACKUP)
     task_dir = worktree / task_rel
-    files = _snapshot_task_dir(task_dir, directory) if task_dir.is_dir() else {}
+    files = snapshot_task_dir(task_dir, directory) if task_dir.is_dir() else {}
     data = dict(placeholder)
     data["files"] = files
     data["expected_files"] = dict(files)

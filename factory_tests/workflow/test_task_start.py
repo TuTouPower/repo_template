@@ -200,7 +200,7 @@ def test_list_and_show_read_completed_state_from_branch(git_repo):
 @pytest.mark.parametrize('partial', ['branch', 'worktree'])
 def test_start_timeout_reports_unconfirmed_resources_without_deleting_them(git_repo, monkeypatch, partial):
     from repo_services import worktrees as worktrees
-    original_git = worktrees._git
+    original_git = worktrees.run_git
 
     def interrupted_add(args, **kwargs):
         if args[:2] != ['worktree', 'add']:
@@ -211,7 +211,7 @@ def test_start_timeout_reports_unconfirmed_resources_without_deleting_them(git_r
             assert original_git(args, **kwargs).returncode == 0
         raise ctx.TaskDataError('模拟 worktree add 超时')
 
-    monkeypatch.setattr(worktrees, '_git', interrupted_add)
+    monkeypatch.setattr(worktrees, 'run_git', interrupted_add)
     head = _git(git_repo, 'rev-parse', 'HEAD').stdout.strip()
     with pytest.raises(SystemExit, match='创建结果未确认'):
         integration_start.cmd_start(argparse.Namespace(tid='t0001', base=None, repo=ctx.RepoContext.for_root(git_repo)))

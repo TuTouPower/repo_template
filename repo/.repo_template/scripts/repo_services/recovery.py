@@ -5,7 +5,7 @@ import sys
 from repo_persistence import context as ctx
 from repo_services.attempts import current_attempt_record, execution_context_path, overlapping_attempts, validate_execution_context
 from repo_persistence.markdown import parse_front_matter
-from repo_persistence.git_runner import _git, is_ancestor, require_primary_worktree, worktree_paths
+from repo_persistence.git_runner import run_git, is_ancestor, require_primary_worktree, worktree_paths
 from repo_persistence.ledger_store import ledger_read
 from repo_persistence.locks import control_locked
 from repo_services.monitoring.integrate_ready import verify_integrate_ready
@@ -148,7 +148,7 @@ def recovery_state(tid: str, *, repo) -> dict:
             if record["state"] == "rewound":
                 if task["status"] == "todo":
                     branch_exists = (
-                        _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode == 0
+                        run_git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode == 0
                     )
                     if branch_exists:
                         state["action"] = (
@@ -177,7 +177,7 @@ def recovery_state(tid: str, *, repo) -> dict:
                     f"`python3 .repo_template/scripts/task.py recovery reopen {tid} --owner-id <会话> --reason <原因>` 受控重开修复",
                 )
             branch_exists = (
-                _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode == 0
+                run_git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode == 0
             )
             if (
                 task["status"] == "todo"
@@ -237,7 +237,7 @@ def recovery_state(tid: str, *, repo) -> dict:
     if fm["status"] != "done" or record is None:
         return state
     if not (task_dir / "handoff.json").exists():
-        head = _git(["rev-parse", "HEAD"], root=worktree, repo=repo)
+        head = run_git(["rev-parse", "HEAD"], root=worktree, repo=repo)
         if head.returncode == 0 and head.stdout.strip() == fm.get("diff_anchor") and record["state"] == "running":
             return phase(
                 "finish_interrupted",
@@ -252,7 +252,7 @@ def recovery_state(tid: str, *, repo) -> dict:
                     "spec_source_sha": fm.get("spec_source_sha", "")}
         if any(handoff.get(key) != value for key, value in expected.items()):
             raise ValueError("handoff identity/base 不匹配")
-        head = _git(["rev-parse", "HEAD"], root=worktree)
+        head = run_git(["rev-parse", "HEAD"], root=worktree)
         if head.returncode != 0:
             raise ValueError(head.stderr)
         if head.stdout.strip() == fm["diff_anchor"]:
@@ -366,7 +366,7 @@ def recovery_state(tid: str, *, repo) -> dict:
 
 def _successor_branches(tip_sha: str, current_branch: str, *, repo: ctx.RepoContext) -> list[str]:
     """返回所有包含 tip_sha 的其它本地分支（后继分支或已合入主干）。"""
-    result = _git(["branch", "--format=%(refname:short)"], repo=repo)
+    result = run_git(["branch", "--format=%(refname:short)"], repo=repo)
     if result.returncode != 0:
         raise ctx.TaskDataError(f"无法列出本地分支，后继判定失败：{result.stderr.strip()}")
     found: list[str] = []
@@ -594,7 +594,7 @@ def cmd_recovery_reopen(args) -> None:
 
     explicit_onto = (getattr(args, "onto", None) or "").strip()
     if explicit_onto:
-        onto_res = _git(["rev-parse", "--verify", "--end-of-options", f"{explicit_onto}^{{commit}}"], repo=repo)
+        onto_res = run_git(["rev-parse", "--verify", "--end-of-options", f"{explicit_onto}^{{commit}}"], repo=repo)
         if onto_res.returncode != 0 or not onto_res.stdout.strip():
             sys.exit(f"reopen 拒绝：无法解析目标基线 --onto {explicit_onto!r}：{onto_res.stderr.strip()}")
         target_base_sha = onto_res.stdout.strip()
@@ -628,7 +628,7 @@ def cmd_recovery_reopen(args) -> None:
             )
 
     def _wt_conflicts() -> list[str]:
-        res = _git(["diff", "--name-only", "--diff-filter=U", "-z"], root=worktree)
+        res = run_git(["diff", "--name-only", "--diff-filter=U", "-z"], root=worktree)
         if res.returncode != 0:
             raise ctx.TaskDataError(f"无法读取重放冲突清单：{res.stderr.strip()}")
         return [p for p in res.stdout.split("\0") if p]
@@ -646,29 +646,29 @@ def cmd_recovery_reopen(args) -> None:
             except Exception as err:
                 rb_errors.append(f"清理软链失败（{err}）")
         if branch_moved:
-            restore = _git(["update-ref", f"refs/heads/{branch}", old_tip], repo=repo)
+            restore = run_git(["update-ref", f"refs/heads/{branch}", old_tip], repo=repo)
             if restore.returncode != 0:
                 rb_errors.append(f"恢复分支 {branch!r} 至 {old_tip[:12]} 失败（{restore.stderr.strip()}）")
         if worktree_created:
-            rm = _git(["worktree", "remove", "--force", str(worktree)], repo=repo)
+            rm = run_git(["worktree", "remove", "--force", str(worktree)], repo=repo)
             if rm.returncode != 0 and worktree.exists():
                 try:
                     shutil.rmtree(worktree)
                 except OSError as err:
                     rb_errors.append(f"删除临时 worktree 失败（{err}）")
-            _git(["worktree", "prune"], repo=repo)
+            run_git(["worktree", "prune"], repo=repo)
         return rb_errors
 
     conflicts: list[str] = []
     linked: list[str] = []
     reserved: dict = {}
     try:
-        wt_add = _git(["worktree", "add", "--detach", str(worktree), target_base_sha], repo=repo)
+        wt_add = run_git(["worktree", "add", "--detach", str(worktree), target_base_sha], repo=repo)
         if wt_add.returncode != 0:
             raise ctx.TaskDataError(f"创建重开 worktree 失败：{wt_add.stderr.strip()}")
         worktree_created = True
 
-        cp = _git(["cherry-pick", "--no-commit", impl_sha], root=worktree, timeout=120)
+        cp = run_git(["cherry-pick", "--no-commit", impl_sha], root=worktree, timeout=120)
         if cp.returncode != 0:
             conflicts = _wt_conflicts()
             if not conflicts:
@@ -677,14 +677,14 @@ def cmd_recovery_reopen(args) -> None:
                     f"{(cp.stderr or cp.stdout).strip()}"
                 )
         # 清理 cherry-pick --no-commit 遗留的辅助文件（避免影响后续 commit 提示）
-        wt_git_dir_res = _git(["rev-parse", "--absolute-git-dir"], root=worktree)
+        wt_git_dir_res = run_git(["rev-parse", "--absolute-git-dir"], root=worktree)
         if wt_git_dir_res.returncode == 0 and wt_git_dir_res.stdout.strip():
             wt_git_dir = Path(wt_git_dir_res.stdout.strip())
             for aux in ("AUTO_MERGE", "MERGE_MSG"):
                 (wt_git_dir / aux).unlink(missing_ok=True)
 
         # 移除旧 attempt 的 handoff.json（finish 会按新 attempt 重新生成）
-        _git(["rm", "-f", "--ignore-unmatch", "--", handoff_rel], root=worktree)
+        run_git(["rm", "-f", "--ignore-unmatch", "--", handoff_rel], root=worktree)
         (worktree / handoff_rel).unlink(missing_ok=True)
 
         # 若自身 task.md 仅在 AC 勾选符号上产生 add/add 伪冲突，自动采用原实现版本
@@ -695,7 +695,7 @@ def cmd_recovery_reopen(args) -> None:
                 impl_spec = git_text_at_ref(impl_sha, spec_rel, repo=repo)
                 if _normalize_spec_checkboxes(base_spec) == _normalize_spec_checkboxes(impl_spec):
                     (worktree / spec_rel).write_text(impl_spec, encoding="utf-8")
-                    _git(["add", "--", spec_rel], root=worktree)
+                    run_git(["add", "--", spec_rel], root=worktree)
             except ctx.TaskDataError:
                 pass
 
@@ -713,19 +713,19 @@ def cmd_recovery_reopen(args) -> None:
             f"reopened from {old_tip[:12]} (attempt {attempt}, onto={onto_label}): {reason}",
         )
         write_front_matter(worktree / prog_rel, new_fm, new_body)
-        _git(["add", "--", prog_rel], root=worktree)
-        _git(["reset", "--", prog_rel], root=worktree)
+        run_git(["add", "--", prog_rel], root=worktree)
+        run_git(["reset", "--", prog_rel], root=worktree)
 
         conflicts = _wt_conflicts()
         linked = link_local_files(worktree, repo=repo)
         links_created = True
 
         # 所有工作区与重放就绪后，以 CAS 方式移动分支引用并挂载到 worktree HEAD
-        upd = _git(["update-ref", f"refs/heads/{branch}", target_base_sha, old_tip], repo=repo)
+        upd = run_git(["update-ref", f"refs/heads/{branch}", target_base_sha, old_tip], repo=repo)
         if upd.returncode != 0:
             raise ctx.TaskDataError(f"更新分支 {branch!r} 指针失败（可能发生并发修改）：{upd.stderr.strip()}")
         branch_moved = True
-        sym = _git(["symbolic-ref", "HEAD", f"refs/heads/{branch}"], root=worktree)
+        sym = run_git(["symbolic-ref", "HEAD", f"refs/heads/{branch}"], root=worktree)
         if sym.returncode != 0:
             raise ctx.TaskDataError(f"挂载分支 {branch!r} 到 worktree 失败：{sym.stderr.strip()}")
 
@@ -838,7 +838,7 @@ def cmd_ledger_import(args):
         from repo_persistence.git_runner import porcelain_entries
         if porcelain_entries(root=worktree, repo=repo):
             raise ctx.TaskDataError("worktree 有未提交改动；先恢复或保存，不据 Git tip 猜测现场")
-    sha = _git(["rev-parse", branch], repo=repo).stdout.strip()
+    sha = run_git(["rev-parse", branch], repo=repo).stdout.strip()
     from repo_persistence.ledger_store import ledger_locked_append_many
 
     def build(events):

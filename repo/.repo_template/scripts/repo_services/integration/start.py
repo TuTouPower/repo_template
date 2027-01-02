@@ -25,7 +25,7 @@ from repo_services.attempts import require_exact_terminal
 
 from repo_persistence.markdown import parse_front_matter, validate_task_documents, write_front_matter
 
-from repo_persistence.git_runner import _get_head, _git, batch_cat_file, default_branch, has_unmerged_commits, is_ancestor, porcelain_entries, require_primary_worktree, resolve_local_branch, worktree_paths
+from repo_persistence.git_runner import _get_head, run_git, batch_cat_file, default_branch, has_unmerged_commits, is_ancestor, porcelain_entries, require_primary_worktree, resolve_local_branch, worktree_paths
 
 from repo_domain.handoff import validate_handoff
 
@@ -123,7 +123,7 @@ def _dependency_implementations(dep: str, *, repo: ctx.RepoContext) -> list[str]
         return [impl_sha]
 
     def required(args: list[str]) -> str:
-        result = _git(args, repo=repo)
+        result = run_git(args, repo=repo)
         if result.returncode != 0:
             raise ctx.TaskDataError(f"依赖 {dep} Git 查询失败（git {' '.join(args)}）：{result.stderr.strip()}")
         return result.stdout
@@ -164,7 +164,7 @@ def _validate_task_dir_tree_modes(
     ref: str, task_rel: str, *, repo: ctx.RepoContext,
 ) -> list[tuple[str, str, str]]:
     """校验 ref:task_rel 下的完整 tree 清单，仅允许 100644/100755 普通文件（A09）。"""
-    listing = _git(["ls-tree", "-r", "-z", "--end-of-options", ref, "--", task_rel], repo=repo)
+    listing = run_git(["ls-tree", "-r", "-z", "--end-of-options", ref, "--", task_rel], repo=repo)
     if listing.returncode != 0:
         raise ctx.TaskDataError(f"无法读取 {ref}:{task_rel}：{listing.stderr.strip()}")
     entries: list[tuple[str, str, str]] = []
@@ -364,7 +364,7 @@ def cmd_start(args):
     branch = f"{ref_fm['tid']}_{ref_fm['slug']}"
     worktree_rel = repo.worktree_rel(ref_fm["tid"])
     worktree = (repo.primary_root / worktree_rel).resolve()
-    if _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode == 0:
+    if run_git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo).returncode == 0:
         sys.exit(f"分支 {branch!r} 已存在；请先处理后再 start")
     if worktree.exists() or str(worktree) in worktree_paths(repo=repo):
         sys.exit(f"{worktree_rel} 已存在；请先处理后再 start")
@@ -396,7 +396,7 @@ def cmd_start(args):
             )
         else:
             try:
-                branch_result = _git(
+                branch_result = run_git(
                     ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo=repo
                 )
                 if branch_result.returncode not in (0, 1):
@@ -588,13 +588,13 @@ def _cleanup_worktree(
     path = (repo.primary_root / rel).resolve()
     registered_branch = worktree_paths(repo=repo).get(str(path))
     if registered_branch is None:
-        _git(["worktree", "prune"], repo=repo)
+        run_git(["worktree", "prune"], repo=repo)
         if path.exists():
             sys.exit(f"{rel} 存在但未登记为 git worktree；拒绝删除未知内容")
         return f"worktree 已清理：{rel}（幂等）"
     if registered_branch != branch:
         sys.exit(f"{rel} 登记分支为 {registered_branch!r}，预期 {branch!r}；拒绝清理")
-    current = _git(["rev-parse", "--abbrev-ref", "HEAD"], root=path, repo=repo)
+    current = run_git(["rev-parse", "--abbrev-ref", "HEAD"], root=path, repo=repo)
     if current.returncode != 0 or current.stdout.strip() != branch:
         sys.exit(f"{rel} 当前分支与登记 ownership 不符；拒绝清理")
     if _verified_sha is not None:
@@ -613,9 +613,9 @@ def _cleanup_worktree(
     except (ctx.TaskDataError, OSError) as error:
         sys.exit(f"归档 E2E 证据失败，已保留 worktree {rel}：{error}")
     unlink_managed_links(path, repo=repo)
-    result = _git(["worktree", "remove", str(path)], repo=repo)
+    result = run_git(["worktree", "remove", str(path)], repo=repo)
     if result.returncode != 0:
         sys.exit(f"git worktree remove 失败：{result.stderr.strip()}")
-    _git(["worktree", "prune"], repo=repo)
+    run_git(["worktree", "prune"], repo=repo)
     suffix = f"；E2E 证据已归档至 {archived_e2e}" if archived_e2e else ""
     return f"worktree 已移除：{rel}；分支 {branch!r} 保留{suffix}"

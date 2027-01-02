@@ -91,7 +91,7 @@ def test_no_op_sync_does_not_require_commit_or_accept(env, tmp_path, monkeypatch
     args = _prepare(env, tmp_path, monkeypatch)
     consumer = env['consumer']
     from repo_services.sync import transaction as module
-    monkeypatch.setattr(module, '_run_tests', lambda root: True)
+    monkeypatch.setattr(module, 'run_contract_tests', lambda root: True)
 
     assert cmd_apply(args) == 0
     _git(consumer, 'add', '-A')

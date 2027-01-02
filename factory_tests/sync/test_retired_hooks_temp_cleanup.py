@@ -221,7 +221,7 @@ def test_settings_migration_supported_flow_completes(env, tmp_path, monkeypatch)
     assert settings.read_bytes() != original
     _git(consumer, "add", "-A")
     _git(consumer, "commit", "-m", "sync")
-    monkeypatch.setattr(txn_module, "_run_tests", lambda root: True)
+    monkeypatch.setattr(txn_module, "run_contract_tests", lambda root: True)
     action = argparse.Namespace(sync=env["sync"], action="accept", confirm_restore=False)
     assert cmd_transaction(action) == 0
     assert state_transaction(consumer, SYNC_TRANSACTION_DIR).read()["status"] == "accepted"

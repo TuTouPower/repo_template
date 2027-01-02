@@ -25,7 +25,7 @@ from repo_services.sync.apply import _assert_distributable_tree, cmd_apply
 from repo_services.sync.assets import retired_template_warnings, sync_dir, sync_file
 from repo_services.sync.cli import _parse_decisions, main as repo_sync_main
 from repo_services.sync.common import _detect_json_indent, _git as sync_git
-from repo_services.sync.gates import _run_tests
+from repo_services.sync.gates import run_contract_tests
 from repo_services.sync.hooks import (
     _RETIRED_MERGE_GUARD_COMMAND,
     cmd_install_hooks,
@@ -144,7 +144,7 @@ def test_apply_test_failure_rolls_back_keeps_backup_and_prints_changed(env, monk
     old_agents = consumer / "AGENTS.md"
     old_agents.write_text(CONSUMER_AGENTS)
 
-    monkeypatch.setattr("repo_services.sync.apply._run_tests", lambda c: False)
+    monkeypatch.setattr("repo_services.sync.apply.run_contract_tests", lambda c: False)
     _commit_consumer_baseline(env["consumer"])
     rc = cmd_apply(
         Namespace(sync=env["sync"], allow_dirty_source=True, decision=["AGENTS.md:update"], skip_tests=False, decisions={"AGENTS.md": "update"})

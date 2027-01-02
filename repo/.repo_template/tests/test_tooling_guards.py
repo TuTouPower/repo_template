@@ -197,7 +197,7 @@ def test_extract_h2_section_lines_keeps_list_continuation():
 
 
 def test_validate_core_assets_reuses_member_core_validator(monkeypatch):
-    """#69：integration_verify._validate_core_assets 第二层直接委托 _validate_member_core_from_tips，共享核心资产文件名判定。"""
+    """#69：integration_verify._validate_core_assets 第二层直接委托 validate_member_core_from_tips，共享核心资产文件名判定。"""
 
     assert callable(monitoring_artifact_checks.is_task_core_asset_name)
     assert monitoring_artifact_checks.is_task_core_asset_name("task.md")
@@ -209,7 +209,7 @@ def test_validate_core_assets_reuses_member_core_validator(monkeypatch):
     def fake_second_layer(after_entries, names, tips, *, repo):
         called.append((after_entries, list(names), dict(tips), repo))
 
-    monkeypatch.setattr(integration_verify, "_validate_member_core_from_tips", fake_second_layer)
+    monkeypatch.setattr(integration_verify, "validate_member_core_from_tips", fake_second_layer)
     repo_ctx = RepoContext.for_root(Path("/tmp"), primary_root=Path("/tmp"))
     entries = {"docs/tasks/t0001_demo/task.md": ("100644", "abc")}
     integration_verify._validate_core_assets(entries, entries, ["t0001_demo"], {"t0001_demo": "deadbeef"}, repo=repo_ctx)

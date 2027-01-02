@@ -600,7 +600,7 @@ def test_porcelain_entries_fails_closed_on_git_error(git_repo, monkeypatch):
         stdout = ""
         stderr = "fatal: test error"
 
-    monkeypatch.setattr(git_ops, "_git", lambda *a, **k: Boom())
+    monkeypatch.setattr(git_ops, "run_git", lambda *a, **k: Boom())
     repo_ctx = ctx.RepoContext.for_root(git_repo)
     with pytest.raises(TaskDataError, match="git status"):
         git_ops.porcelain_entries(repo=repo_ctx)

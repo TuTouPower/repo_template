@@ -50,8 +50,8 @@ def test_prepare_merge_checks_merge_tree_capability_before_git_merge(monkeypatch
         calls.append(args)
         raise AssertionError('git merge must not run after capability failure')
 
-    monkeypatch.setattr(integration_merge, '_expected_auto_merge', unsupported)
-    monkeypatch.setattr(integration_merge, '_git', record_git)
+    monkeypatch.setattr(integration_merge, 'expected_auto_merge', unsupported)
+    monkeypatch.setattr(integration_merge, 'run_git', record_git)
     with pytest.raises(SystemExit, match='merge 尚未开始.*Git >= 2.38'):
         integration_merge._prepare_native_merge(
             't0001_alpha', 'merge(t0001): t0001_alpha', ['t0001_alpha'],

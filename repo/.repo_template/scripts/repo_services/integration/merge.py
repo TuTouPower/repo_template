@@ -21,7 +21,7 @@ from repo_services.attempts import append_integrated, append_integrated_batch, c
 
 from repo_persistence.markdown import parse_front_matter_text
 
-from repo_persistence.git_runner import _get_head, _git, default_branch, has_unmerged_commits, is_ancestor, require_primary_worktree
+from repo_persistence.git_runner import _get_head, run_git, default_branch, has_unmerged_commits, is_ancestor, require_primary_worktree
 
 
 from repo_persistence.ledger_store import ledger_read
@@ -31,7 +31,7 @@ from repo_persistence.ledger_store import ledger_read
 from repo_persistence.task_store import CommitSnapshotCache, _local_task_branches, _task_branch_names, git_text_at_ref
 
 
-from repo_services.integration.verify import _chain_locked, _collect_chain, _conflicted_paths, _delete_branches, _ensure_primary_merge_ready, _expected_auto_merge, _find_merge_commit, _integrate_gate_receipt_path, _main_rewrite_command, _main_touched_member_paths, _merge_head, _merge_in_progress, _owner_of_member_path, _preflight_chain, _registered_for_branch, _require_execution_gate, _require_handoff_base_merged, _require_integrate_gate_receipt, _resolve_integrate_branch, _run_integrate_verify, _validate_claimed_merge_commit, _validate_merge_staged_scope, _verify_exact_handoff
+from repo_services.integration.verify import _chain_locked, _collect_chain, _conflicted_paths, _delete_branches, _ensure_primary_merge_ready, expected_auto_merge, _find_merge_commit, _integrate_gate_receipt_path, _main_rewrite_command, _main_touched_member_paths, _merge_head, _merge_in_progress, _owner_of_member_path, _preflight_chain, _registered_for_branch, _require_execution_gate, _require_handoff_base_merged, _require_integrate_gate_receipt, _resolve_integrate_branch, _run_integrate_verify, _validate_claimed_merge_commit, _validate_merge_staged_scope, _verify_exact_handoff
 
 
 def _normalize_spec_checkboxes(text: str) -> str:
@@ -89,11 +89,11 @@ def _is_pure_todo_to_done_member_conflict(
 
     base_fm = None
     base_body = None
-    mb = _git(["merge-base", "HEAD", branch], repo=repo)
+    mb = run_git(["merge-base", "HEAD", branch], repo=repo)
     if mb.returncode != 0 or not mb.stdout.strip():
         return False
     mb_sha = mb.stdout.strip()
-    base_listing = _git(
+    base_listing = run_git(
         ["ls-tree", "-z", "--name-only", "--end-of-options", mb_sha, "--", progress_path],
         repo=repo,
     )
@@ -177,18 +177,18 @@ def _resolve_todo_member_conflicts(
     for path in conflicts:
         if not _is_pure_todo_to_done_member_conflict(branch, names, path, repo=repo):
             continue
-        checkout = _git(["checkout", "--theirs", "--", path], repo=repo)
+        checkout = run_git(["checkout", "--theirs", "--", path], repo=repo)
         if checkout.returncode == 0:
-            _git(["add", "--", path], repo=repo)
+            run_git(["add", "--", path], repo=repo)
     native = set(_conflicted_paths(repo=repo)) if conflicts else set()
     main_rewrites = []
     for path in _main_touched_member_paths(branch, names, repo=repo):
         if path in native:
             continue
         if _is_pure_todo_to_done_member_conflict(branch, names, path, repo=repo):
-            checkout = _git(["checkout", "--theirs", "--", path], repo=repo)
+            checkout = run_git(["checkout", "--theirs", "--", path], repo=repo)
             if checkout.returncode == 0:
-                _git(["add", "--", path], repo=repo)
+                run_git(["add", "--", path], repo=repo)
         else:
             main_rewrites.append(path)
     return sorted(native), sorted(main_rewrites)
@@ -198,12 +198,12 @@ def _prepare_native_merge(
     branch: str, message: str, names: list[str], *, repo: ctx.RepoContext,
 ) -> None:
     try:
-        _expected_auto_merge(branch, repo=repo)
+        expected_auto_merge(branch, repo=repo)
     except ctx.TaskDataError as error:
         sys.exit(f"merge 尚未开始：{error}")
     # 新一轮准备合并前废止任何旧凭证，防跨合并复用（#8）
     _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
-    result = _git(
+    result = run_git(
         ["merge", "--no-ff", "--no-commit", "-m", message, branch], timeout=120, repo=repo
     )
     initial_conflicts = _conflicted_paths(repo=repo)
@@ -268,12 +268,12 @@ def _commit_native_merge(
             skip_reason=skip_reason,
             repo=repo,
         )
-        result = _git(["commit", "--no-edit"], timeout=120, repo=repo)
+        result = run_git(["commit", "--no-edit"], timeout=120, repo=repo)
         if result.returncode != 0:
             raise ctx.TaskDataError(f"merge commit 失败：{result.stderr.strip()}")
         _integrate_gate_receipt_path(repo).unlink(missing_ok=True)
         new_head = _get_head(repo=repo)
-        landed = _git(["rev-parse", f"{new_head}^{{tree}}"], repo=repo)
+        landed = run_git(["rev-parse", f"{new_head}^{{tree}}"], repo=repo)
         if landed.returncode != 0 or not landed.stdout.strip():
             raise ctx.TaskDataError("无法读取落盘 merge commit 的 tree，不能复验已校验内容")
         if landed.stdout.strip() != validated_tree:

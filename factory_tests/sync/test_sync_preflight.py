@@ -264,7 +264,7 @@ def test_legacy_state_migration_failure_restores_legacy_and_state(env, monkeypat
     env["state_file"].unlink()
     _commit_consumer_baseline(consumer)
     sync = env["sync"].__class__.for_consumer(consumer, source_override=str(src))
-    monkeypatch.setattr("repo_services.sync.apply._run_tests", lambda _root: False)
+    monkeypatch.setattr("repo_services.sync.apply.run_contract_tests", lambda _root: False)
     assert cmd_apply(Namespace(sync=sync, skip_tests=False, decisions={})) == 1
     assert legacy.exists()
     assert "旧规则" in json.loads(legacy.read_text(encoding="utf-8"))["user_prompts"][0]["text"]

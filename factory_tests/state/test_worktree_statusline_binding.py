@@ -359,7 +359,7 @@ def test_ensure_links_ignored_writes_escaped_rule(git_repo, monkeypatch):
         calls["n"] += 1
         return ["a[1].env"] if calls["n"] == 1 else []
 
-    monkeypatch.setattr(worktrees, "_untracked_in", fake_untracked)
+    monkeypatch.setattr(worktrees, "untracked_in", fake_untracked)
     worktrees._ensure_links_ignored(worktree, ["a[1].env"], repo=_repo_ctx(git_repo))
     from repo_persistence.locks import git_common_dir
     exclude = git_common_dir(git_repo) / "info" / "exclude"

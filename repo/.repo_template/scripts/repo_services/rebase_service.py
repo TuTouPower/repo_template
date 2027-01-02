@@ -14,7 +14,7 @@ from repo_persistence.locks import control_locked
 
 from repo_persistence.markdown import parse_front_matter, parse_tid_list, write_front_matter
 
-from repo_persistence.git_runner import _get_head, _git, default_branch, in_progress_git_operations, require_own_task_worktree
+from repo_persistence.git_runner import _get_head, run_git, default_branch, in_progress_git_operations, require_own_task_worktree
 
 
 from repo_persistence.task_location import append_audit, load_task, require_status
@@ -77,7 +77,7 @@ def cmd_rebase(args):
     else:
         onto_ref = default_branch(repo=repo)
         rev_spec = f"refs/heads/{onto_ref}^{{commit}}"
-    resolved = _git(["rev-parse", "--verify", "--end-of-options", rev_spec], repo=repo)
+    resolved = run_git(["rev-parse", "--verify", "--end-of-options", rev_spec], repo=repo)
     if resolved.returncode != 0:
         sys.exit(f"rebase=FAIL：无法解析目标基线 {onto_ref!r}：{resolved.stderr.strip()}")
     target_sha = resolved.stdout.strip()
@@ -92,7 +92,7 @@ def cmd_rebase(args):
         if not dep_shas:
             sys.exit(f"rebase=FAIL：依赖 {dep} 尚无有效 done 实现提交")
         if not any(
-            _git(["merge-base", "--is-ancestor", sha, target_sha], repo=repo).returncode == 0
+            run_git(["merge-base", "--is-ancestor", sha, target_sha], repo=repo).returncode == 0
             for sha in dep_shas
         ):
             sys.exit(
@@ -100,7 +100,7 @@ def cmd_rebase(args):
             )
 
     # 校验目标基线必须是当前 diff_anchor 的后继提交（禁止倒退或切向无关历史）
-    if _git(["merge-base", "--is-ancestor", old_anchor, target_sha], repo=repo).returncode != 0:
+    if run_git(["merge-base", "--is-ancestor", old_anchor, target_sha], repo=repo).returncode != 0:
         sys.exit(
             f"rebase=FAIL：目标基线 {onto_ref}（{target_sha[:12]}）不是当前 diff_anchor（{old_anchor[:12]}）的后继提交；"
             "rebase 仅允许沿基线单调前移，禁止倒退或切到无关分支"
@@ -108,17 +108,17 @@ def cmd_rebase(args):
 
     # 独立快照隔离保存 index + working tree（不碰全局共享 refs/stash；先摘除 intent-to-add 避免 stash create 失败）
     snapshot_ref = f"refs/repo-task-rebase/{tid}"
-    existing_snap = _git(["show-ref", "--verify", "--quiet", snapshot_ref], repo=repo)
+    existing_snap = run_git(["show-ref", "--verify", "--quiet", snapshot_ref], repo=repo)
     if existing_snap.returncode == 0:
         sys.exit(
             f"rebase=FAIL：检测到上次未清理的 rebase 快照 {snapshot_ref}；"
             "请先核对工作区状态并人工恢复后再删除该引用"
         )
 
-    porcelain = _git(["status", "--porcelain", "-z", "--untracked-files=all"], repo=repo)
+    porcelain = run_git(["status", "--porcelain", "-z", "--untracked-files=all"], repo=repo)
     if porcelain.returncode != 0:
         sys.exit(f"rebase=FAIL：无法读取工作区状态：{porcelain.stderr.strip()}")
-    old_tree_res = _git(["ls-tree", "-r", "-z", "--name-only", old_anchor], repo=repo)
+    old_tree_res = run_git(["ls-tree", "-r", "-z", "--name-only", old_anchor], repo=repo)
     if old_tree_res.returncode != 0:
         sys.exit(f"rebase=FAIL：无法读取旧基线文件树：{old_tree_res.stderr.strip()}")
     old_anchor_paths = {p for p in old_tree_res.stdout.split("\0") if p}
@@ -185,7 +185,7 @@ def cmd_rebase(args):
     def _rollback_and_exit(reason_msg: str) -> None:
         if hard_reset_done or moved_head:
             if stash_sha:
-                reset_back = _git(["reset", "--hard", old_anchor], repo=repo)
+                reset_back = run_git(["reset", "--hard", old_anchor], repo=repo)
                 if reset_back.returncode != 0:
                     sys.exit(
                         f"{reason_msg}\n"
@@ -193,7 +193,7 @@ def cmd_rebase(args):
                         f"已保留隔离快照 {snapshot_ref}（{stash_sha}），请手工运行：\n"
                         f"  git reset --hard {old_anchor} && git stash apply --index {stash_sha}"
                     )
-                apply_back = _git(["stash", "apply", "--index", stash_sha], repo=repo)
+                apply_back = run_git(["stash", "apply", "--index", stash_sha], repo=repo)
                 if apply_back.returncode != 0:
                     sys.exit(
                         f"{reason_msg}\n"
@@ -202,7 +202,7 @@ def cmd_rebase(args):
                         f"  git stash apply --index {stash_sha}"
                     )
                 if ita_unstaged:
-                    re_ita = _git(["add", "-N", "--", *literal_ita], repo=repo)
+                    re_ita = run_git(["add", "-N", "--", *literal_ita], repo=repo)
                     if re_ita.returncode != 0:
                         sys.exit(
                             f"{reason_msg}\n"
@@ -210,48 +210,48 @@ def cmd_rebase(args):
                             f"已保留快照 {snapshot_ref}（{stash_sha}）"
                         )
                 if snapshot_pinned:
-                    _git(["update-ref", "-d", snapshot_ref], repo=repo)
+                    run_git(["update-ref", "-d", snapshot_ref], repo=repo)
             else:
-                reset_back = _git(["reset", "--merge", old_anchor], repo=repo)
+                reset_back = run_git(["reset", "--merge", old_anchor], repo=repo)
                 if reset_back.returncode != 0:
                     sys.exit(
                         f"{reason_msg}\n"
                         f"严重告警：回退基线至 {old_anchor[:12]} 失败（{reset_back.stderr.strip()}）"
                     )
                 if ita_unstaged:
-                    _git(["add", "-N", "--", *literal_ita], repo=repo)
+                    run_git(["add", "-N", "--", *literal_ita], repo=repo)
         else:
             if snapshot_pinned:
-                _git(["update-ref", "-d", snapshot_ref], repo=repo)
+                run_git(["update-ref", "-d", snapshot_ref], repo=repo)
             if ita_unstaged:
-                _git(["add", "-N", "--", *literal_ita], repo=repo)
+                run_git(["add", "-N", "--", *literal_ita], repo=repo)
         sys.exit(reason_msg)
 
     try:
         if literal_ita:
-            unstage_ita = _git(["reset", "--", *literal_ita], repo=repo)
+            unstage_ita = run_git(["reset", "--", *literal_ita], repo=repo)
             if unstage_ita.returncode != 0:
                 sys.exit(f"rebase=FAIL：临时摘除 intent-to-add 路径失败：{unstage_ita.stderr.strip()}")
             ita_unstaged = True
 
         tracked_dirty = (
-            _git(["diff", "--quiet", "HEAD"], repo=repo).returncode != 0
-            or _git(["diff", "--cached", "--quiet"], repo=repo).returncode != 0
+            run_git(["diff", "--quiet", "HEAD"], repo=repo).returncode != 0
+            or run_git(["diff", "--cached", "--quiet"], repo=repo).returncode != 0
         )
         if tracked_dirty:
-            create_res = _git(["stash", "create", f"repo_task_rebase_{tid}"], repo=repo)
+            create_res = run_git(["stash", "create", f"repo_task_rebase_{tid}"], repo=repo)
             stash_sha = create_res.stdout.strip()
             if create_res.returncode != 0 or not stash_sha:
                 _rollback_and_exit(
                     f"rebase=FAIL：无法创建隔离工作区快照（git stash create 失败）：{create_res.stderr.strip()}"
                 )
-            pin_res = _git(["update-ref", snapshot_ref, stash_sha], repo=repo)
+            pin_res = run_git(["update-ref", snapshot_ref, stash_sha], repo=repo)
             if pin_res.returncode != 0:
                 _rollback_and_exit(
                     f"rebase=FAIL：锁定隔离快照 {snapshot_ref} 失败：{pin_res.stderr.strip()}"
                 )
             snapshot_pinned = True
-            clean_res = _git(["reset", "--hard", old_anchor], repo=repo)
+            clean_res = run_git(["reset", "--hard", old_anchor], repo=repo)
             if clean_res.returncode != 0:
                 sys.exit(
                     f"rebase=FAIL：清理已追踪改动准备重定基失败（快照已安全保留于 {snapshot_ref}={stash_sha}）："
@@ -259,7 +259,7 @@ def cmd_rebase(args):
                 )
             hard_reset_done = True
 
-        move_res = _git(["reset", "--merge", target_sha], repo=repo)
+        move_res = run_git(["reset", "--merge", target_sha], repo=repo)
         if move_res.returncode != 0:
             _rollback_and_exit(
                 f"rebase=FAIL：基线前移至 {target_sha[:12]} 失败（可能与未跟踪文件冲突），已恢复原现场："
@@ -268,7 +268,7 @@ def cmd_rebase(args):
         moved_head = True
 
         if stash_sha:
-            apply_res = _git(["stash", "apply", "--index", stash_sha], repo=repo)
+            apply_res = run_git(["stash", "apply", "--index", stash_sha], repo=repo)
             if apply_res.returncode != 0:
                 _rollback_and_exit(
                     f"rebase=FAIL：工作区或暂存区改动与目标基线 {onto_ref}（{target_sha[:12]}）冲突，已恢复原现场：\n"
@@ -301,7 +301,7 @@ def cmd_rebase(args):
         )
 
         if literal_ita:
-            re_ita_ok = _git(["add", "-N", "--", *literal_ita], repo=repo)
+            re_ita_ok = run_git(["add", "-N", "--", *literal_ita], repo=repo)
             if re_ita_ok.returncode != 0:
                 _rollback_and_exit(
                     f"rebase=FAIL：重放 intent-to-add 路径失败，已恢复原现场：{re_ita_ok.stderr.strip()}"
@@ -312,5 +312,5 @@ def cmd_rebase(args):
         _rollback_and_exit(f"rebase=FAIL：重定基过程中发生异常（{type(exc).__name__}: {exc}），已尝试回滚至原现场")
 
     if snapshot_pinned:
-        _git(["update-ref", "-d", snapshot_ref], repo=repo)
+        run_git(["update-ref", "-d", snapshot_ref], repo=repo)
     print(f"rebase=OK {tid} diff_anchor={old_anchor[:12]}->{target_sha[:12]} onto={onto_ref}")

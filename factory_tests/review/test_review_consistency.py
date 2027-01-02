@@ -174,14 +174,14 @@ def test_dependency_git_failure_preserves_cause(consumer, monkeypatch):
     (task / "handoff.json").write_text(json.dumps(receipt))
     git_run(consumer, "add", "-A")
     git_run(consumer, "commit", "-m", "done dependency")
-    original = integration_start._git
+    original = integration_start.run_git
 
     def fail_log(args, **kwargs):
         if args[0] == "log":
             return subprocess.CompletedProcess(args, 128, "", "object database unavailable")
         return original(args, **kwargs)
 
-    monkeypatch.setattr(integration_start, "_git", fail_log)
+    monkeypatch.setattr(integration_start, "run_git", fail_log)
     with pytest.raises(TaskDataError, match="object database unavailable"):
         integration_start._dependency_implementations("t0001", repo=RepoContext.for_root(consumer))
 

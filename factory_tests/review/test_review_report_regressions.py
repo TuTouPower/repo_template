@@ -21,7 +21,7 @@ from repo_persistence.locks import CONTROL_LOCK_NAME, file_lock, git_common_lock
 import repo_persistence.locks as locks
 from repo_services.sync import context as ctx
 from repo_services.sync.apply import cmd_apply
-from repo_services.sync.gates import _run_tests
+from repo_services.sync.gates import run_contract_tests
 from repo_services.export_template_service import _extract_product
 from git_repo_support import state_file, worktree_state_file
 
@@ -177,7 +177,7 @@ def test_sync_validation_child_fails_fast_instead_of_waiting_for_parent_lock(git
     monkeypatch.setattr(ctx, "CONSUMER_TEST_COMMAND", tuple(command))
     monkeypatch.setattr(ctx, "CONSUMER_TEST_TIMEOUT", 5)
     with git_common_lock(git_repo, CONTROL_LOCK_NAME):
-        assert not _run_tests(git_repo)
+        assert not run_contract_tests(git_repo)
     assert not list((git_repo / "docs/tasks").glob("t0004_*"))
 
 
@@ -189,7 +189,7 @@ def test_sync_validation_can_test_mutating_cli_in_an_isolated_repository(git_rep
     monkeypatch.setattr(ctx, "CONSUMER_TEST_COMMAND", command)
     monkeypatch.setattr(ctx, "CONSUMER_TEST_TIMEOUT", 10)
     with git_common_lock(git_repo, CONTROL_LOCK_NAME):
-        assert _run_tests(git_repo)
+        assert run_contract_tests(git_repo)
     assert list((isolated / "docs/tasks").glob("t0004_isolated"))
     assert not list((git_repo / "docs/tasks").glob("t0004_*"))
 

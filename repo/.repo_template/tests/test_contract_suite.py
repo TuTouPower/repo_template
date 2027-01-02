@@ -14,7 +14,7 @@ REPO_ROOT = TESTS_DIR.parent.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from repo_services.sync import context as ctx
-from repo_services.sync.gates import _run_tests
+from repo_services.sync.gates import run_contract_tests
 
 from git_env_support import get_controlled_git_env
 
@@ -131,7 +131,7 @@ def test_sync_apply_runs_contract_suite(monkeypatch):
         return Result()
 
     monkeypatch.setattr("repo_services.sync.gates.subprocess", SimpleNamespace(**{**vars(subprocess), "run": fake_run}))
-    assert _run_tests(REPO_ROOT) is True
+    assert run_contract_tests(REPO_ROOT) is True
     assert calls["command"] == list(ctx.CONSUMER_TEST_COMMAND)
     assert calls["timeout"] == ctx.CONSUMER_TEST_TIMEOUT
 

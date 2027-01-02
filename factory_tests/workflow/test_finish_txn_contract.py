@@ -188,7 +188,7 @@ def test_tip_has_successor_fails_closed(monkeypatch):
             args=["git"], returncode=1, stdout="", stderr="boom"
         )
 
-    monkeypatch.setattr(recovery, "_git", fail)
+    monkeypatch.setattr(recovery, "run_git", fail)
     with pytest.raises(ctx.TaskDataError, match="无法列出本地分支"):
         recovery._tip_has_successor("abc", "t0001_alpha", repo=object())
 

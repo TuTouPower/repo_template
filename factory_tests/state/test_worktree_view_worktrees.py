@@ -107,7 +107,7 @@ def test_link_local_files_fails_closed_on_git_error(git_repo, monkeypatch):
     def boom(*args, **kwargs):
         raise ctx.TaskDataError("git ls-files 失败：模拟故障")
 
-    monkeypatch.setattr(worktrees, "_untracked_in", boom)
+    monkeypatch.setattr(worktrees, "untracked_in", boom)
     with pytest.raises(ctx.TaskDataError, match="模拟故障"):
         worktrees.link_local_files(worktree, repo=ctx.RepoContext.for_root(git_repo))
 

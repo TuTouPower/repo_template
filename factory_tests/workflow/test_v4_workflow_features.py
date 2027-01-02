@@ -314,7 +314,7 @@ def test_rebase_rejects_backward_and_unrelated_onto_and_preserves_snapshot_on_ro
     git_in(git_repo, "add", "step1.txt")
     git_in(git_repo, "commit", "-m", "main conflict")
 
-    real_git = lifecycle_rebase_service._git
+    real_git = lifecycle_rebase_service.run_git
     apply_calls = {"n": 0}
 
     def flaky_git(args_list, **kwargs):
@@ -323,7 +323,7 @@ def test_rebase_rejects_backward_and_unrelated_onto_and_preserves_snapshot_on_ro
             return subprocess.CompletedProcess(args_list, 1, "", "simulated apply failure")
         return real_git(args_list, **kwargs)
 
-    monkeypatch.setattr(lifecycle_rebase_service, "_git", flaky_git)
+    monkeypatch.setattr(lifecycle_rebase_service, "run_git", flaky_git)
     with pytest.raises(SystemExit) as exc:
         lifecycle_rebase_service.cmd_rebase(
             argparse.Namespace(tid="t0001", owner_id=owner, onto=None, repo=RepoContext.for_root(wt))
@@ -722,14 +722,14 @@ def test_rebase_protects_unstaged_dir_replacement_rename_source_and_ita_on_rollb
     monkeypatch.setattr(lifecycle_rebase_service, "append_audit", real_audit)
 
     # R2 #11：前期 stash create 阶段抛异常时，已摘除的 intent-to-add 仍须自动恢复
-    real_git = lifecycle_rebase_service._git
+    real_git = lifecycle_rebase_service.run_git
 
     def fail_stash_create(args_list, **kwargs):
         if args_list[:2] == ["stash", "create"]:
             raise OSError("early stash boom")
         return real_git(args_list, **kwargs)
 
-    monkeypatch.setattr(lifecycle_rebase_service, "_git", fail_stash_create)
+    monkeypatch.setattr(lifecycle_rebase_service, "run_git", fail_stash_create)
     with pytest.raises(SystemExit, match="early stash boom"):
         lifecycle_rebase_service.cmd_rebase(
             argparse.Namespace(tid="t0001", owner_id=owner, onto=None, repo=RepoContext.for_root(wt))

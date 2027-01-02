@@ -97,7 +97,7 @@ def test_begin_leaves_journal_when_snapshot_crashes(txn_repo, controlled_env, mo
     def boom(*args, **kwargs):
         raise OSError("snapshot disk failure")
 
-    monkeypatch.setattr(commit_txn, "_snapshot_task_dir", boom)
+    monkeypatch.setattr(commit_txn, "snapshot_task_dir", boom)
     with pytest.raises(OSError, match="snapshot disk failure"):
         _begin(txn_repo)
     # 占位 journal 已存在：load 能读到并判 unknown，而不是被误认为无事务。

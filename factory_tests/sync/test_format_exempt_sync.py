@@ -128,7 +128,7 @@ def test_probe_is_staged_and_exempt_hook_is_noop(env, tmp_path, monkeypatch):
     assert state["rewritten"] == []
     assert _git(consumer, "show", f"HEAD:{_PROBE}").stdout == _COMPACT.decode()
 
-    monkeypatch.setattr(txn_module, "_run_tests", lambda root: True)
+    monkeypatch.setattr(txn_module, "run_contract_tests", lambda root: True)
     action = argparse.Namespace(sync=env["sync"], action="accept", confirm_restore=False)
     assert txn_module.cmd_transaction(action) == 0
     assert state_transaction(consumer, SYNC_TRANSACTION_DIR).read()["status"] == "accepted"
@@ -238,7 +238,7 @@ def test_directory_outside_toolkit_supported_flow_completes(env, tmp_path, monke
     assert ".mcp.json" not in state["rewritten"]
     assert '"probe"' in _git(consumer, "show", "HEAD:.mcp.json").stdout
 
-    monkeypatch.setattr(txn_module, "_run_tests", lambda root: True)
+    monkeypatch.setattr(txn_module, "run_contract_tests", lambda root: True)
     action = argparse.Namespace(sync=env["sync"], action="accept", confirm_restore=False)
     assert txn_module.cmd_transaction(action) == 0
     assert state_transaction(consumer, SYNC_TRANSACTION_DIR).read()["status"] == "accepted"

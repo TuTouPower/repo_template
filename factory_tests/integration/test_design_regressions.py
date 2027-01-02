@@ -277,7 +277,7 @@ def test_restore_failure_is_reported_and_leaves_recoverable_backup(tmp_path, mon
     (root / "asset").write_text("changed")
     def fail_copy(*_):
         raise OSError("simulated restore failure")
-    monkeypatch.setattr(module, "_copy", fail_copy)
+    monkeypatch.setattr(module, "copy_file", fail_copy)
     with pytest.raises(OSError, match="restore failure"):
         transaction.rollback(automatic=True)
     assert transaction.read()["status"] == "restore_failed"

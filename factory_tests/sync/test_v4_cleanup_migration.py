@@ -199,7 +199,7 @@ def test_v4_cleanup_failure_rollback_restores_ledger_backups(tmp_path: Path, mon
         fired["deleted_before_rollback"] = not bak.exists()
         raise OSError("injected post-migration failure")
 
-    monkeypatch.setattr("repo_services.sync.apply._validate_result", boom)
+    monkeypatch.setattr("repo_services.sync.apply.validate_sync_result", boom)
     sync = ctx.SyncContext.for_consumer(root)
     assert cmd_apply(argparse.Namespace(sync=sync, skip_tests=True, decisions={})) == 1
     assert fired["called"] is True

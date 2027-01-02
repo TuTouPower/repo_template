@@ -164,7 +164,7 @@ def _prepare_a06_member_overlap_merge(git_repo):
     merged = _git(git_repo, "merge", "--no-commit", "--no-ff", branch, check=False)
     assert merged.returncode == 0, merged.stderr
     context = RepoContext.for_root(git_repo)
-    auto_tree, conflicts = integration_verify._expected_auto_merge(tip, repo=context)
+    auto_tree, conflicts = integration_verify.expected_auto_merge(tip, repo=context)
     assert not conflicts
     auto_text = _git(git_repo, "show", f"{auto_tree}:{data_path}").stdout
     assert "line1 branch" in auto_text and "line5 main" in auto_text

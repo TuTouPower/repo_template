@@ -796,14 +796,14 @@ def test_freeze_gate_rejects_zero_or_duplicate_acs_git_diff_error_existing_side_
         f'spec_source_sha: "{sha}"\nreview_level: "single"\nspec: ""\n---\nbody\n',
         encoding="utf-8",
     )
-    real_git = rrp._git
+    real_git = rrp.run_git
 
     def fail_diff(args_list, **kwargs):
         if args_list[:2] == ["diff", "--name-only"]:
             return subprocess.CompletedProcess(args_list, 128, "", "simulated git diff failure")
         return real_git(args_list, **kwargs)
 
-    monkeypatch.setattr(rrp, "_git", fail_diff)
+    monkeypatch.setattr(rrp, "run_git", fail_diff)
     with pytest.raises(SystemExit, match="git diff HEAD -- docs/tasks 失败"):
         render_review_prompts(task_dir, repo=_repo(root), templates=_TEMPLATES)
 
