@@ -13,12 +13,12 @@ import pytest
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from template_sync import context as ctx
-from template_sync.apply import cmd_apply
-from template_sync.skills_links import cmd_link_skills, opencode_commands_status, sync_opencode_commands
-from template_sync.source import resolve_src
-from template_sync.state import cmd_prompt
-from template_sync.status_plan import cmd_plan, cmd_status
+from repo_services.sync import context as ctx
+from repo_services.sync.apply import cmd_apply
+from repo_services.sync.skills_links import cmd_link_skills, opencode_commands_status, sync_opencode_commands
+from repo_services.sync.source import resolve_src
+from repo_services.sync.state import cmd_prompt
+from repo_services.sync.status_plan import cmd_plan, cmd_status
 from git_repo_support import entity_schema_text, state_file
 
 

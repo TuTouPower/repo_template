@@ -7,8 +7,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from repo_task.context import TaskDataError
-from repo_task.monitoring import read_verification_summary, review_scope_fingerprint
+from repo_persistence.context import TaskDataError
+from repo_services.monitoring.governance import read_verification_summary
+from repo_services.monitoring.review_scope import review_scope_fingerprint
 
 pytestmark = pytest.mark.contract
 

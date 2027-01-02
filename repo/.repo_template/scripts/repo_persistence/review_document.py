@@ -17,8 +17,8 @@ from repo_domain.review import (
     check_ac_review as check_ac_report,
 )
 
-from repo_task.context import FenceState, TaskDataError
-from repo_task.documents import (
+from repo_persistence.context import FenceState, TaskDataError
+from repo_persistence.markdown import (
     _INDENTED_CODE_RE,
     extract_h2_section_lines,
     parse_front_matter as _parse_front_matter,

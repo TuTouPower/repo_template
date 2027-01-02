@@ -1,4 +1,4 @@
-"""repo_task package layout, façade compatibility, direct CLI, and repository fingerprints."""
+"""Layered package layout, direct CLI, and repository fingerprints."""
 
 import os
 import shutil
@@ -10,12 +10,15 @@ from factory_paths import FACTORY_ROOT
 
 import pytest
 
+from repo_services.monitoring import governance as monitoring_governance
+
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from git_repo_support import get_controlled_git_env
 import task
-from repo_task import attempts, monitoring, scheduling
+from repo_services import attempts as attempts
+from repo_services import scheduling as scheduling
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -77,8 +80,11 @@ def test_direct_cli_from_external_cwd_and_copied_toolchain(tmp_path):
     for cmd in expected_commands:
         assert cmd in external.stdout
     for retired_mod in ("graph.py", "pending.py", "goal.py", "view_server.py"):
-        assert not (SCRIPTS_DIR / "repo_task" / retired_mod).exists()
         assert not (SCRIPTS_DIR / retired_mod).exists()
+    assert not (SCRIPTS_DIR / "repo_task").exists()
+    assert not (SCRIPTS_DIR / "template_sync").exists()
+    for layer in ("repo_domain", "repo_persistence", "repo_services", "repo_cli"):
+        assert (SCRIPTS_DIR / layer).is_dir()
     for retired_cmd in (
         "merge-todo", "purge", "cleanup-worktree", "integrate-chain",
         "finish-unwind", "finish-txn-clear", "review-upgrade",
@@ -116,7 +122,9 @@ def test_direct_cli_from_external_cwd_and_copied_toolchain(tmp_path):
     copied.mkdir(parents=True)
     shutil.copy2(SCRIPTS_DIR / "task.py", copied / "task.py")
     shutil.copy2(SCRIPTS_DIR / "_runtime.py", copied / "_runtime.py")
-    shutil.copytree(SCRIPTS_DIR / "repo_task", copied / "repo_task")
+    shutil.copy2(SCRIPTS_DIR / "_id_scan.py", copied / "_id_scan.py")
+    for layer in ("repo_domain", "repo_persistence", "repo_services", "repo_cli"):
+        shutil.copytree(SCRIPTS_DIR / layer, copied / layer, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     result = subprocess.run(
         [sys.executable, str(copied / "task.py"), "--help"],
         cwd=tmp_path,
@@ -133,7 +141,7 @@ def test_submodules_do_not_import_facade():
     """导入子模块不得把 task 门面拉进 sys.modules（动态导入也能捕获）。"""
     code = (
         "import sys; sys.path.insert(0, %r); "
-        "import repo_task.lifecycle; "
+        "import repo_services.task_service; "
         "assert 'task' not in sys.modules, sorted(sys.modules)"
     ) % str(SCRIPTS_DIR)
     result = subprocess.run(
@@ -146,39 +154,39 @@ def test_submodules_do_not_import_facade():
 def test_fingerprint_tracks_head_staged_unstaged_delete_binary_and_mode(tmp_path):
     repo = _fingerprint_repo(tmp_path)
     tracked = repo / "tracked.txt"
-    clean = monitoring.repository_fingerprint(repo)["fingerprint"]
+    clean = monitoring_governance.repository_fingerprint(repo)["fingerprint"]
 
     os.utime(tracked, None)
-    assert monitoring.repository_fingerprint(repo)["fingerprint"] == clean
+    assert monitoring_governance.repository_fingerprint(repo)["fingerprint"] == clean
     ignored = repo / "ignored" / "cache.bin"
     ignored.parent.mkdir()
     ignored.write_bytes(b"ignored\x00bytes")
-    assert monitoring.repository_fingerprint(repo)["fingerprint"] == clean
+    assert monitoring_governance.repository_fingerprint(repo)["fingerprint"] == clean
 
     tracked.write_text("unstaged\n", encoding="utf-8")
-    unstaged = monitoring.repository_fingerprint(repo)["fingerprint"]
+    unstaged = monitoring_governance.repository_fingerprint(repo)["fingerprint"]
     assert unstaged != clean
     _git(repo, "add", "tracked.txt")
-    staged = monitoring.repository_fingerprint(repo)["fingerprint"]
+    staged = monitoring_governance.repository_fingerprint(repo)["fingerprint"]
     assert staged != clean and staged != unstaged
 
     _git(repo, "reset", "--hard", "HEAD")
     tracked.unlink()
-    assert monitoring.repository_fingerprint(repo)["fingerprint"] != clean
+    assert monitoring_governance.repository_fingerprint(repo)["fingerprint"] != clean
     _git(repo, "reset", "--hard", "HEAD")
 
     binary = repo / "binary.dat"
     binary.write_bytes(b"\x00\xffone")
-    binary_one = monitoring.repository_fingerprint(repo)["fingerprint"]
+    binary_one = monitoring_governance.repository_fingerprint(repo)["fingerprint"]
     binary.write_bytes(b"\x00\xfftwo")
-    binary_two = monitoring.repository_fingerprint(repo)["fingerprint"]
+    binary_two = monitoring_governance.repository_fingerprint(repo)["fingerprint"]
     assert binary_one != clean and binary_two != binary_one
     binary.chmod(0o755)
-    assert monitoring.repository_fingerprint(repo)["fingerprint"] != binary_two
+    assert monitoring_governance.repository_fingerprint(repo)["fingerprint"] != binary_two
 
     _git(repo, "add", "binary.dat")
     _git(repo, "commit", "-m", "binary")
-    assert monitoring.repository_fingerprint(repo)["fingerprint"] != clean
+    assert monitoring_governance.repository_fingerprint(repo)["fingerprint"] != clean
 
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="platform lacks symlink support")
@@ -189,12 +197,12 @@ def test_fingerprint_symlink_hashes_target_not_target_contents(tmp_path):
     link = repo / "link"
     link.symlink_to(outside)
 
-    first = monitoring.repository_fingerprint(repo)["fingerprint"]
+    first = monitoring_governance.repository_fingerprint(repo)["fingerprint"]
     outside.write_text("two", encoding="utf-8")
-    assert monitoring.repository_fingerprint(repo)["fingerprint"] == first
+    assert monitoring_governance.repository_fingerprint(repo)["fingerprint"] == first
 
     other = tmp_path / "other.txt"
     other.write_text("two", encoding="utf-8")
     link.unlink()
     link.symlink_to(other)
-    assert monitoring.repository_fingerprint(repo)["fingerprint"] != first
+    assert monitoring_governance.repository_fingerprint(repo)["fingerprint"] != first

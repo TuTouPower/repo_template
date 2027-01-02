@@ -18,7 +18,7 @@ from _runtime import require_python, run
 require_python()
 
 import argparse
-from repo_task.context import RepoContext, TaskDataError, now_iso
+from repo_persistence.context import RepoContext, TaskDataError, now_iso
 import sys
 from pathlib import Path
 

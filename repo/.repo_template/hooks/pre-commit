@@ -17,9 +17,9 @@ require_python()
 
 import md_format  # noqa: E402
 from _id_scan import IdScanError, validate_merge_sources, validate_snapshot_ids  # noqa: E402
-from repo_task.context import RepoContext, TaskDataError
-from repo_task.documents import PROJECT_HANDOFF_PATH, TASK_SPEC_GLOB, is_managed_markdown, managed_markdown_issue
-from repo_task.git_ops import _git_bytes
+from repo_persistence.context import RepoContext, TaskDataError
+from repo_persistence.markdown import PROJECT_HANDOFF_PATH, TASK_SPEC_GLOB, is_managed_markdown, managed_markdown_issue
+from repo_persistence.git_runner import _git_bytes
 
 # git pre-commit 保证 cwd 为仓库根；用 cwd 而非 __file__ 推导，消费仓/测试仓也正确。
 repo = RepoContext.for_root(Path.cwd())

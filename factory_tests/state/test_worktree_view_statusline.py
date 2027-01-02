@@ -15,7 +15,7 @@ import pytest
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task import statusline
+from repo_services import statusline as statusline
 from git_repo_support import state_dir, state_file
 
 

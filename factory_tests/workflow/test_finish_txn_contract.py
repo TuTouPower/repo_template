@@ -15,7 +15,13 @@ from pathlib import Path
 import pytest
 
 from git_repo_support import get_controlled_git_env, git_run
-from repo_task import commit_txn, context as ctx, control, recovery, statusline, store
+from repo_services import commit_txn as commit_txn
+from repo_persistence import context as ctx
+from repo_services import control as control
+from repo_services import recovery as recovery
+from repo_services import statusline as statusline
+
+from repo_persistence import task_store as store_task_store
 
 TID = "t0001"
 TASK_REL = "docs/tasks/t0001_alpha"
@@ -153,24 +159,24 @@ def test_judge_unknown_when_prepared_site_modified(txn_repo, controlled_env):
 
 
 def test_snapshot_cache_is_bounded_and_keyed_by_template():
-    snapshot = store.CommitTaskSnapshot("s", (), {}, {})
-    cache = store.CommitSnapshotCache(max_entries=2)
+    snapshot = store_task_store.CommitTaskSnapshot("s", (), {}, {})
+    cache = store_task_store.CommitSnapshotCache(max_entries=2)
     cache.set_commit("repo|tmplA", "s1", snapshot)
     cache.set_commit("repo|tmplA", "s2", snapshot)
     cache.set_commit("repo|tmplA", "s3", snapshot)
     assert cache.get_commit("repo|tmplA", "s1") is None
-    other = store.CommitSnapshotCache()
+    other = store_task_store.CommitSnapshotCache()
     other.set_commit("repo|tmplA", "s1", snapshot)
     assert other.get_commit("repo|tmplB", "s1") is None
 
 
 def test_find_task_requires_tasks_argument():
     with pytest.raises(TypeError):
-        store.find_task(TID)
+        store_task_store.find_task(TID)
 
 
 def test_dead_tree_helper_removed():
-    assert not hasattr(store, "_path_exists_in_tree")
+    assert not hasattr(store_task_store, "_path_exists_in_tree")
 
 
 # --- DS L224：_tip_has_successor fail-closed ------------------------------

@@ -14,6 +14,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from repo_services.integration import start as integration_start
+from repo_services.monitoring import integrate_ready as monitoring_integrate_ready
+
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
@@ -22,10 +25,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -115,7 +119,7 @@ def test_issue_90_dirty_checks_rename_and_unrelated_changes(git_repo):
     repo_ctx = ctx.RepoContext.for_root(git_repo)
     # 1. 主仓无关改动（README.md）不影响 t0001 启动
     (git_repo / "README.md").write_text("unrelated doc\n", encoding="utf-8")
-    integration.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
+    integration_start.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
     # 回退 t0001 以便继续测试
     rw = _task_cli(git_repo, "rewind", "t0001", "--yes", "--reason", "test cleanup")
     assert rw.returncode == 0, rw.stderr
@@ -123,7 +127,7 @@ def test_issue_90_dirty_checks_rename_and_unrelated_changes(git_repo):
     # 2. 在 task 目录内增加非忽略未跟踪文件，被拦截
     (git_repo / "docs/tasks/t0001_alpha/extra.txt").write_text("attachment\n", encoding="utf-8")
     with pytest.raises(SystemExit) as r_untracked:
-        integration.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
+        integration_start.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
     assert "start=FAIL：docs/tasks/t0001_alpha 在主干有未提交改动；请先提交后再 start" in str(r_untracked.value)
     (git_repo / "docs/tasks/t0001_alpha/extra.txt").unlink()
 
@@ -132,7 +136,7 @@ def test_issue_90_dirty_checks_rename_and_unrelated_changes(git_repo):
     outside = git_repo / "task_moved.md"
     _git(git_repo, "mv", str(tracked_file.relative_to(git_repo)), str(outside.relative_to(git_repo)))
     with pytest.raises(SystemExit) as r_rename_src:
-        integration.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
+        integration_start.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
     assert "start=FAIL：docs/tasks/t0001_alpha 在主干有未提交改动；请先提交后再 start" in str(r_rename_src.value)
 
     # 还原
@@ -179,7 +183,6 @@ def test_issue_90_main_progression_does_not_drift_active_task_review_baseline(gi
 
 def test_issue_90_verify_integrate_ready_checks_spec_source_sha_and_level_downgrade(git_repo):
     """verify_integrate_ready 严格校验 spec_source_sha 的存在、一致性与只升不降。"""
-    from repo_task import monitoring
     repo_ctx = ctx.RepoContext.for_root(git_repo)
 
     _start(git_repo, "t0001")
@@ -200,7 +203,7 @@ def test_issue_90_verify_integrate_ready_checks_spec_source_sha_and_level_downgr
     (task_dir / "handoff.json").write_text(json.dumps(bad_payload), encoding="utf-8")
     _git(wt, "add", "-A")
     _git(wt, "commit", "-m", "commit with missing spec_source_sha")
-    verdict, kind, detail = monitoring.verify_integrate_ready("t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx)
+    verdict, kind, detail = monitoring_integrate_ready.verify_integrate_ready("t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx)
     assert verdict == "contract"
     assert "缺必填字段 spec_source_sha" in detail
 
@@ -210,7 +213,7 @@ def test_issue_90_verify_integrate_ready_checks_spec_source_sha_and_level_downgr
     (task_dir / "handoff.json").write_text(json.dumps(bad_payload), encoding="utf-8")
     _git(wt, "add", "-A")
     _git(wt, "commit", "-m", "commit with unknown spec_source_sha")
-    verdict, kind, detail = monitoring.verify_integrate_ready("t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx)
+    verdict, kind, detail = monitoring_integrate_ready.verify_integrate_ready("t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx)
     assert verdict == "contract"
     assert "spec_source_sha" in detail
 
@@ -224,6 +227,6 @@ def test_issue_90_verify_integrate_ready_checks_spec_source_sha_and_level_downgr
     (task_dir / "handoff.json").write_text(json.dumps(good_payload), encoding="utf-8")
     _git(wt, "add", "-A")
     _git(wt, "commit", "-m", "commit with downgraded review_level")
-    verdict, kind, detail = monitoring.verify_integrate_ready("t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx)
+    verdict, kind, detail = monitoring_integrate_ready.verify_integrate_ready("t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx)
     assert verdict == "contract"
     assert "review_level 被降级" in detail

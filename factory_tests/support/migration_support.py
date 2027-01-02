@@ -3,11 +3,11 @@
 不模拟 CLI；正式跨类型编排由 test_single_commit_sync 覆盖。
 """
 
-from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
-from template_sync.migrations import MIGRATIONS
-from template_sync.preflight import _transaction_roots
-from template_sync.source import resolve_src
-from template_sync.state import read_state
+from repo_persistence.transaction_store import SYNC_TRANSACTION_DIR, state_transaction
+from repo_services.sync.migrations import MIGRATIONS
+from repo_services.sync.preflight import _transaction_roots
+from repo_services.sync.source import resolve_src
+from repo_services.sync.state import read_state
 from factory_paths import FACTORY_ROOT
 
 
@@ -43,7 +43,7 @@ def exercise_migrations(args):
             print(item.kind + ': ' + '\n'.join(item.findings(sync)))
             blockers = item.blockers(sync)
             if blockers:
-                from template_sync.context import SyncError
+                from repo_services.sync.context import SyncError
                 raise SyncError(blockers[0])
         print('未写盘')
         return []
@@ -52,7 +52,7 @@ def exercise_migrations(args):
     transaction = state_transaction(sync.consumer, SYNC_TRANSACTION_DIR)
     transaction.begin(_transaction_roots([path for item in active for path in item.roots]),
                       state_paths=sorted({path for item in active for path in item.state_roots(sync)}))
-    from repo_task.context import common_state_dir
+    from repo_persistence.context import common_state_dir
     state_root = common_state_dir(sync.consumer)
     outside = _outside_snapshot(sync.consumer, transaction.read()['paths'])
     try:

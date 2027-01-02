@@ -9,9 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from repo_task import commit_txn, context as ctx, lifecycle
-from repo_task.documents import parse_front_matter
+from repo_services import commit_txn as commit_txn
+from repo_persistence import context as ctx
+from repo_persistence.markdown import parse_front_matter
 from task_flow_support import _run, finish_cli, git_in, prepare_finish, run_task_cli
+
+from repo_services import execution_service as lifecycle_execution_service
 
 
 def _task_cli(cwd: Path, *args: str):
@@ -298,7 +301,7 @@ def test_direct_finish_timeout_and_crash_recovery_semantics(
         ),
     )
     with pytest.raises(SystemExit) as exc1:
-        lifecycle.cmd_finish(argparse.Namespace(
+        lifecycle_execution_service.cmd_finish(argparse.Namespace(
             tid="t0004", direct=True, owner_id=None, message_file=str(msg),
             repo=ctx.RepoContext.for_root(git_repo),
         ))
@@ -547,8 +550,8 @@ def test_direct_finish_hook_format_drift_recovers_via_audited_txn_clear_even_aft
     - recovery txn-clear --accept-tree-drift --reason ... 校验核心不变量、写审计并清理，后续直修恢复通畅。
     """
     import os
-    from repo_task import commit_txn
-    from repo_task.context import RepoContext
+    from repo_services import commit_txn as commit_txn
+    from repo_persistence.context import RepoContext
 
     assert _task_cli(git_repo, "add", "--title", "直修钩子漂移", "--slug", "hook_drift", "--draft", "--kind", "bug").returncode == 0
     assert _task_cli(git_repo, "add", "--title", "后续直修", "--slug", "next_direct", "--draft", "--kind", "bug").returncode == 0
@@ -640,7 +643,7 @@ def test_direct_txn_clear_accept_drift_still_blocks_hook_core_asset_tampering(
 ) -> None:
     """Issue #112 安全底线：若提交钩子篡改其它 task 核心资产，即使传 --accept-tree-drift 仍必须拒绝清理。"""
     import os
-    from repo_task import commit_txn
+    from repo_services import commit_txn as commit_txn
 
     assert _task_cli(git_repo, "add", "--title", "直修安全底线", "--slug", "hook_tamper", "--draft", "--kind", "bug").returncode == 0
     git_in(git_repo, "add", "-A")
@@ -683,7 +686,7 @@ def test_standard_txn_clear_accept_drift_allows_process_format_but_blocks_review
     - 业务文件/task.md 被钩子改写导致 review_scope 偏离：--accept-tree-drift 仍硬拒绝，强制 recovery unwind。
     """
     import os
-    from repo_task import commit_txn
+    from repo_services import commit_txn as commit_txn
     from task_flow_support import finish_cli, prepare_finish
 
     owner = "owner-std-drift"

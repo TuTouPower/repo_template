@@ -22,10 +22,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -260,7 +261,7 @@ pytest -q
 
 def test_missing_testing_sections_parser_matrix():
     """testing.md v4 章节解析矩阵：fence、缩进代码、小节、占位回显、空章节。"""
-    from repo_task.lifecycle import _missing_testing_sections
+    from repo_services.preflight_service import _missing_testing_sections
 
     fence_cmd = "```bash\n# 注释在 fence 内不算标题\npytest -q\n```\n"
     matrix = {
@@ -303,7 +304,7 @@ def test_missing_testing_sections_parser_matrix():
 
 def test_parse_policy_respects_fence_length_and_extracts_bash_blocks():
     """testing.md 章节解析与 documents 口径一致：闭栏须同字符且不短于开栏（Issue #78）。"""
-    from repo_task.validation import parse_policy
+    from repo_persistence.policy import parse_policy
 
     text = """# 测试
 

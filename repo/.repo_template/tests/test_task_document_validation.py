@@ -8,9 +8,9 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 REPO_ROOT = SCRIPTS_DIR.parent.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task.documents import parse_front_matter, validate_task_documents
-from repo_task.context import RepoContext, TaskDataError
-from repo_task.store import task_record
+from repo_persistence.markdown import parse_front_matter, validate_task_documents
+from repo_persistence.context import RepoContext, TaskDataError
+from repo_persistence.task_store import task_record
 from review_support import fill_spec_text
 
 pytestmark = pytest.mark.contract
@@ -182,7 +182,7 @@ def test_actual_implementation_note_can_replace_default_none():
 
 def test_extract_ac_ids_ignores_fenced_code_examples():
     """验证 extract_ac_ids 忽略围栏代码块中的示例 AC 编号（Issue #31）。"""
-    from repo_task.documents import extract_ac_ids
+    from repo_persistence.markdown import extract_ac_ids
 
     spec = """
 ### 验收标准
@@ -205,7 +205,7 @@ print("AC-9999")
 
 def test_extract_ac_statuses_tracks_checked_state():
     """验证 extract_ac_statuses 正确提取勾选状态并跳过代码块。"""
-    from repo_task.documents import extract_ac_statuses
+    from repo_persistence.markdown import extract_ac_statuses
 
     spec = """
 ### 验收标准
@@ -250,7 +250,7 @@ def test_acceptance_checked_ac_fails_during_creation():
 
 def test_draft_task_documents_and_zero_placeholder_gates():
     """草稿双段校验与 0000 占位编号拦截契约。"""
-    from repo_task.documents import draft_task_md, validate_draft_task_documents
+    from repo_persistence.markdown import draft_task_md, validate_draft_task_documents
 
     raw_draft = draft_task_md("bug")
     problems_raw, _ = validate_draft_task_documents(raw_draft, TASK_BODY_TEMPLATE)

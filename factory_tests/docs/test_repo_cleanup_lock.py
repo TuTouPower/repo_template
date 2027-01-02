@@ -10,7 +10,7 @@ from factory_paths import FACTORY_ROOT
 SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from repo_task.locks import LockBusyError, file_lock  # noqa: E402
+from repo_persistence.locks import LockBusyError, file_lock  # noqa: E402
 
 CLEANUP = SCRIPTS / "repo_cleanup.py"
 

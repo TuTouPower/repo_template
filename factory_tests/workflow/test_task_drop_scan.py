@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from repo_persistence import task_store as store_task_store
+
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
@@ -22,10 +24,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -166,7 +169,7 @@ def test_scan_tasks_at_ref_ignores_nested_task_md(git_repo):
     _git(worktree, "commit", "-m", "add nested attachment")
 
     # --ref 读 t0002 分支：嵌套 progress.md 不应被当成独立 task（否则 t0999 目录名校验报错）
-    tasks = store.scan_tasks_at_ref("t0002_beta", repo=ctx.RepoContext.for_root(git_repo))
+    tasks = store_task_store.scan_tasks_at_ref("t0002_beta", repo=ctx.RepoContext.for_root(git_repo))
     tids = [t["tid"] for t in tasks]
     assert "t0999" not in tids
     assert "t0002" in tids
@@ -185,7 +188,7 @@ def test_scan_tasks_at_ref_reports_missing_root_task_md(git_repo):
     _git(worktree, "commit", "-m", "add broken dir")
 
     with pytest.raises(ctx.TaskDataError, match="缺 progress.md"):
-        store.scan_tasks_at_ref("t0002_beta", repo=ctx.RepoContext.for_root(git_repo))
+        store_task_store.scan_tasks_at_ref("t0002_beta", repo=ctx.RepoContext.for_root(git_repo))
 
 def test_scan_tasks_at_ref_detects_duplicate_tid_across_active_and_archive(git_repo):
     """验证 scan_tasks_at_ref 在同一 ref 中出现同名 active/archive 时显式报错（Issue #47）。"""
@@ -208,4 +211,4 @@ def test_scan_tasks_at_ref_detects_duplicate_tid_across_active_and_archive(git_r
     _git(git_repo, "commit", "-m", "commit with dup t0001")
 
     with pytest.raises(ctx.TaskDataError, match="重复 tid"):
-        store.scan_tasks_at_ref("branch_with_dup", repo=ctx.RepoContext.for_root(git_repo))
+        store_task_store.scan_tasks_at_ref("branch_with_dup", repo=ctx.RepoContext.for_root(git_repo))

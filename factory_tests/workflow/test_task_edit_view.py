@@ -22,10 +22,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -223,7 +224,7 @@ def test_view_resolves_done_task_in_place_to_unblock_dependents(git_repo):
     assert "▸ 下一批可跑" in result.stdout
     assert "t0002" in result.stdout
 
-def test_view_rejects_dependency_cycle(git_repo):
+def test_view_rejectsdependency_cycle(git_repo):
     """view 对依赖环报错（edit 已在写入前拦截新环，此处构造历史脏数据）。"""
     first_path = git_repo / "docs/tasks/t0001_alpha/progress.md"
     first, first_body = parse_front_matter(first_path)

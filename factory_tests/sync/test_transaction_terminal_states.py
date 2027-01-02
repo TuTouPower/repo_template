@@ -7,17 +7,17 @@ import re
 import pytest
 
 from git_repo_support import install_fake_md_kx
-from repo_task.context import common_state_dir
-from repo_task.file_transaction import (
+from repo_persistence.context import common_state_dir
+from repo_persistence.transaction_store import (
     SYNC_TRANSACTION_DIR,
     FileTransaction,
     fingerprint,
     open_transactions,
     state_transaction,
 )
-from template_sync import context as ctx
-from template_sync.apply import cmd_apply
-from template_sync.transaction import cmd_transaction
+from repo_services.sync import context as ctx
+from repo_services.sync.apply import cmd_apply
+from repo_services.sync.transaction import cmd_transaction
 from test_repo_sync import env, _git, _commit_consumer_baseline
 
 
@@ -90,7 +90,7 @@ def test_cancel_post_commit_rejects_when_common_state_not_restored(env, tmp_path
 def test_no_op_sync_does_not_require_commit_or_accept(env, tmp_path, monkeypatch):
     args = _prepare(env, tmp_path, monkeypatch)
     consumer = env['consumer']
-    from template_sync import transaction as module
+    from repo_services.sync import transaction as module
     monkeypatch.setattr(module, '_run_tests', lambda root: True)
 
     assert cmd_apply(args) == 0

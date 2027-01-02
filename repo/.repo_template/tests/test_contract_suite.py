@@ -13,8 +13,8 @@ TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parent.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from template_sync import context as ctx
-from template_sync.gates import _run_tests
+from repo_services.sync import context as ctx
+from repo_services.sync.gates import _run_tests
 
 from git_env_support import get_controlled_git_env
 
@@ -28,6 +28,7 @@ CONTRACT_MODULES = frozenset({
     "test_task_archive_dir.py",
     "test_plan.py",
     "test_review_status.py",
+    "test_review_ac_gate.py",
     "test_review_severity.py",
     "test_repo_cleanup.py",
     "test_specs.py",
@@ -106,7 +107,7 @@ def test_testing_md_default_commands_use_contract_marker():
 
 
 def test_sync_apply_runs_contract_suite(monkeypatch):
-    monkeypatch.setattr("template_sync.gates.validation_environment", lambda _root: {})
+    monkeypatch.setattr("repo_services.sync.gates.validation_environment", lambda _root: {})
     assert ctx.CONSUMER_TEST_COMMAND == (
         "uv", "run", "--project", ".repo_template/tooling", "--locked", "--group", "dev",
         "pytest", ".repo_template/tests/", "-q", "-m", "contract",
@@ -129,7 +130,7 @@ def test_sync_apply_runs_contract_suite(monkeypatch):
         calls["timeout"] = kwargs.get("timeout")
         return Result()
 
-    monkeypatch.setattr("template_sync.gates.subprocess", SimpleNamespace(**{**vars(subprocess), "run": fake_run}))
+    monkeypatch.setattr("repo_services.sync.gates.subprocess", SimpleNamespace(**{**vars(subprocess), "run": fake_run}))
     assert _run_tests(REPO_ROOT) is True
     assert calls["command"] == list(ctx.CONSUMER_TEST_COMMAND)
     assert calls["timeout"] == ctx.CONSUMER_TEST_TIMEOUT

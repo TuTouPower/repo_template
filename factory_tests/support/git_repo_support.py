@@ -22,13 +22,13 @@ PRODUCT_ROOT = REPO_ROOT / "repo"
 SCRIPTS_DIR = TEMPLATE_DIR / "scripts"
 TASK_TEMPLATE_DIR = TEMPLATE_DIR / "docs" / "task_template"
 
-# 确保 review_support 与 repo_task 可在 worker 中被导入
+# 确保 review_support 与工具链包可在 worker 中被导入
 for _p in (SCRIPTS_DIR, TEMPLATE_DIR / "tests"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from repo_task.documents import parse_front_matter, write_front_matter
-from repo_task.entity_schema import schema_document
+from repo_persistence.markdown import parse_front_matter, write_front_matter
+from repo_domain.entity import schema_document
 from review_support import configure_project_verification, valid_spec
 from factory_paths import FACTORY_ROOT
 
@@ -129,11 +129,12 @@ def _build_workflow_tasks_seed(seed_dir: Path, tasks: list[tuple[str, str]]) -> 
 
         shutil.copy2(SCRIPTS_DIR / "task.py", scripts_dir / "task.py")
         shutil.copy2(SCRIPTS_DIR / "md_format.py", scripts_dir / "md_format.py")
-        shutil.copytree(
-            SCRIPTS_DIR / "repo_task",
-            scripts_dir / "repo_task",
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-        )
+        for layer in ("repo_domain", "repo_persistence", "repo_services", "repo_cli"):
+            shutil.copytree(
+                SCRIPTS_DIR / layer,
+                scripts_dir / layer,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
         shutil.copytree(TASK_TEMPLATE_DIR, seed_dir / ".repo_template" / "docs" / "task_template")
         shutil.copytree(TASK_TEMPLATE_DIR, tasks_dir / "task_template")
 
@@ -348,7 +349,7 @@ def validate_seed(seed: Path) -> None:
     assert not res_status.stdout.strip(), f"种子工作区必须干净: {res_status.stdout}"
 
     # 无运行时 ledger（状态在 Git common dir）
-    from repo_task.context import common_state_dir
+    from repo_persistence.context import common_state_dir
 
     state_dir = common_state_dir(seed)
     if state_dir.exists():
@@ -370,7 +371,7 @@ def copy_seed_repo(seed: Path, target: Path) -> Path:
 
 
 def state_file(repo: Path, name: str) -> Path:
-    from repo_task.context import common_state_dir
+    from repo_persistence.context import common_state_dir
 
     path = common_state_dir(Path(repo)) / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -378,13 +379,13 @@ def state_file(repo: Path, name: str) -> Path:
 
 
 def state_dir(repo: Path) -> Path:
-    from repo_task.context import common_state_dir
+    from repo_persistence.context import common_state_dir
 
     return common_state_dir(Path(repo))
 
 
 def worktree_state_file(worktree: Path, name: str) -> Path:
-    from repo_task.context import git_private_dir
+    from repo_persistence.context import git_private_dir
 
     return git_private_dir(Path(worktree)) / name
 

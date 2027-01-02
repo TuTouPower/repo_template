@@ -14,9 +14,14 @@ from test_dispatch_integration import git_repo, _git, _task_cli, _worktree, _rea
 from task_flow_support import mark_done, fill_summary, finish_cli, prepare_finish
 from review_support import pass_report
 from git_repo_support import state_file
-from repo_task import attempts, control, integration, monitoring
-from repo_task import context as ctx
-from repo_task.documents import parse_front_matter
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_persistence import context as ctx
+from repo_persistence.markdown import parse_front_matter
+
+from repo_services.integration import start as integration_start
+from repo_services.monitoring import integrate_ready as monitoring_integrate_ready
+from repo_services.monitoring import review_scope as monitoring_review_scope
 
 OWNER = "owner-fin"
 
@@ -171,14 +176,14 @@ def test_finish_commits_once_with_machine_generated_handoff_in_place(git_repo):
         "tests": "pytest -q 通过",
         "blackbox": "无运行时变更（纯文档/测试夹具）",
         "review": "PASS",
-        "review_scope": monitoring.review_scope_fingerprint(
+        "review_scope": monitoring_review_scope.review_scope_fingerprint(
             anchor, "docs/tasks/t0001_alpha", repo_root=worktree, ref="HEAD"
         ),
         "follow_up_tasks": sorted(created_tids, key=lambda x: int(x[1:])),
         "findings": ["d0001"],
     }
     # 与既有验证契约同源：可被 verify_integrate_ready 接受
-    verdict, kind, detail = monitoring.verify_integrate_ready(
+    verdict, kind, detail = monitoring_integrate_ready.verify_integrate_ready(
         "t0001", identity["attempt"], identity["execution_id"],
         repo=ctx.RepoContext.for_root(git_repo),
     )
@@ -407,7 +412,7 @@ def test_finish_rejects_foreign_owner_and_unclaimed_attempt(git_repo):
 
     # 另一 task：start + reserve 但未 claim
     repo_ctx = ctx.RepoContext.for_root(git_repo)
-    integration.cmd_start(argparse.Namespace(tid="t0002", base=None, repo=repo_ctx))
+    integration_start.cmd_start(argparse.Namespace(tid="t0002", base=None, repo=repo_ctx))
     attempts.reserve_attempt("t0002", repo=repo_ctx)
     other = _worktree(git_repo, "t0002")
     other_message = prepare_finish(other, "t0002", "beta")
@@ -522,7 +527,7 @@ def test_finish_destructive_hook_reports_unknown_and_keeps_journal(git_repo):
 
 def test_transaction_judge_rejects_external_head_advance(git_repo):
     """外部 HEAD 前进不能认领为 finish 提交；保留现场且不得回滚。"""
-    from repo_task import commit_txn
+    from repo_services import commit_txn as commit_txn
 
     _, worktree, message = _ready(git_repo)
     assert finish_cli(worktree, "t0001", OWNER, message).returncode == 0
@@ -545,7 +550,7 @@ def test_transaction_judge_rejects_external_head_advance(git_repo):
 
 def test_leftover_transaction_with_git_lock_reports_unknown_without_rollback(git_repo):
     """A01：Git 锁仍在表示子进程可能未结束 → 结果未知，保留现场；recovery 如实报告。"""
-    from repo_task import commit_txn
+    from repo_services import commit_txn as commit_txn
 
     _, worktree, message = _ready(git_repo)
     git_dir = Path(_git(worktree, "rev-parse", "--absolute-git-dir").stdout.strip())
@@ -567,7 +572,7 @@ def test_leftover_transaction_with_git_lock_reports_unknown_without_rollback(git
 
 def test_finish_settles_leftover_rollback_safe_transaction_idempotently(git_repo):
     """P1-13：直接 begin 构造遗留 rollback_safe 事务，finish 幂等回滚后只产生一个实现 commit。"""
-    from repo_task import commit_txn
+    from repo_services import commit_txn as commit_txn
 
     _, worktree, message = _ready(git_repo)
     anchor = _git(worktree, "rev-parse", "HEAD").stdout.strip()
@@ -615,7 +620,7 @@ def test_recovery_detects_finish_interrupted_before_commit(git_repo):
         "base_sha": base,
         "spec_source_sha": _git(git_repo, "rev-parse", "HEAD").stdout.strip(),
         "tests": "t", "blackbox": "b", "review": "r", "follow_up_tasks": [], "findings": [],
-        "review_scope": monitoring.review_scope_fingerprint(
+        "review_scope": monitoring_review_scope.review_scope_fingerprint(
             base, "docs/tasks/t0001_alpha", repo_root=worktree
         ),
     }
@@ -730,7 +735,7 @@ def test_finish_gate_failure_reports_ac_review_detail(git_repo):
     _, worktree, message = _ready(git_repo)
     task_dir = _task_dir(worktree)
     fm, _ = parse_front_matter(task_dir / "progress.md")
-    scope = monitoring.review_scope_fingerprint(
+    scope = monitoring_review_scope.review_scope_fingerprint(
         fm["diff_anchor"], "docs/tasks/t0001_alpha", repo_root=worktree,
     )
     spec_text = (task_dir / "task.md").read_text(encoding="utf-8")
@@ -769,9 +774,9 @@ def test_finish_rejects_message_file_inside_task_directory(git_repo):
 
 def _committed_journal(worktree, anchor, message, execution_id=None):
     """构造「实现 commit 已产生但 journal 残留」的 committed 事务。"""
-    from repo_task import commit_txn, monitoring
+    from repo_services import commit_txn as commit_txn
 
-    scope = monitoring.review_scope_fingerprint(
+    scope = monitoring_review_scope.review_scope_fingerprint(
         anchor, "docs/tasks/t0001_alpha", repo_root=worktree, ref="HEAD"
     )
     receipt = json.loads(_git(worktree, "show", "HEAD:docs/tasks/t0001_alpha/handoff.json").stdout)
@@ -833,7 +838,7 @@ def test_finish_txn_clear_cleans_committed_journal(git_repo):
 
     journal 身份须与实现 commit 的执行回执一致（P1-3 对应性核对），故用真实 identity。
     """
-    from repo_task import commit_txn
+    from repo_services import commit_txn as commit_txn
 
     identity, worktree, message = _ready(git_repo)
     anchor = _git(worktree, "rev-parse", "HEAD").stdout.strip()
@@ -850,7 +855,7 @@ def test_finish_txn_clear_cleans_committed_journal(git_repo):
 
 def test_finish_blocks_leftover_unknown_transaction_after_manual_repair(git_repo):
     """P1-1/P1-13：writing 阶段崩溃后人工修复，重跑 finish 判 unknown 且不覆盖修复。"""
-    from repo_task import commit_txn
+    from repo_services import commit_txn as commit_txn
 
     _, worktree, message = _ready(git_repo)
     anchor = _git(worktree, "rev-parse", "HEAD").stdout.strip()

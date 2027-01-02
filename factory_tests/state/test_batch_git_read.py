@@ -14,24 +14,17 @@ from pathlib import Path
 import pytest
 
 from git_repo_support import get_controlled_git_env, git_run
-from repo_task import context as ctx
-from repo_task.git_ops import (
+from repo_persistence import context as ctx
+from repo_persistence.git_runner import (
     _git_bytes,
     _parse_cat_file_batch_output,
     batch_cat_file,
     default_branch,
     resolve_local_branch,
 )
-from repo_task.integration import _materialize_task_dir_from_ref, _validate_task_dir_tree_modes
-from repo_task.store import (
-    CommitSnapshotCache,
-    CommitTaskSnapshot,
-    _load_tasks_at_commit,
-    load_owner_task_at_ref,
-    load_task_at_ref,
-    resolve_baseline_spec_text,
-    scan_tasks_at_ref,
-)
+from repo_services.integration.start import _materialize_task_dir_from_ref, _validate_task_dir_tree_modes
+from repo_persistence.task_location import load_task_at_ref, resolve_baseline_spec_text
+from repo_persistence.task_store import CommitSnapshotCache, CommitTaskSnapshot, _load_tasks_at_commit, load_owner_task_at_ref, scan_tasks_at_ref
 
 
 # ==============================================================================

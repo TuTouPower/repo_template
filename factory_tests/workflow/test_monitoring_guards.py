@@ -5,8 +5,8 @@
 """
 import pytest
 
-from repo_task.context import TaskDataError
-from repo_task.monitoring import validate_task_core_asset_changes
+from repo_persistence.context import TaskDataError
+from repo_services.monitoring.artifact_checks import validate_task_core_asset_changes
 
 OWNER = {"t001_foo"}
 

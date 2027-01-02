@@ -15,13 +15,13 @@ import pytest
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task.entity_schema import ENTITY_SPECS
-from template_sync import context as ctx
-from template_sync import reviews_migration
-from template_sync.hooks import _RETIRED_MERGE_GUARD_COMMAND, retired_hooks_status
-from template_sync.reviews_migration import migrate_reviews, reviews_migration_status
-from template_sync.shared_files import merge_gitignore
-from template_sync.status_plan import cmd_plan
+from repo_domain.entity import ENTITY_SPECS
+from repo_services.sync import context as ctx
+from repo_services.sync import reviews_migration
+from repo_services.sync.hooks import _RETIRED_MERGE_GUARD_COMMAND, retired_hooks_status
+from repo_services.sync.reviews_migration import migrate_reviews, reviews_migration_status
+from repo_services.sync.shared_files import merge_gitignore
+from repo_services.sync.status_plan import cmd_plan
 from migration_support import exercise_migrations, findings
 from test_repo_sync import env  # noqa: F401
 

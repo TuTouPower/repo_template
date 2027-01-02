@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 
 from git_repo_support import install_fake_md_kx
-from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
-from template_sync import context as ctx
-from template_sync import transaction as txn_module
-from template_sync.apply import cmd_apply
-from template_sync.shared_files import _git_ignored
+from repo_persistence.transaction_store import SYNC_TRANSACTION_DIR, state_transaction
+from repo_services.sync import context as ctx
+from repo_services.sync import transaction as txn_module
+from repo_services.sync.apply import cmd_apply
+from repo_services.sync.shared_files import _git_ignored
 from test_repo_sync import _git, env
 
 _HOOK = '''#!/bin/sh

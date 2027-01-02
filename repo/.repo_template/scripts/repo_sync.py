@@ -33,12 +33,12 @@ require_python()
 import sys
 from pathlib import Path
 
-# 消费仓从来源 checkout 直接运行本入口：保证同目录的 template_sync / repo_task 可导入。
+# 消费仓从来源 checkout 直接运行本入口：保证同目录的 repo_services / repo_persistence / repo_domain / repo_cli 可导入。
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from template_sync.cli import main  # noqa: E402
+from repo_services.sync.cli import main  # noqa: E402
 
 if __name__ == "__main__":
     run(main)

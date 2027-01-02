@@ -9,13 +9,13 @@ import pytest
 TEMPLATE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TEMPLATE_DIR / "scripts"))
 
-from repo_task.context import TaskDataError
-from repo_task.entity_schema import (
+from repo_persistence.context import TaskDataError
+from repo_persistence.schema import current_schema
+from repo_domain.entity import (
     ENTITY_SPECS,
     SCHEMA_PATH,
     SCHEMA_VERSION,
     classify_schema,
-    current_schema,
     schema_document,
     validate_schema,
 )

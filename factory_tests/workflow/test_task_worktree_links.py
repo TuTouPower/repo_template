@@ -22,10 +22,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -38,7 +39,7 @@ from test_task_start_flow import (
 
 def test_link_local_files_excludes_foreign_and_worktree_envs(git_repo):
     """验证 link_local_files 排除已存在 worktree、artifacts、scratch 等目录内的 .env（Issue #46）。"""
-    from repo_task import worktrees
+    from repo_services import worktrees as worktrees
 
     # 1. 主仓根目录合法 .env
     root_env = git_repo / ".env"
@@ -71,7 +72,7 @@ def test_link_local_files_excludes_foreign_and_worktree_envs(git_repo):
 
 def test_link_local_files_skips_private_local_dir(git_repo):
     """仓库根 local/ 是用户私有目录：其中备份的 .env 不得被默认 .env 扫描链入 worktree。"""
-    from repo_task import worktrees
+    from repo_services import worktrees as worktrees
 
     (git_repo / ".env").write_text("ROOT=1\n")
     (git_repo / "local/backup").mkdir(parents=True)
@@ -110,7 +111,7 @@ def test_start_links_worktree_include_ignored_paths(git_repo):
 
 def test_worktree_removal_keeps_linked_primary_data(git_repo):
     """清理 worktree 只删软链本身，主仓被链接的目录与文件完好。"""
-    from repo_task import worktrees
+    from repo_services import worktrees as worktrees
 
     _write_worktree_include(git_repo)
     _start(git_repo)
@@ -130,7 +131,7 @@ def test_worktree_removal_keeps_linked_primary_data(git_repo):
 
 def test_forced_worktree_discard_does_not_follow_unmanaged_dir_link(git_repo):
     """即便遗留非托管目录软链，强制丢弃 worktree 也不穿透删除主仓目标。"""
-    from repo_task import worktrees
+    from repo_services import worktrees as worktrees
 
     _write_worktree_include(git_repo)
     _start(git_repo)

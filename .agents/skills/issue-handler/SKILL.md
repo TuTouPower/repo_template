@@ -71,7 +71,7 @@ for p in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True):
 PY
 ```
 
-只列未发布（`issue` 字段为空或格式非法）的完整版，已发布报告跳过；读取不带 `.issue.md` 的文件。列清单（路径 + 修改时间），已含「## 处理结果」段的报告默认跳过。未发布报告 3 天未修改会被 `repo-cleanup` 清理，处理前先核对。若 GitHub 和本地同时存在，以 GitHub Issue 为准，本地文件只用于补充复现上下文。
+只列未发布（`issue` 字段为空或格式非法）的完整版，已发布报告跳过；读取不带 `.issue.md` 的文件。列清单（路径 + 修改时间），已含「## 处理结果」段的报告默认跳过。未发布报告 3 天未修改会被内部清理工具 `repo_cleanup.py` 清理，处理前先核对。若 GitHub 和本地同时存在，以 GitHub Issue 为准，本地文件只用于补充复现上下文。
 
 ### 2. 读 Issue / 报告
 

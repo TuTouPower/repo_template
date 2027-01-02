@@ -8,9 +8,9 @@ import pytest
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task.documents import write_front_matter
-from repo_task.finalization import check_finalization
-from repo_task.specs import (
+from repo_persistence.markdown import write_front_matter
+from repo_services.finalization import check_finalization
+from repo_services.specs import (
     SpecError,
     active_specs,
     build_spec,

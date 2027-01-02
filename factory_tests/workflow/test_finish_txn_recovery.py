@@ -21,7 +21,10 @@ from test_finish_txn_contract import (
     controlled_env,  # noqa: F401
     txn_repo,  # noqa: F401
 )
-from repo_task import commit_txn, context as ctx, lifecycle
+from repo_services import commit_txn as commit_txn
+from repo_persistence import context as ctx
+
+from repo_services import execution_service as lifecycle_execution_service
 
 
 class _RollbackInterrupted(Exception):
@@ -34,7 +37,7 @@ def _run_finish_in_process(worktree: Path, message: Path, owner: str = OWNER) ->
         repo=ctx.RepoContext.for_root(worktree),
     )
     with pytest.raises(SystemExit) as exc:
-        lifecycle.cmd_finish(args)
+        lifecycle_execution_service.cmd_finish(args)
     return str(exc.value.code)
 
 

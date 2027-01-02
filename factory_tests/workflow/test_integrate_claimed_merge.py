@@ -10,9 +10,10 @@ from test_dispatch_integration import (
     git_repo, _git, _task_cli, _prepare_done, _cleanup, _identity_args,
     _read_ledger, _verify,
 )
-from repo_task import context as ctx
-from repo_task import integration
-from repo_task.context import RepoContext, TaskDataError
+from repo_persistence import context as ctx
+from repo_persistence.context import RepoContext, TaskDataError
+
+from repo_services.integration import verify as integration_verify
 
 ACTIVE = "docs/tasks/t0001_alpha"
 SHARED = "shared_overlap.txt"
@@ -119,9 +120,9 @@ def test_main_rewrite_command_quotes_special_chars(git_repo):
     context = RepoContext.for_root(git_repo)
     branch = "t0001_alpha"
     quoted_path = f"{ACTIVE}/a b.md"
-    command = integration._main_rewrite_command(quoted_path, branch, repo=context)
+    command = integration_verify._main_rewrite_command(quoted_path, branch, repo=context)
     assert command == f"git rm -f -- {shlex.quote(quoted_path)}"
-    existing = integration._main_rewrite_command(f"{ACTIVE}/task.md", "main", repo=context)
+    existing = integration_verify._main_rewrite_command(f"{ACTIVE}/task.md", "main", repo=context)
     assert existing == f"git checkout {shlex.quote('main')} -- {shlex.quote(f'{ACTIVE}/task.md')}"
 
 
@@ -129,11 +130,11 @@ def test_member_paths_changed_between_fail_closed(git_repo):
     """P2 A06：成员变更比较失败须抛 TaskDataError，绝不返回空集合静默放行。"""
     context = RepoContext.for_root(git_repo)
     with pytest.raises(TaskDataError, match="无法比较"):
-        integration._member_paths_changed_between(
+        integration_verify._member_paths_changed_between(
             "0" * 40, "HEAD", ["t0001_alpha"], repo=context
         )
     with pytest.raises(TaskDataError, match="无法解析 merge-base"):
-        integration._main_touched_member_paths(
+        integration_verify._main_touched_member_paths(
             "refs/heads/nonexistent-branch-xyz", ["t0001_alpha"], repo=context
         )
 
@@ -163,7 +164,7 @@ def _prepare_a06_member_overlap_merge(git_repo):
     merged = _git(git_repo, "merge", "--no-commit", "--no-ff", branch, check=False)
     assert merged.returncode == 0, merged.stderr
     context = RepoContext.for_root(git_repo)
-    auto_tree, conflicts = integration._expected_auto_merge(tip, repo=context)
+    auto_tree, conflicts = integration_verify._expected_auto_merge(tip, repo=context)
     assert not conflicts
     auto_text = _git(git_repo, "show", f"{auto_tree}:{data_path}").stdout
     assert "line1 branch" in auto_text and "line5 main" in auto_text
@@ -177,11 +178,11 @@ def test_a06_member_overlap_merge_claim_matches_precommit(git_repo):
     branch, tip, data_path, auto_tree = _prepare_a06_member_overlap_merge(git_repo)
     context = RepoContext.for_root(git_repo)
     main_touched = set(
-        integration._main_touched_member_paths(tip, [branch], repo=context)
+        integration_verify._main_touched_member_paths(tip, [branch], repo=context)
     )
     assert data_path in main_touched
 
-    staged_tree = integration._validate_merge_staged_scope(
+    staged_tree = integration_verify._validate_merge_staged_scope(
         tip, [branch], member_tips={branch: tip}, repo=context
     )
     assert staged_tree
@@ -193,7 +194,7 @@ def test_a06_member_overlap_merge_claim_matches_precommit(git_repo):
         git_repo, "show", f"{tip}:{data_path}"
     ).stdout
 
-    integration._validate_claimed_merge_commit(
+    integration_verify._validate_claimed_merge_commit(
         merge, tip, names=[branch], member_tips={branch: tip}, repo=context
     )
 
@@ -203,6 +204,6 @@ def test_a06_member_overlap_merge_claim_matches_precommit(git_repo):
         ).stdout.split("\0") if path
     }
     assert data_path in divergence
-    integration._validate_automated_merge_result(divergence, set(), main_touched)
+    integration_verify._validate_automated_merge_result(divergence, set(), main_touched)
     with pytest.raises(TaskDataError, match="自动合并结果"):
-        integration._validate_automated_merge_result(divergence, set(), set())
+        integration_verify._validate_automated_merge_result(divergence, set(), set())

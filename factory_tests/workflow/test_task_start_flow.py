@@ -16,6 +16,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from repo_services import task_state_service as lifecycle_task_state_service
+from repo_services.integration import start as integration_start
+
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
@@ -24,10 +27,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish, run_task_cli
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 def _git(repo, *args, check=True):
@@ -57,7 +61,7 @@ def git_repo(tmp_path, workflow_three_tasks_seed, monkeypatch):
 
 
 def _start(repo, tid="t0001", base=None):
-    integration.cmd_start(argparse.Namespace(tid=tid, base=base, repo=ctx.RepoContext.for_root(repo)))
+    integration_start.cmd_start(argparse.Namespace(tid=tid, base=base, repo=ctx.RepoContext.for_root(repo)))
 
 
 def _task_cli(repo, *args):
@@ -162,7 +166,7 @@ def _finish_commit_cleanup(repo, tid, slug):
         tid, identity["attempt"], identity["execution_id"], "done",
         sha=_git(repo, "rev-parse", "HEAD").stdout.strip(), repo=context,
     )
-    integration._cleanup_worktree(tid, identity["attempt"], identity["execution_id"], repo=context)
+    integration_start._cleanup_worktree(tid, identity["attempt"], identity["execution_id"], repo=context)
     assert not worktree.exists()
     assert _git(repo, "branch", "--list", branch).stdout.strip() == branch
     return identity, branch, branch_head
@@ -285,7 +289,7 @@ def _finish_commit_cleanup(repo, tid, slug):
 # --------------------------------------------------------------------------
 
 def _rewind(repo, tid="t0001", to="todo", yes=True):
-    lifecycle.cmd_rewind(argparse.Namespace(
+    lifecycle_task_state_service.cmd_rewind(argparse.Namespace(
         tid=tid, to=to, reason="撤回", yes=yes, repo=ctx.RepoContext.for_root(repo),
     ))
 

@@ -11,12 +11,16 @@ import pytest
 from git_repo_support import get_controlled_git_env, git_run
 from git_repo_support import entity_schema_text
 from git_repo_support import state_file
-from repo_task import commit_txn, statusline
+from repo_services import commit_txn as commit_txn
+from repo_services import statusline as statusline
 from repo_services import review_service as crs
-from repo_task.context import RepoContext, TaskDataError
-from repo_task.monitoring import git_tree_entries, git_worktree_entries, review_scope_fingerprint, validate_task_core_asset_changes
+from repo_persistence.context import RepoContext, TaskDataError
+from repo_services.monitoring.artifact_checks import git_tree_entries, git_worktree_entries, validate_task_core_asset_changes
+from repo_services.monitoring.review_scope import review_scope_fingerprint
 from review_support import ac_review_section
 from task_flow_support import run_task_cli
+
+from repo_services.integration import start as integration_start
 
 
 SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
@@ -152,8 +156,7 @@ def test_final_snapshot_rejects_duplicate_entry_ids(consumer):
 
 def test_dependency_git_failure_preserves_cause(consumer, monkeypatch):
     import subprocess
-    from repo_task import integration
-    from repo_task.documents import dump_front_matter
+    from repo_persistence.markdown import dump_front_matter
     task = consumer / "docs/tasks/t0001_alpha"
     task.mkdir(parents=True)
     base = git_run(consumer, "rev-parse", "HEAD").stdout.strip()
@@ -171,16 +174,16 @@ def test_dependency_git_failure_preserves_cause(consumer, monkeypatch):
     (task / "handoff.json").write_text(json.dumps(receipt))
     git_run(consumer, "add", "-A")
     git_run(consumer, "commit", "-m", "done dependency")
-    original = integration._git
+    original = integration_start._git
 
     def fail_log(args, **kwargs):
         if args[0] == "log":
             return subprocess.CompletedProcess(args, 128, "", "object database unavailable")
         return original(args, **kwargs)
 
-    monkeypatch.setattr(integration, "_git", fail_log)
+    monkeypatch.setattr(integration_start, "_git", fail_log)
     with pytest.raises(TaskDataError, match="object database unavailable"):
-        integration._dependency_implementations("t0001", repo=RepoContext.for_root(consumer))
+        integration_start._dependency_implementations("t0001", repo=RepoContext.for_root(consumer))
 
 
 # --- Issue #82 / A12：task.py review-status 真实指纹接线与单入口 ---

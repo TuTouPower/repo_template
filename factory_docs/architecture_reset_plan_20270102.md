@@ -353,3 +353,18 @@ git diff --check
 - 死代码清理与历史文件删除有扫描证据、审批记录与独立提交。
 - 全量测试、格式、CLI、断链、模板导出、关键场景与架构检查全部通过。
 - 行数护栏在架构完成后持续生效；所有阶段提交独立可验证，工作区无未记录混入改动。
+
+## 12. 执行记录（2027-01-02）
+
+已执行并验证：
+
+1. **阶段 0**：归档旧计划、放弃 13 个提交并保留备份标签；基线全量测试实测 `1485 passed`。
+2. **阶段 1**：冻结模块映射，新增 `test_architecture.py`：禁止 star import、`exec` 加载与循环依赖，限制分层导入方向。
+3. **阶段 2**：建立 `repo_domain.review` 纯领域模型、`repo_persistence.review_document` 唯一规范解析器与 `repo_services.review_service`；`review-status` 统一评估；severity gate 按处置表最终状态判定（`已修`/`撤回` 不阻断，未解决 `遗留` critical/important 强制 FAIL）；新增 `test_review_severity.py` 状态矩阵；旧 `repo_task/review.py` 与 `review_status.py` 删除。
+4. **阶段 3**：同步 `build_sync_plan` 统一 `status/plan/apply`；AGENTS 两区标记、重复/尾部/软链纳入阻断；`legacy-state` 迁移纳入事务并验证成功迁移与失败回滚；同步文档与错误提示对齐。
+5. **阶段 4**：代码迁入 `repo_domain`、`repo_persistence`、`repo_services`、`repo_cli` 分层包；`store`、`integration`、`monitoring`、`lifecycle` 按职责拆分（受管代码文件均 `<= 1000` 行）；`template_sync` 迁入 `repo_services/sync`；旧 `repo_task/` 与 `template_sync/` 删除；所有分层模块独立导入且无循环依赖。
+6. **阶段 5**：删除确认无调用点的死代码符号（`_id_scan` 四个旧 helper、`tracked_anywhere`、`HANDOFF_TYPES`、`_ledger_tid_sort_key`、`worktree_dirty_summary`、`chain_text`、`retired_spec_paths`、`STATUSLINE_FILE`）。
+7. **阶段 6（部分）**：移除 `repo-cleanup` 公开 skill / 注册表 / 软链 / OpenCode 命令入口，脚本转为内部清理工具并补充 `usage.md` 独立调用说明；现行文档旧包名更新为新分层包名。
+8. **阶段 7**：新增 `code_line_limit.py` 并接入 `test_architecture.py` 与工厂测试 `test_code_line_limit.py`；全量测试除 `test_ledger_guards.py` 单文件导入错误外 `1508 passed`，该导入修复后单文件 `4 passed`；`md_format --check`、`task.py --help`、`repo_sync.py --help`、`skill_registry.py --help`、行数检查通过。
+
+仍待后续阶段处理（不在本轮擅自执行）：文档测试整句中文断言重写、历史证据文件反向引用清理、架构测试扩展到工厂全量门禁提交钩子。计划状态保持 `In Progress`，等待用户确认最终状态。

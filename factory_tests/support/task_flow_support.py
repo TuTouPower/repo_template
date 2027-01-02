@@ -19,10 +19,11 @@ import threading
 from pathlib import Path
 
 from review_support import ensure_review_evidence
-from repo_task import cli as task_cli
-from repo_task import context as ctx
-from repo_task import lifecycle
-from repo_task.documents import parse_front_matter
+from repo_cli import task_cli as task_cli
+from repo_persistence import context as ctx
+from repo_persistence.markdown import parse_front_matter
+
+from repo_services import execution_service as lifecycle_execution_service
 
 _IN_PROCESS_LOCK = threading.Lock()
 
@@ -35,7 +36,7 @@ def _run(args, cwd):
 
 
 def run_task_cli(cwd: Path | str, *args: str) -> subprocess.CompletedProcess[str]:
-    """进程内执行 repo_task.cli.main，返回与 subprocess.run 等价的 CompletedProcess。
+    """进程内执行 repo_cli.task_cli.main，返回与 subprocess.run 等价的 CompletedProcess。
 
     避免每次 CLI 调用重复冷启动 Python 解释器与加载工具链模块，同时严格保存与恢复
     cwd / sys.argv / stdout / stderr，完整保持 sys.exit 与 argparse 退出码语义。
@@ -94,7 +95,7 @@ def mark_done(worktree, tid):
         with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
             try:
                 repo = ctx.RepoContext.for_root(target)
-                lifecycle._close_task(argparse.Namespace(tid=tid), "done", None, repo=repo)
+                lifecycle_execution_service._close_task(argparse.Namespace(tid=tid), "done", None, repo=repo)
             except SystemExit as exc:
                 code = exc.code
                 if code is None:

@@ -8,7 +8,7 @@ import pytest
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task.validation import ValidationError, parse_policy
+from repo_persistence.policy import ValidationError, parse_policy
 
 pytestmark = pytest.mark.contract
 

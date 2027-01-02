@@ -31,28 +31,21 @@ import subprocess
 import sys
 from pathlib import Path
 
-from repo_task import context as ctx
-from repo_task.context import PROGRESS_FILE, RepoContext, TaskDataError
-from repo_task.documents import (
+from repo_persistence import context as ctx
+from repo_persistence.context import PROGRESS_FILE, RepoContext, TaskDataError
+from repo_persistence.markdown import (
     atomic_write_text,
     extract_ac_statuses,
     extract_h2_section_lines,
     parse_front_matter as _parse_front_matter,
     validate_draft_task_documents,
 )
-from repo_task.git_ops import _git
-from repo_task.monitoring import (
-    REVIEW_PROCESS_FILES,
-    REVIEW_PROMPT_OUTPUT_FILES,
-    review_scope_fingerprint as monitoring_scope_fingerprint,
-)
-from repo_task.store import (
-    load_review_templates,
-    resolve_baseline_spec_text,
-    resolve_task_location,
-    task_record,
-)
-from repo_task.specs import load_spec, parse_spec_slug_list
+from repo_persistence.git_runner import _git
+from repo_services.monitoring.artifact_checks import REVIEW_PROCESS_FILES, REVIEW_PROMPT_OUTPUT_FILES
+from repo_services.monitoring.review_scope import review_scope_fingerprint as monitoring_scope_fingerprint
+from repo_persistence.task_location import load_review_templates, resolve_baseline_spec_text, resolve_task_location
+from repo_persistence.task_store import task_record
+from repo_services.specs import load_spec, parse_spec_slug_list
 
 PLACEHOLDER_RE = re.compile(
     r"\{(tid|slug|spec_path|task_dir_rel|task_dir|repo_root|diff_anchor|review_level|contract_section|context_section|review_scope_fingerprint)\}"
@@ -64,7 +57,7 @@ PROMPT_OUT_DIR = ".scratch/review_prompts"
 
 
 def parse_front_matter(task_path: Path) -> dict:
-    """front matter 解析统一委托 repo_task.documents；格式非法以 sys.exit 终止。"""
+    """front matter 解析统一委托 repo_persistence.markdown；格式非法以 sys.exit 终止。"""
     try:
         fm, _ = _parse_front_matter(task_path)
     except TaskDataError as error:
@@ -221,7 +214,7 @@ def validate_review_freeze_gate(
 ) -> None:
     """派审前冻结门禁：AC 非空且唯一全勾、Markdown 零漂移、无未分类未跟踪文件、旁支草稿合法。"""
     # 1. AC 勾选完整性（必须至少有 1 条 AC 且无重复 ID）
-    from repo_task.documents import _extract_markdown_section, _strip_code_blocks
+    from repo_persistence.markdown import _extract_markdown_section, _strip_code_blocks
 
     ac_statuses = extract_ac_statuses(spec_text)
     if not ac_statuses:
@@ -375,7 +368,7 @@ def contract_drift_notice(
 ) -> str:
     """契约区相对基线有变更时返回追加给 reviewer 的警告块（A04/C90）。
 
-    基线读取统一委托 repo_task.store.resolve_baseline_spec_text（从 spec_source_sha 读取）。
+    基线读取统一委托 repo_persistence.task_location.resolve_baseline_spec_text（从 spec_source_sha 读取）。
     忽略仅 checkbox 勾选状态（[ ] -> [x]）的变化。
     基线读取或 Git 失败时直接 sys.exit 阻断渲染，不降级为无 drift；
     基线 spec 真实无「## 契约区」小节时返回明确业务提示块。

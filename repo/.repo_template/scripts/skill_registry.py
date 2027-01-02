@@ -326,7 +326,7 @@ def main():
     _, after = tail.split(END, 1)
     expected = before + render_registry() + after
     if args.write:
-        from repo_task.documents import atomic_write_text
+        from repo_persistence.markdown import atomic_write_text
 
         try:
             atomic_write_text(path, expected)

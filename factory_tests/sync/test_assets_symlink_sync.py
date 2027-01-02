@@ -19,8 +19,8 @@ SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from template_sync import context as ctx
-from template_sync.assets import (
+from repo_services.sync import context as ctx
+from repo_services.sync.assets import (
     _file_differs,
     hard_sync_status,
     sync_dir,

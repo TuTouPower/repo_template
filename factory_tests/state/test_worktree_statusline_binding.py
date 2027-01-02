@@ -19,9 +19,10 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 from git_repo_support import state_dir, state_file
 
-from repo_task import context as ctx
-from repo_task import statusline, worktrees
-from repo_task.context import RepoContext
+from repo_persistence import context as ctx
+from repo_services import statusline as statusline
+from repo_services import worktrees as worktrees
+from repo_persistence.context import RepoContext
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -360,7 +361,7 @@ def test_ensure_links_ignored_writes_escaped_rule(git_repo, monkeypatch):
 
     monkeypatch.setattr(worktrees, "_untracked_in", fake_untracked)
     worktrees._ensure_links_ignored(worktree, ["a[1].env"], repo=_repo_ctx(git_repo))
-    from repo_task.locks import git_common_dir
+    from repo_persistence.locks import git_common_dir
     exclude = git_common_dir(git_repo) / "info" / "exclude"
     text = exclude.read_text(encoding="utf-8")
     assert r"/a\[1\].env" in text

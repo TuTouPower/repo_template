@@ -17,7 +17,7 @@ from render_review_prompts import (
     parse_front_matter,
     render_review_prompts,
 )
-from repo_task.context import RepoContext
+from repo_persistence.context import RepoContext
 
 REAL_TEMPLATES_DIR = FACTORY_ROOT / "repo/.repo_template/docs" / "review_prompts"
 REAL_VALIDATE_DIFF_ANCHOR = rrp.validate_diff_anchor

@@ -16,13 +16,13 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import spikes as spikes_mod
 from functools import partial
-from repo_task.context import RepoContext
+from repo_persistence.context import RepoContext
 from _id_scan import IdScanError
-from repo_task.context import CREATED_AT_RE, TaskDataError
-from repo_task.documents import parse_front_matter, write_front_matter
-from repo_task.entity_schema import schema_document
-from repo_task.finalization import check_finalization, validate_spike
-from repo_task.spikes import (
+from repo_persistence.context import CREATED_AT_RE, TaskDataError
+from repo_persistence.markdown import parse_front_matter, write_front_matter
+from repo_domain.entity import schema_document
+from repo_services.finalization import check_finalization, validate_spike
+from repo_services.spikes import (
     SpikeMetadataError,
     find_spike_dir,
     validate_spike_metadata,
@@ -732,7 +732,7 @@ def test_spikes_list_warns_on_corrupted_front_matter(tmp_path, monkeypatch, caps
 
 def test_finalization_references_respect_right_ascii_word_boundary():
     """审阅 #5：finalization._references 不把 s1000ms/d128bit 误当正式引用，汉字紧邻仍识别。"""
-    from repo_task.finalization import _references
+    from repo_services.finalization import _references
 
     prose = "延迟 s1000ms 与总线 d128bit，参考d0001。详见 s0002。"
     assert _references(prose, "s") == {"s0002"}

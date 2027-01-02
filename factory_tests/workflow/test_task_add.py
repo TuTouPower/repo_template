@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from repo_persistence import task_store as store_task_store
+
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
@@ -22,10 +24,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -170,7 +173,7 @@ def test_add_concurrent_readers_never_observe_unfilled_or_partial_dir(git_repo):
         def poll_scan():
             while not stop.is_set():
                 try:
-                    store.scan_tasks(repo=repo_ctx)
+                    store_task_store.scan_tasks(repo=repo_ctx)
                 except Exception as error:
                     anomalies.append(f"{tid}: scan_tasks error {error}")
 

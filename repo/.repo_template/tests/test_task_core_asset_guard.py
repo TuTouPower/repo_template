@@ -14,12 +14,9 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import pytest
-import repo_task.context as ctx
-from repo_task.context import TaskDataError
-from repo_task.monitoring import (
-    TASK_CORE_ASSET_NAMES,
-    validate_task_core_asset_changes,
-)
+import repo_persistence.context as ctx
+from repo_persistence.context import TaskDataError
+from repo_services.monitoring.artifact_checks import TASK_CORE_ASSET_NAMES, validate_task_core_asset_changes
 
 pytestmark = pytest.mark.contract
 

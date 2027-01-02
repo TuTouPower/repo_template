@@ -18,7 +18,7 @@ from _runtime import require_python, run
 require_python()
 
 import argparse
-from repo_task.context import RepoContext, TaskDataError
+from repo_persistence.context import RepoContext, TaskDataError
 import re
 import sys
 from pathlib import Path
@@ -33,14 +33,14 @@ from _id_scan import (
     parse_entry_dir_name,
 )
 from md_format import MdFormatError, format_file
-from repo_task import context as ctx
-from repo_task.documents import (
+from repo_persistence import context as ctx
+from repo_persistence.markdown import (
     parse_front_matter,
     parse_front_matter_text,
     write_front_matter,
 )
-from repo_task.finalization import validate_spike
-from repo_task.spikes import (
+from repo_services.finalization import validate_spike
+from repo_services.spikes import (
     SLUG_RE,
     SpikeMetadataError,
     _canonical_sid,

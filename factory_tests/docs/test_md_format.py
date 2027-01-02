@@ -18,7 +18,7 @@ from git_repo_support import get_controlled_git_env
 import md_format as mdf
 
 
-from repo_task.context import RepoContext
+from repo_persistence.context import RepoContext
 
 def _git(repo, *args):
     return subprocess.run(

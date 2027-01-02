@@ -110,7 +110,7 @@ def test_render_cli_syncs_authoritative_output_and_cleans_level_switch(render_re
     assert scope_line in new_code
     assert scope_line in new_test
 
-    from repo_task.documents import parse_front_matter, write_front_matter
+    from repo_persistence.markdown import parse_front_matter, write_front_matter
 
     progress = worktree / "docs/tasks/t0001_alpha/progress.md"
     fm, body = parse_front_matter(progress)
@@ -134,7 +134,7 @@ def test_render_cli_rejects_stale_todo_copy(render_repo):
 
 def test_render_cli_allows_done_task_for_review_repair(render_repo):
     """review_repair：done + 登记 worktree 仍可重新渲染补审。"""
-    from repo_task.documents import parse_front_matter, write_front_matter
+    from repo_persistence.markdown import parse_front_matter, write_front_matter
 
     worktree = _start_ready(render_repo, "t0001")
     progress = worktree / "docs/tasks/t0001_alpha/progress.md"

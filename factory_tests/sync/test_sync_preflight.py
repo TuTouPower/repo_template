@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from repo_task.entity_schema import ENTITY_SPECS
-from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
-from template_sync.apply import cmd_apply
-from template_sync.status_plan import cmd_plan, cmd_status
+from repo_domain.entity import ENTITY_SPECS
+from repo_persistence.transaction_store import SYNC_TRANSACTION_DIR, state_transaction
+from repo_services.sync.apply import cmd_apply
+from repo_services.sync.status_plan import cmd_plan, cmd_status
 from test_repo_sync import _commit_consumer_baseline, env
 
 
@@ -262,7 +262,7 @@ def test_legacy_state_migration_failure_restores_legacy_and_state(env, monkeypat
     env["state_file"].unlink()
     _commit_consumer_baseline(consumer)
     sync = env["sync"].__class__.for_consumer(consumer, source_override=str(src))
-    monkeypatch.setattr("template_sync.apply._run_tests", lambda _root: False)
+    monkeypatch.setattr("repo_services.sync.apply._run_tests", lambda _root: False)
     assert cmd_apply(Namespace(sync=sync, skip_tests=False, decisions={})) == 1
     assert legacy.exists()
     assert "旧规则" in json.loads(legacy.read_text(encoding="utf-8"))["user_prompts"][0]["text"]
@@ -270,7 +270,7 @@ def test_legacy_state_migration_failure_restores_legacy_and_state(env, monkeypat
 
 
 def test_legacy_state_error_guidance_points_to_existing_sync_doc_section(env):
-    from template_sync.state import missing_state_message
+    from repo_services.sync.state import missing_state_message
     doc = (Path(__file__).resolve().parents[2] / "repo/.repo_template/docs/sync.md").read_text(encoding="utf-8")
     assert "## 旧布局 state 迁移" in doc
     legacy = env["sync"].legacy_state_path()

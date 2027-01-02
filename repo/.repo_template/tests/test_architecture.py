@@ -10,6 +10,7 @@ import pytest
 pytestmark = pytest.mark.contract
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
+TESTS_DIR = Path(__file__).resolve().parent
 TARGET_LAYERS = ("repo_domain", "repo_persistence", "repo_services", "repo_cli")
 ALLOWED_LAYER_IMPORTS = {
     "repo_domain": {"repo_domain"},
@@ -140,3 +141,18 @@ def test_target_layer_modules_import_independently():
             timeout=30,
         )
         assert result.returncode == 0, f"{module}: {result.stderr}"
+
+
+def test_legacy_packages_are_removed():
+    assert not (SCRIPTS_DIR / "repo_task").exists()
+    assert not (SCRIPTS_DIR / "template_sync").exists()
+
+
+def test_managed_code_line_limit():
+    violations = []
+    for root in (SCRIPTS_DIR, TESTS_DIR):
+        for path in _python_files(root):
+            lines = len(path.read_text(encoding="utf-8").splitlines())
+            if lines > 1000:
+                violations.append(f"{path.relative_to(SCRIPTS_DIR.parent)}: {lines}")
+    assert not violations, "\n".join(violations)

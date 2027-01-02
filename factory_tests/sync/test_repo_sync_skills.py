@@ -18,19 +18,19 @@ import pytest
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from template_sync import context as ctx
-from template_sync.agents_merge import _apply_agents_sectioned, agents_section_status
-from template_sync.apply import _assert_distributable_tree, cmd_apply
-from template_sync.assets import retired_template_warnings, sync_dir, sync_file
-from template_sync.cli import _parse_decisions, main as repo_sync_main
-from template_sync.common import _detect_json_indent, _git as sync_git
-from template_sync.gates import _run_tests
-from template_sync.hooks import (
+from repo_services.sync import context as ctx
+from repo_services.sync.agents_merge import _apply_agents_sectioned, agents_section_status
+from repo_services.sync.apply import _assert_distributable_tree, cmd_apply
+from repo_services.sync.assets import retired_template_warnings, sync_dir, sync_file
+from repo_services.sync.cli import _parse_decisions, main as repo_sync_main
+from repo_services.sync.common import _detect_json_indent, _git as sync_git
+from repo_services.sync.gates import _run_tests
+from repo_services.sync.hooks import (
     _RETIRED_MERGE_GUARD_COMMAND,
     cmd_install_hooks,
     migrate_retired_hooks,
 )
-from template_sync.shared_files import (
+from repo_services.sync.shared_files import (
     _PRETTIERIGNORE_HEADER,
     _PRETTIERIGNORE_OLD_HEADER,
     _sanitize_mcp_servers,
@@ -38,7 +38,7 @@ from template_sync.shared_files import (
     merge_mcp,
     merge_prettierignore,
 )
-from template_sync.skills_links import (
+from repo_services.sync.skills_links import (
     _skill_description,
     cmd_link_skills,
     opencode_commands_status,
@@ -47,8 +47,8 @@ from template_sync.skills_links import (
     symlink_status,
     sync_opencode_commands,
 )
-from template_sync.source import assert_not_self, resolve_src, source_identity
-from template_sync.state import (
+from repo_services.sync.source import assert_not_self, resolve_src, source_identity
+from repo_services.sync.state import (
     active_prompts,
     cmd_init,
     cmd_prompt,
@@ -56,7 +56,7 @@ from template_sync.state import (
     read_state,
     write_state,
 )
-from template_sync.status_plan import cmd_plan, cmd_status
+from repo_services.sync.status_plan import cmd_plan, cmd_status
 from export_template import export_template
 from review_support import configure_project_verification
 

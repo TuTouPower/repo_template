@@ -7,11 +7,11 @@ from pathlib import Path
 
 from _id_scan import validate_snapshot_ids
 import repo_cleanup
-from repo_task import context as ctx
-from repo_task.attempts import current_attempt_record
-from repo_task.documents import parse_front_matter
-from repo_task.ledger import ledger_read
-from repo_task.monitoring import review_scope_fingerprint
+from repo_persistence import context as ctx
+from repo_services.attempts import current_attempt_record
+from repo_persistence.markdown import parse_front_matter
+from repo_persistence.ledger_store import ledger_read
+from repo_services.monitoring.review_scope import review_scope_fingerprint
 from repo_services.review_service import evaluate_review
 from task_flow_support import _run, finish_cli, git_in, prepare_finish, run_task_cli
 

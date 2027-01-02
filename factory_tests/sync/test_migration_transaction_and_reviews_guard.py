@@ -12,12 +12,12 @@ import pytest
 SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from repo_task.context import common_state_dir
-from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
-from template_sync import context as ctx
-from template_sync.common import finished_legacy_transactions
+from repo_persistence.context import common_state_dir
+from repo_persistence.transaction_store import SYNC_TRANSACTION_DIR, state_transaction
+from repo_services.sync import context as ctx
+from repo_services.sync.common import finished_legacy_transactions
 from migration_support import exercise_migrations, findings
-from template_sync.reviews_migration import (
+from repo_services.sync.reviews_migration import (
     ReviewPlan,
     _plan_reviews,
     migrate_reviews,

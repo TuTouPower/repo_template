@@ -6,8 +6,8 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task.documents import extract_ac_statuses, parse_front_matter
-from repo_task.monitoring import review_scope_fingerprint
+from repo_persistence.markdown import extract_ac_statuses, parse_front_matter
+from repo_services.monitoring.review_scope import review_scope_fingerprint
 
 TASK_TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "docs" / "task_template"
 

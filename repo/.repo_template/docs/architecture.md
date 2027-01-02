@@ -108,4 +108,4 @@ merge 必须获得用户明确授权。内容门禁要求 Git 2.38 或更高版�
 
 ## 实体协议（v4）与原子写
 
-`.repo_template/entity_schema.json` 为 **version 4**（声明 `task` / `spike` / `finding` 三类实体与规范四位路径；运行期拒绝 v1/v2/v3 或三位/五位 ID，`0000` 占位仅允许在模板中使用）。三类仓级编号共用 `TASK_ID_LOCK_NAME` 排他锁扫描本机分支、远端跟踪分支、tag、历史与全部 worktree/index 分配唯一四位号。全部权威文件写入统一使用 `repo_task.documents.atomic_write_text`（tmp + fsync + `os.replace`）。`handoff.json` 由 `repo_task.handoff` 单点校验，工作区核心资产哈希比较基于 Git `clean`/EOL 规范化后的 blob OID。
+`.repo_template/entity_schema.json` 为 **version 4**（声明 `task` / `spike` / `finding` 三类实体与规范四位路径；运行期拒绝 v1/v2/v3 或三位/五位 ID，`0000` 占位仅允许在模板中使用）。三类仓级编号共用 `TASK_ID_LOCK_NAME` 排他锁扫描本机分支、远端跟踪分支、tag、历史与全部 worktree/index 分配唯一四位号。全部权威文件写入统一使用 `repo_persistence.markdown.atomic_write_text`（tmp + fsync + `os.replace`）。`handoff.json` 由 `repo_domain.handoff` 单点校验，工作区核心资产哈希比较基于 Git `clean`/EOL 规范化后的 blob OID。

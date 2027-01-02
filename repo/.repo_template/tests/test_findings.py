@@ -14,9 +14,9 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import findings as findings_mod
-from repo_task.context import CREATED_AT_RE, RepoContext
-from repo_task.documents import parse_front_matter
-from repo_task.entity_schema import schema_document
+from repo_persistence.context import CREATED_AT_RE, RepoContext
+from repo_persistence.markdown import parse_front_matter
+from repo_domain.entity import schema_document
 
 pytestmark = pytest.mark.contract
 

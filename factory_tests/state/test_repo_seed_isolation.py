@@ -254,7 +254,7 @@ from pathlib import Path
 repo_path = Path(sys.argv[1]).resolve()
 release = Path(sys.argv[2])
 sys.path.insert(0, str(repo_path / ".repo_template" / "scripts"))
-from repo_task.locks import git_common_lock, CONTROL_LOCK_NAME
+from repo_persistence.locks import git_common_lock, CONTROL_LOCK_NAME
 
 with git_common_lock(repo_path, CONTROL_LOCK_NAME):
     sys.stdout.write("ACQUIRED\\n")
@@ -287,7 +287,7 @@ from pathlib import Path
 
 repo_path = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(repo_path / ".repo_template" / "scripts"))
-from repo_task.locks import git_common_lock, CONTROL_LOCK_NAME
+from repo_persistence.locks import git_common_lock, CONTROL_LOCK_NAME
 
 with git_common_lock(repo_path, CONTROL_LOCK_NAME):
     sys.stdout.write("B_SUCCESS\\n")

@@ -19,8 +19,14 @@ from task_flow_support import finish_cli
 from test_dispatch_integration import _git, _task_cli, _worktree, git_repo
 from test_finish_atomic import _committed_journal, _snapshot
 from test_finish_txn_contract import TID, TASK_REL, _begin, controlled_env, txn_repo
-from repo_task import commit_txn, context as ctx, control, lifecycle, monitoring, recovery
-from repo_task import locks
+from repo_services import commit_txn as commit_txn
+from repo_persistence import context as ctx
+from repo_services import control as control
+from repo_services import recovery as recovery
+from repo_persistence import locks as locks
+
+from repo_services import execution_service as lifecycle_execution_service
+from repo_services.monitoring import review_scope as monitoring_review_scope
 
 OWNER = "owner-repair"
 
@@ -206,12 +212,12 @@ def test_verify_post_commit_scope_fingerprint_failure_is_diagnostic(git_repo, mo
 
     _, worktree, _ = _ready(git_repo)
     monkeypatch.setattr(
-        monitoring, "review_scope_fingerprint",
+        monitoring_review_scope, "review_scope_fingerprint",
         lambda *args, **kwargs: (_ for _ in ()).throw(ctx.TaskDataError("disk failure")),
     )
     repo = ctx.RepoContext.for_root(worktree)
     with pytest.raises(SystemExit) as exc:
-        lifecycle._verify_post_commit_scope("scope", "anchor", TASK_REL, TID, repo=repo)
+        lifecycle_execution_service._verify_post_commit_scope("scope", "anchor", TASK_REL, TID, repo=repo)
     assert "指纹重算失败" in str(exc.value)
 
 

@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from repo_services.integration import start as integration_start
+
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
@@ -22,10 +24,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -120,7 +123,7 @@ def test_start_compensates_when_worktree_creation_fails(git_repo, monkeypatch):
     def fail_create(*args, **kwargs):
         raise ctx.TaskDataError("模拟 worktree 创建失败")
 
-    monkeypatch.setattr(integration, "create_worktree", fail_create)
+    monkeypatch.setattr(integration_start, "create_worktree", fail_create)
 
     with pytest.raises(SystemExit, match="主仓.*未修改"):
         _start(git_repo)
@@ -136,7 +139,7 @@ def test_start_compensates_when_local_config_link_fails(git_repo, monkeypatch):
     def fail_link(*args, **kwargs):
         raise OSError("模拟本地配置软链失败")
 
-    monkeypatch.setattr(integration, "link_local_files", fail_link)
+    monkeypatch.setattr(integration_start, "link_local_files", fail_link)
 
     with pytest.raises(SystemExit, match="主仓.*未修改"):
         _start(git_repo)
@@ -196,7 +199,7 @@ def test_list_and_show_read_completed_state_from_branch(git_repo):
 
 @pytest.mark.parametrize('partial', ['branch', 'worktree'])
 def test_start_timeout_reports_unconfirmed_resources_without_deleting_them(git_repo, monkeypatch, partial):
-    from repo_task import worktrees
+    from repo_services import worktrees as worktrees
     original_git = worktrees._git
 
     def interrupted_add(args, **kwargs):
@@ -211,7 +214,7 @@ def test_start_timeout_reports_unconfirmed_resources_without_deleting_them(git_r
     monkeypatch.setattr(worktrees, '_git', interrupted_add)
     head = _git(git_repo, 'rev-parse', 'HEAD').stdout.strip()
     with pytest.raises(SystemExit, match='创建结果未确认'):
-        integration.cmd_start(argparse.Namespace(tid='t0001', base=None, repo=ctx.RepoContext.for_root(git_repo)))
+        integration_start.cmd_start(argparse.Namespace(tid='t0001', base=None, repo=ctx.RepoContext.for_root(git_repo)))
     assert _git(git_repo, 'rev-parse', 'HEAD').stdout.strip() == head
     assert _git(git_repo, 'rev-parse', '--verify', 'refs/heads/t0001_alpha').stdout.strip() == head
     assert _worktree_path(git_repo, 't0001').exists() == (partial == 'worktree')

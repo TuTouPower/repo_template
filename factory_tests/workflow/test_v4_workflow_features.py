@@ -9,10 +9,12 @@ import pytest
 
 from factory_paths import FACTORY_ROOT
 from git_repo_support import fast_copy_repo
-from repo_task.context import RepoContext, TaskDataError
-from repo_task.documents import parse_front_matter, write_front_matter
-from repo_task.monitoring import classify_governance_dirty_paths, read_verification_summary
+from repo_persistence.context import RepoContext, TaskDataError
+from repo_persistence.markdown import parse_front_matter, write_front_matter
+from repo_services.monitoring.governance import classify_governance_dirty_paths, read_verification_summary
 from task_flow_support import finish_cli, git_in, prepare_finish, run_task_cli
+
+from repo_services import rebase_service as lifecycle_rebase_service
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 
@@ -290,7 +292,6 @@ def test_rebase_rejects_backward_and_unrelated_onto_and_preserves_snapshot_on_ro
     git_repo: Path, monkeypatch,
 ) -> None:
     import argparse
-    from repo_task import lifecycle
 
     owner = "owner-rebase-guards"
     base_old = git_in(git_repo, "rev-parse", "HEAD").stdout.strip()
@@ -313,7 +314,7 @@ def test_rebase_rejects_backward_and_unrelated_onto_and_preserves_snapshot_on_ro
     git_in(git_repo, "add", "step1.txt")
     git_in(git_repo, "commit", "-m", "main conflict")
 
-    real_git = lifecycle._git
+    real_git = lifecycle_rebase_service._git
     apply_calls = {"n": 0}
 
     def flaky_git(args_list, **kwargs):
@@ -322,9 +323,9 @@ def test_rebase_rejects_backward_and_unrelated_onto_and_preserves_snapshot_on_ro
             return subprocess.CompletedProcess(args_list, 1, "", "simulated apply failure")
         return real_git(args_list, **kwargs)
 
-    monkeypatch.setattr(lifecycle, "_git", flaky_git)
+    monkeypatch.setattr(lifecycle_rebase_service, "_git", flaky_git)
     with pytest.raises(SystemExit) as exc:
-        lifecycle.cmd_rebase(
+        lifecycle_rebase_service.cmd_rebase(
             argparse.Namespace(tid="t0001", owner_id=owner, onto=None, repo=RepoContext.for_root(wt))
         )
     assert apply_calls["n"] == 2
@@ -339,7 +340,7 @@ def test_rebase_rejects_backward_and_unrelated_onto_and_preserves_snapshot_on_ro
 
 
 def test_changing_or_clearing_spec_invalidates_review_scope_and_blocks_finish(git_repo: Path) -> None:
-    from repo_task.monitoring import review_scope_fingerprint
+    from repo_services.monitoring.review_scope import review_scope_fingerprint
 
     owner = "owner-spec-scope"
     spec_dir = git_repo / "docs/specs"
@@ -380,8 +381,7 @@ def test_rebase_hardening_shadowed_delete_rollback_non_running_tag_literal_and_p
 ) -> None:
     """#1/#2/#3/#4/#5/#6/#7：覆盖 rebase 全套边界与数据安全回归。"""
     import argparse
-    from repo_task import lifecycle
-    from repo_task.monitoring import review_scope_fingerprint
+    from repo_services.monitoring.review_scope import review_scope_fingerprint
 
     owner = "owner-rebase-hardening"
     (git_repo / "victim.txt").write_text("tracked\n", encoding="utf-8")
@@ -415,20 +415,20 @@ def test_rebase_hardening_shadowed_delete_rollback_non_running_tag_literal_and_p
 
     # #2/#3：append_audit 抛异常时，快照尚未提前删除且整体回滚至 old_anchor
     (wt / "victim.txt").write_text("user-edit\n", encoding="utf-8")
-    real_audit = lifecycle.append_audit
+    real_audit = lifecycle_rebase_service.append_audit
 
     def boom_audit(*_a, **_kw):
         raise OSError("audit disk full")
 
-    monkeypatch.setattr(lifecycle, "append_audit", boom_audit)
+    monkeypatch.setattr(lifecycle_rebase_service, "append_audit", boom_audit)
     with pytest.raises(SystemExit, match="audit disk full"):
-        lifecycle.cmd_rebase(
+        lifecycle_rebase_service.cmd_rebase(
             argparse.Namespace(tid="t0001", owner_id=owner, onto=None, repo=RepoContext.for_root(wt))
         )
     assert git_in(wt, "rev-parse", "HEAD").stdout.strip() == old_anchor
     assert (wt / "victim.txt").read_text(encoding="utf-8") == "user-edit\n"
     assert git_in(wt, "show-ref", "--verify", "refs/repo-task-rebase/t0001", check=False).returncode != 0
-    monkeypatch.setattr(lifecycle, "append_audit", real_audit)
+    monkeypatch.setattr(lifecycle_rebase_service, "append_audit", real_audit)
 
     # #6 + #5 + #7：含通配符路径 `[id].txt` 的 intent-to-add + 同名 tag `main` 下 rebase 成功，且旧 PASS 失效
     (wt / "[id].txt").write_text("literal glob\n", encoding="utf-8")
@@ -454,7 +454,7 @@ def test_rebase_hardening_shadowed_delete_rollback_non_running_tag_literal_and_p
 def test_write_front_matter_many_rolls_back_earlier_files_on_replace_failure(tmp_path: Path, monkeypatch) -> None:
     """#8：批量写 front matter 中途 replace 失败时，已替换的前序文件必须完整回滚。"""
     import os
-    from repo_task.documents import write_front_matter_many
+    from repo_persistence.markdown import write_front_matter_many
 
     p1 = tmp_path / "p1.md"
     p2 = tmp_path / "p2.md"
@@ -484,7 +484,7 @@ def test_write_front_matter_many_rolls_back_earlier_files_on_replace_failure(tmp
 
 def test_e2e_evidence_gate_archive_on_run_close_and_integrate_verify_receipt(git_repo: Path) -> None:
     """#33/#34/#35/#37：实景 E2E 门禁 + run-close 归档防丢失 + 黑盒摘要绑定指纹 + integrate --verify 凭证。"""
-    from repo_task.monitoring import review_scope_fingerprint
+    from repo_services.monitoring.review_scope import review_scope_fingerprint
 
     owner = "owner-e2e-gate"
     gi = git_repo / ".gitignore"
@@ -590,7 +590,7 @@ def test_e2e_evidence_gate_archive_on_run_close_and_integrate_verify_receipt(git
 
 def test_integrate_3way_spec_conflict_blocks_independent_main_spec_edit(git_repo: Path) -> None:
     """#24：主干独立修改 task spec 时，A06 不得静默覆盖主干改动。"""
-    from repo_task.integration import _is_pure_todo_to_done_member_conflict
+    from repo_services.integration.merge import _is_pure_todo_to_done_member_conflict
 
     spec_dir = git_repo / "docs/specs"
     spec_dir.mkdir(parents=True, exist_ok=True)
@@ -669,7 +669,6 @@ def test_rebase_protects_unstaged_dir_replacement_rename_source_and_ita_on_rollb
     """R2 #1/#2/#3/#11：未暂存同名目录替换、重命名源路径遮挡、intent-to-add 后期/前期回滚均不得丢失文件。"""
     import argparse
     import shutil
-    from repo_task import lifecycle
 
     owner = "owner-rebase-r2"
     (git_repo / "file_a.txt").write_text("tracked A\n", encoding="utf-8")
@@ -712,27 +711,27 @@ def test_rebase_protects_unstaged_dir_replacement_rename_source_and_ita_on_rollb
     (wt / "file_a.txt").write_text("dirty-a\n", encoding="utf-8")
     (wt / "ita_precious.py").write_text("PRECIOUS = 1\n", encoding="utf-8")
     git_in(wt, "add", "-N", "ita_precious.py")
-    real_audit = lifecycle.append_audit
-    monkeypatch.setattr(lifecycle, "append_audit", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("late fail")))
+    real_audit = lifecycle_rebase_service.append_audit
+    monkeypatch.setattr(lifecycle_rebase_service, "append_audit", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("late fail")))
     with pytest.raises(SystemExit, match="late fail"):
-        lifecycle.cmd_rebase(
+        lifecycle_rebase_service.cmd_rebase(
             argparse.Namespace(tid="t0001", owner_id=owner, onto=None, repo=RepoContext.for_root(wt))
         )
     assert (wt / "ita_precious.py").read_text(encoding="utf-8") == "PRECIOUS = 1\n"
     assert " A ita_precious.py" in git_in(wt, "status", "--short").stdout
-    monkeypatch.setattr(lifecycle, "append_audit", real_audit)
+    monkeypatch.setattr(lifecycle_rebase_service, "append_audit", real_audit)
 
     # R2 #11：前期 stash create 阶段抛异常时，已摘除的 intent-to-add 仍须自动恢复
-    real_git = lifecycle._git
+    real_git = lifecycle_rebase_service._git
 
     def fail_stash_create(args_list, **kwargs):
         if args_list[:2] == ["stash", "create"]:
             raise OSError("early stash boom")
         return real_git(args_list, **kwargs)
 
-    monkeypatch.setattr(lifecycle, "_git", fail_stash_create)
+    monkeypatch.setattr(lifecycle_rebase_service, "_git", fail_stash_create)
     with pytest.raises(SystemExit, match="early stash boom"):
-        lifecycle.cmd_rebase(
+        lifecycle_rebase_service.cmd_rebase(
             argparse.Namespace(tid="t0001", owner_id=owner, onto=None, repo=RepoContext.for_root(wt))
         )
     assert (wt / "ita_precious.py").read_text(encoding="utf-8") == "PRECIOUS = 1\n"
@@ -742,7 +741,7 @@ def test_rebase_protects_unstaged_dir_replacement_rename_source_and_ita_on_rollb
 def test_write_front_matter_many_reports_rollback_failures_explicitly(tmp_path: Path, monkeypatch) -> None:
     """R2 #10：批量写回滚也失败时不得静默吞错，必须抛出 DocumentWriteError 并列出未恢复路径。"""
     import os
-    from repo_task.documents import DocumentWriteError, write_front_matter_many
+    from repo_persistence.markdown import DocumentWriteError, write_front_matter_many
 
     p1 = tmp_path / "p1.md"
     p2 = tmp_path / "p2.md"
@@ -836,7 +835,7 @@ def test_e2e_claims_archive_idempotency_cleanup_retention_pure_doc_and_preflight
 ) -> None:
     """R2 #12/#14/#16/#17/#20：E2E 声明核对、归档幂等/冲突、清理保护、纯文档边界与 preflight --ref。"""
     import repo_cleanup
-    from repo_task.integration import _preserve_worktree_e2e_evidence
+    from repo_services.integration.start import _preserve_worktree_e2e_evidence
 
     owner = "owner-e2e-r2"
     gi = git_repo / ".gitignore"

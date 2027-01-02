@@ -3,7 +3,7 @@
 旧写法用固定 ``settings.json.tmp`` + ``Path.replace``：replace 抛错时临时文件
 残留，事务虽标记 rolled_back 并输出「已完整回滚」，但下一轮 ``_preflight`` 的
 干净工作区检查（含未跟踪文件）会被该残留阻断。改用
-``repo_task.documents.atomic_write_text`` 后，清理失败会传播残留路径，事务保留
+``repo_persistence.markdown.atomic_write_text`` 后，清理失败会传播残留路径，事务保留
 restore_failed，恢复命令须在残留消失后才能收尾。
 """
 
@@ -12,14 +12,14 @@ import json
 from pathlib import Path
 
 import pytest
-import repo_task.documents as documents
+import repo_persistence.markdown as documents
 from git_repo_support import install_fake_md_kx
-from repo_task.file_transaction import SYNC_TRANSACTION_DIR, open_transactions, state_transaction
-from template_sync import context as ctx
-from template_sync import transaction as txn_module
-from template_sync.apply import cmd_apply
-from template_sync.hooks import _RETIRED_MERGE_GUARD_COMMAND, migrate_retired_hooks
-from template_sync.transaction import cmd_transaction
+from repo_persistence.transaction_store import SYNC_TRANSACTION_DIR, open_transactions, state_transaction
+from repo_services.sync import context as ctx
+from repo_services.sync import transaction as txn_module
+from repo_services.sync.apply import cmd_apply
+from repo_services.sync.hooks import _RETIRED_MERGE_GUARD_COMMAND, migrate_retired_hooks
+from repo_services.sync.transaction import cmd_transaction
 from test_repo_sync import env, _git, _commit_consumer_baseline
 
 

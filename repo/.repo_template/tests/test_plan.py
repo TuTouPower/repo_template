@@ -1,4 +1,4 @@
-"""repo_task.plan.compute_batch_plan 行为级回归（批计划算法唯一权威）。"""
+"""repo_services.plan.compute_batch_plan 行为级回归（批计划算法唯一权威）。"""
 
 import sys
 from pathlib import Path
@@ -8,8 +8,8 @@ import pytest
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-import repo_task.context as ctx  # noqa: E402
-from repo_task.plan import (  # noqa: E402
+import repo_persistence.context as ctx  # noqa: E402
+from repo_services.plan import (  # noqa: E402
     compute_batch_plan,
     compute_queue_topology,
     compute_serial_plan,
@@ -202,7 +202,7 @@ def test_active_head_kind_continue_and_copy_annotation():
 
 
 def test_unlock_rows_and_stop_reason_for_join():
-    from repo_task.plan import _unlock_rows
+    from repo_services.plan import _unlock_rows
 
     nodes = [
         node("t0023", "runnable", title="a1"),
@@ -438,8 +438,8 @@ def test_serial_text_shows_chain_and_base_per_member_and_merge_commands():
 
 
 def test_compute_schedule_excludes_draft_and_parked(tmp_path, monkeypatch):
-    from repo_task import scheduling
-    from repo_task.plan import classify_node
+    from repo_services import scheduling as scheduling
+    from repo_services.plan import classify_node
 
     repo = ctx.RepoContext.for_root(tmp_path)
     monkeypatch.setattr(scheduling, "require_primary_worktree", lambda **kw: None)
@@ -483,7 +483,7 @@ def test_compute_schedule_excludes_draft_and_parked(tmp_path, monkeypatch):
     ],
 )
 def test_compute_schedule_rejects_unscheduled_edges(tmp_path, monkeypatch, tasks, pattern):
-    from repo_task import scheduling
+    from repo_services import scheduling as scheduling
 
     repo = ctx.RepoContext.for_root(tmp_path)
     monkeypatch.setattr(scheduling, "require_primary_worktree", lambda **kw: None)

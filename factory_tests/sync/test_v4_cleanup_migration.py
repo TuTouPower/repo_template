@@ -13,11 +13,11 @@ from git_repo_support import state_file
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task.documents import parse_front_matter
-from repo_task.entity_schema import ENTITY_SPECS, SCHEMA_VERSION
-from repo_task.specs import load_specs
-from template_sync import context as ctx
-from template_sync.v4_cleanup_migration import migrate_v4, v4_migration_status
+from repo_persistence.markdown import parse_front_matter
+from repo_domain.entity import ENTITY_SPECS, SCHEMA_VERSION
+from repo_services.specs import load_specs
+from repo_services.sync import context as ctx
+from repo_services.sync.v4_cleanup_migration import migrate_v4, v4_migration_status
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -156,7 +156,7 @@ def test_v4_cleanup_failure_rollback_restores_ledger_backups(tmp_path: Path, mon
     import argparse
     from git_repo_support import install_fake_md_kx
     from review_support import configure_project_verification
-    from template_sync.apply import cmd_apply
+    from repo_services.sync.apply import cmd_apply
 
     src = tmp_path / "src"
     (src / ".repo_template/scripts").mkdir(parents=True)
@@ -199,7 +199,7 @@ def test_v4_cleanup_failure_rollback_restores_ledger_backups(tmp_path: Path, mon
         fired["deleted_before_rollback"] = not bak.exists()
         raise OSError("injected post-migration failure")
 
-    monkeypatch.setattr("template_sync.apply._validate_result", boom)
+    monkeypatch.setattr("repo_services.sync.apply._validate_result", boom)
     sync = ctx.SyncContext.for_consumer(root)
     assert cmd_apply(argparse.Namespace(sync=sync, skip_tests=True, decisions={})) == 1
     assert fired["called"] is True
@@ -212,8 +212,8 @@ def test_preflight_blocks_unmerged_task_branch_without_worktree(tmp_path: Path, 
     import argparse
     from git_repo_support import install_fake_md_kx
     from review_support import configure_project_verification
-    from template_sync.apply import cmd_apply
-    from template_sync.preflight import build_sync_plan
+    from repo_services.sync.apply import cmd_apply
+    from repo_services.sync.preflight import build_sync_plan
 
     root = _v3_consumer(tmp_path)
     configure_project_verification(root)
@@ -273,10 +273,10 @@ def test_v4_cleanup_rejects_dangling_or_invalid_spec_tasks_without_mutating(
 def test_v4_cleanup_security_and_migration_edge_cases(tmp_path: Path) -> None:
     """#9/#10/#11/#13/#14/#15/#18/#19/#20/#21/#22/#23/#25/#26/#32 全面回归。"""
     import _id_scan
-    from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
-    from template_sync.preflight import build_sync_plan
-    from template_sync.reviews_migration import migrate_reviews, reviews_migration_status
-    from template_sync.v4_cleanup_migration import (
+    from repo_persistence.transaction_store import SYNC_TRANSACTION_DIR, state_transaction
+    from repo_services.sync.preflight import build_sync_plan
+    from repo_services.sync.reviews_migration import migrate_reviews, reviews_migration_status
+    from repo_services.sync.v4_cleanup_migration import (
         _malformed_ledger_lines,
         _managed_claude_links,
         unmerged_task_branches,
@@ -405,7 +405,7 @@ def test_v4_cleanup_security_and_migration_edge_cases(tmp_path: Path) -> None:
     )
     with pytest.raises(ctx.SyncError, match="已退役 spec"):
         validate_current_entities(sync)
-    from repo_task.documents import write_front_matter
+    from repo_persistence.markdown import write_front_matter
     fm_done, body_done = parse_front_matter(prog)
     fm_done["status"] = "done"
     fm_done["delivery_mode"] = "direct"
@@ -451,7 +451,7 @@ def test_v3_task_md_spec_extraction_ignores_code_blocks_and_other_sections(tmp_p
 
 def test_validate_current_entities_ignores_staging_tmp_in_tasks(tmp_path: Path) -> None:
     """validate_current_entities 忽略 docs/tasks/.tmp_* staging 目录，仍拒绝 .tmp_* 软链。"""
-    from template_sync.v4_cleanup_migration import validate_current_entities
+    from repo_services.sync.v4_cleanup_migration import validate_current_entities
 
     root = _v3_consumer(tmp_path)
     sync = ctx.SyncContext.for_consumer(root)

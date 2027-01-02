@@ -8,7 +8,7 @@ import pytest
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task.documents import parse_unverified_contracts, unverified_contract_gate
+from repo_persistence.markdown import parse_unverified_contracts, unverified_contract_gate
 
 pytestmark = pytest.mark.contract
 

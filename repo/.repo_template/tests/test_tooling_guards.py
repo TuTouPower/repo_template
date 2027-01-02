@@ -11,6 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from repo_services.integration import verify as integration_verify
+from repo_services.monitoring import artifact_checks as monitoring_artifact_checks
+
 TESTS_DIR = Path(__file__).resolve().parent
 SCRIPTS_DIR = TESTS_DIR.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -18,7 +21,8 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import git_env_support
 import render_review_prompts as rrp
 from git_env_support import get_controlled_git_env, git_run, init_repo
-from repo_task.context import RepoContext
+from repo_persistence.context import RepoContext
+from repo_persistence import review_document as review
 
 pytestmark = pytest.mark.contract
 
@@ -133,7 +137,7 @@ def test_production_controlled_git_env_single_source(monkeypatch):
     import _id_scan
     import md_format
     import repo_cleanup
-    from repo_task import git_ops
+    from repo_persistence import git_runner as git_ops
 
     for mod in (_id_scan, md_format, repo_cleanup):
         assert not hasattr(mod, "_GIT_REDIRECT_VARS"), f"{mod.__name__} 仍维护独立 _GIT_REDIRECT_VARS"
@@ -157,7 +161,7 @@ def test_production_controlled_git_env_single_source(monkeypatch):
 
 def test_extract_h2_section_lines_single_source():
     """#72：review.extract_h2_lines 与 render_review_prompts.extract_section 共用 documents.extract_h2_section_lines。"""
-    from repo_task import documents, review
+    from repo_persistence import markdown as documents
 
     md = (
         "## 目标节\n"
@@ -184,7 +188,6 @@ def test_extract_h2_section_lines_single_source():
 
 def test_extract_h2_section_lines_keeps_list_continuation():
     """列表续行（4 空格）不是缩进代码块，审阅证据解析应保留（Issue #105 同口径）。"""
-    from repo_task import review
 
     md = "## 目标节\n- item\n    reviewed_scope: 0123456789abcdef\n## 下一节\n"
     assert review.extract_h2_lines(md, "## 目标节") == [
@@ -194,23 +197,22 @@ def test_extract_h2_section_lines_keeps_list_continuation():
 
 
 def test_validate_core_assets_reuses_member_core_validator(monkeypatch):
-    """#69：integration._validate_core_assets 第二层直接委托 _validate_member_core_from_tips，共享核心资产文件名判定。"""
-    from repo_task import integration, monitoring
+    """#69：integration_verify._validate_core_assets 第二层直接委托 _validate_member_core_from_tips，共享核心资产文件名判定。"""
 
-    assert callable(monitoring.is_task_core_asset_name)
-    assert monitoring.is_task_core_asset_name("task.md")
-    assert monitoring.is_task_core_asset_name("review_code.md")
-    assert not monitoring.is_task_core_asset_name("helper.py")
+    assert callable(monitoring_artifact_checks.is_task_core_asset_name)
+    assert monitoring_artifact_checks.is_task_core_asset_name("task.md")
+    assert monitoring_artifact_checks.is_task_core_asset_name("review_code.md")
+    assert not monitoring_artifact_checks.is_task_core_asset_name("helper.py")
 
     called: list[tuple] = []
 
     def fake_second_layer(after_entries, names, tips, *, repo):
         called.append((after_entries, list(names), dict(tips), repo))
 
-    monkeypatch.setattr(integration, "_validate_member_core_from_tips", fake_second_layer)
+    monkeypatch.setattr(integration_verify, "_validate_member_core_from_tips", fake_second_layer)
     repo_ctx = RepoContext.for_root(Path("/tmp"), primary_root=Path("/tmp"))
     entries = {"docs/tasks/t0001_demo/task.md": ("100644", "abc")}
-    integration._validate_core_assets(entries, entries, ["t0001_demo"], {"t0001_demo": "deadbeef"}, repo=repo_ctx)
+    integration_verify._validate_core_assets(entries, entries, ["t0001_demo"], {"t0001_demo": "deadbeef"}, repo=repo_ctx)
     assert len(called) == 1
     assert called[0][1] == ["t0001_demo"]
 
@@ -218,7 +220,7 @@ def test_validate_core_assets_reuses_member_core_validator(monkeypatch):
 def test_spikes_complete_and_supersede_share_entry_validator(tmp_path, monkeypatch):
     """#70：spikes.py 的 complete 与 supersede 统一复用 load_validated_spike（含替代目标校验）。"""
     import spikes as spikes_cli
-    from repo_task import spikes as spikes_domain
+    from repo_services import spikes as spikes_domain
 
     assert callable(spikes_domain.load_validated_spike)
     repo = init_repo(tmp_path / "repo")
@@ -258,7 +260,7 @@ def test_share_prompt_requires_standalone_top_level_reviewed_scope():
 def test_finish_paths_use_control_lock_domain():
     import ast
 
-    src = (SCRIPTS_DIR / "repo_task/lifecycle.py").read_text(encoding="utf-8")
+    src = (SCRIPTS_DIR / "repo_services/execution_service.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     decorators = {
         node.name: [ast.unparse(d) for d in node.decorator_list]
@@ -268,7 +270,8 @@ def test_finish_paths_use_control_lock_domain():
     assert "control_locked" in decorators["_finish_standard_locked"]
     assert "control_locked" in decorators["_finish_direct_locked"]
 
-    rewind_src = src[src.index("def cmd_rewind"):src.index("def cmd_finish_unwind")]
+    rewind_source = (SCRIPTS_DIR / "repo_services/task_state_service.py").read_text(encoding="utf-8")
+    rewind_src = rewind_source[rewind_source.index("def cmd_rewind"):rewind_source.index("def cmd_finish_unwind")]
     guard_at = rewind_src.index("TASK_BRANCH_RE.fullmatch(branch)")
     delete_at = rewind_src.index('"branch", "-D"')
     assert guard_at < delete_at

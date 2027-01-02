@@ -13,6 +13,12 @@ from factory_paths import FACTORY_ROOT
 
 import pytest
 
+from repo_services.integration import merge as integration_merge
+from repo_services.integration import start as integration_start
+from repo_services.integration import verify as integration_verify
+from repo_services.monitoring import integrate_ready as monitoring_integrate_ready
+from repo_services.monitoring import review_scope as monitoring_review_scope
+
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
@@ -21,12 +27,10 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec as _valid_spec
 from task_flow_support import mark_done, run_task_cli
 
-from repo_task import attempts
-from repo_task import context as ctx
-from repo_task import control
-from repo_task import integration
-from repo_task import monitoring
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_services import attempts as attempts
+from repo_persistence import context as ctx
+from repo_services import control as control
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 def _git(repo, *args, check=True):
@@ -98,7 +102,7 @@ def _prepare_done(
     terminal=True,
 ):
     context = ctx.RepoContext.for_root(repo)
-    integration.cmd_start(argparse.Namespace(tid=tid, base=base, repo=context))
+    integration_start.cmd_start(argparse.Namespace(tid=tid, base=base, repo=context))
     identity = attempts.reserve_attempt(tid, repo=context)
     worktree = _worktree(repo, tid)
     task_file = worktree / "docs" / "tasks" / f"{tid}_{slug}" / "task.md"
@@ -112,7 +116,7 @@ def _prepare_done(
     base_sha = _git(worktree, "rev-parse", "HEAD").stdout.strip()
     task_dir = worktree / "docs" / "tasks" / branch
     ensure_review_evidence(worktree, task_dir, base_sha)
-    review_scope = monitoring.review_scope_fingerprint(
+    review_scope = monitoring_review_scope.review_scope_fingerprint(
         base_sha, task_dir.relative_to(worktree).as_posix(), repo_root=worktree,
     )
     fm, _ = parse_front_matter(task_dir / "progress.md")
@@ -146,7 +150,7 @@ def _cleanup_cli(repo, tid, owner_id="owner-a", result="done"):
 
 def _cleanup(repo, tid, identity):
     context = ctx.RepoContext.for_root(repo)
-    return integration._cleanup_worktree(
+    return integration_start._cleanup_worktree(
         tid, identity["attempt"], identity["execution_id"], repo=context
     )
 
@@ -172,7 +176,7 @@ def _rewrite_handoff(repo, tid, slug, content):
 
 
 def _verify(repo, tid, attempt, execution_id):
-    return monitoring.verify_integrate_ready(
+    return monitoring_integrate_ready.verify_integrate_ready(
         tid, attempt, execution_id, repo=ctx.RepoContext.for_root(repo)
     )
 
@@ -193,7 +197,7 @@ def test_verify_ready_with_valid_handoff(git_repo):
 
 
 def test_verify_incomplete_when_tip_not_terminal(git_repo):
-    integration.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=ctx.RepoContext.for_root(git_repo)))
+    integration_start.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=ctx.RepoContext.for_root(git_repo)))
     identity = _reserve(git_repo, "t0001")
 
     verdict, kind, detail = _verify(
@@ -342,7 +346,7 @@ def test_handoff_rejects_diff_anchor_not_matching_implementation_parent(git_repo
 
 
 def test_start_appends_ledger_event(git_repo):
-    integration.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=ctx.RepoContext.for_root(git_repo)))
+    integration_start.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=ctx.RepoContext.for_root(git_repo)))
 
     events = _read_ledger(git_repo)
     assert [event["event"] for event in events] == ["start"]
@@ -588,8 +592,8 @@ def test_legacy_cli_paths_fail_explicitly(git_repo):
 
 def test_porcelain_entries_fails_closed_on_git_error(git_repo, monkeypatch):
     """F03：git status 失败必须抛 TaskDataError，不得返回空集合被误判「干净」。"""
-    from repo_task import git_ops
-    from repo_task.context import TaskDataError
+    from repo_persistence import git_runner as git_ops
+    from repo_persistence.context import TaskDataError
 
     class Boom:
         returncode = 1
@@ -607,7 +611,7 @@ def test_porcelain_entries_fails_closed_on_git_error(git_repo, monkeypatch):
 def test_review_scope_fingerprint_includes_untracked(git_repo):
     """RT-002：未跟踪文件（未 git add -N）加入后 scope 指纹必须变，防静默绕过 review 门禁。"""
     from repo_services import review_service as crs
-    from repo_task.context import RepoContext
+    from repo_persistence.context import RepoContext
 
     repo = RepoContext.for_root(git_repo)
     anchor = _git(git_repo, "rev-parse", "HEAD").stdout.strip()
@@ -626,7 +630,7 @@ def test_review_scope_fingerprint_includes_untracked(git_repo):
 def test_cmd_integrate_uses_chain_lock(git_repo, monkeypatch):
     """RT-004：调用 cmd_integrate 时确实获取 chain 锁（可观察行为）。"""
     from argparse import Namespace
-    from repo_task import integration, locks
+    from repo_persistence import locks as locks
 
     calls = []
     real_file_lock = locks.file_lock
@@ -635,9 +639,9 @@ def test_cmd_integrate_uses_chain_lock(git_repo, monkeypatch):
         calls.append(path)
         return real_file_lock(path)
 
-    monkeypatch.setattr(integration, "file_lock", spy_file_lock)
+    monkeypatch.setattr(integration_verify, "file_lock", spy_file_lock)
     monkeypatch.setattr(
-        integration, "_integration_lock_path",
+        integration_verify, "_integration_lock_path",
         lambda repo: git_repo / ".git" / "integrate.lock",
     )
     args = Namespace(
@@ -646,7 +650,7 @@ def test_cmd_integrate_uses_chain_lock(git_repo, monkeypatch):
         repo=ctx.RepoContext.for_root(git_repo),
     )
     with pytest.raises(SystemExit):
-        integration.cmd_integrate(args)
+        integration_merge.cmd_integrate(args)
     assert calls and calls[0].name == "integrate.lock"
 
 
@@ -898,7 +902,7 @@ def test_explicit_session_id_overrides_env_and_empty_skips_binding(git_repo, tmp
     assert record["session"] == "explicit-sid" and record["tid"] == "t0002"
 
     # recovery resume 接管执行时同样读取宿主环境变量绑定
-    integration.cmd_start(argparse.Namespace(tid="t0003", base=None, repo=ctx.RepoContext.for_root(git_repo)))
+    integration_start.cmd_start(argparse.Namespace(tid="t0003", base=None, repo=ctx.RepoContext.for_root(git_repo)))
     _reserve(git_repo, "t0003")
     claimed = subprocess.run(
         [
@@ -911,117 +915,3 @@ def test_explicit_session_id_overrides_env_and_empty_skips_binding(git_repo, tmp
     assert claimed.returncode == 0, claimed.stderr
     claimed_rec = json.loads(mapping.read_text(encoding="utf-8").splitlines()[-1])
     assert claimed_rec["session"] == "env-sid" and claimed_rec["tid"] == "t0003"
-
-
-def test_ledger_read_filtered_by_tid_and_fast_allocate(tmp_path):
-    """验证大型账本下按 tid 快速预过滤读取与单次打开追加优化（Issue #57）。"""
-    from repo_task import context as ctx
-    from repo_task.ledger import ledger_allocate_attempt, ledger_append, ledger_read
-
-    runtime = state_dir(tmp_path)
-    runtime.mkdir(parents=True, exist_ok=True)
-    ledger_path = runtime / "ledger.jsonl"
-    repo = ctx.RepoContext.for_root(tmp_path)
-
-    # 1. 模拟写入 500 条其他任务记录
-    lines = [json.dumps({"tid": f"t{i:04d}", "attempt": 1, "event": "start"}) for i in range(2, 502)]
-    # 加入 t0001 的 attempt 1 记录
-    lines.append(json.dumps({"tid": "t0001", "attempt": 1, "event": "start"}))
-    ledger_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    # 2. 仅读 t0001 的记录
-    t0001_events = ledger_read(tid="t0001", repo=repo)
-    assert len(t0001_events) == 1
-    assert t0001_events[0]["tid"] == "t0001"
-
-    # 3. 为 t0001 分配下一个 attempt，应为 2
-    allocated = ledger_allocate_attempt(
-        "t0001", lambda att, ev: {"event": "attempt_reserved", "state": "running"}, repo=repo
-    )
-    assert allocated["attempt"] == 2
-    assert allocated["tid"] == "t0001"
-
-    # 4. 再次按 tid 读，包含两条
-    t0001_events2 = ledger_read(tid="t0001", repo=repo)
-    assert len(t0001_events2) == 2
-
-
-def test_corrupt_tail_line_blocks_filtered_read_and_append(tmp_path):
-    """P2-3：不含 tid 的损坏尾行不得被预筛跳过；写入口须先验证账本完整性。"""
-    from repo_task import context as ctx
-    from repo_task.ledger import ledger_allocate_attempt, ledger_append, ledger_read
-
-    runtime = state_dir(tmp_path)
-    runtime.mkdir(parents=True, exist_ok=True)
-    ledger_path = runtime / "ledger.jsonl"
-    good = json.dumps({"tid": "t0001", "attempt": 1, "event": "start"})
-    corrupt = '{"event": "attempt_reserved", "ti'
-    original = good + "\n" + corrupt
-    ledger_path.write_text(original, encoding="utf-8")
-    repo = ctx.RepoContext.for_root(tmp_path)
-
-    with pytest.raises(ctx.TaskDataError):
-        ledger_read(tid="t0001", repo=repo)
-    with pytest.raises(ctx.TaskDataError):
-        ledger_append({"tid": "t0001", "event": "probe"}, repo=repo)
-    with pytest.raises(ctx.TaskDataError):
-        ledger_allocate_attempt("t0001", lambda att, ev: {"event": "start"}, repo=repo)
-
-    assert ledger_path.read_text(encoding="utf-8") == original
-
-
-def test_ledger_unreadable_fails_closed_instead_of_reusing_attempt(tmp_path, monkeypatch):
-    """账本存在但不可读时必须拒绝，不能按空账本重新分配 attempt（Issue #70）。"""
-    from repo_task import context as ctx
-    from repo_task.ledger import ledger_allocate_attempt, ledger_read
-
-    repo_root = tmp_path / "repo"
-    runtime = state_dir(repo_root)
-    runtime.mkdir(parents=True, exist_ok=True)
-    ledger_path = runtime / "ledger.jsonl"
-    ledger_path.write_text(
-        json.dumps({"tid": "t0001", "attempt": 1, "event": "start"}) + "\n",
-        encoding="utf-8",
-    )
-    repo = ctx.RepoContext.for_root(repo_root)
-
-    real_open = Path.open
-
-    def denied(self, *args, **kwargs):
-        mode = args[0] if args else kwargs.get("mode", "r")
-        if self == ledger_path and "r" in mode and "+" not in mode:
-            raise PermissionError(13, "Permission denied", str(self))
-        return real_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", denied)
-    with pytest.raises(ctx.TaskDataError, match="无法读取"):
-        ledger_read(repo=repo)
-    with pytest.raises(ctx.TaskDataError, match="无法读取"):
-        ledger_allocate_attempt(
-            "t0001", lambda att, ev: {"event": "attempt_reserved", "state": "running"}, repo=repo
-        )
-    with real_open(ledger_path, "r", encoding="utf-8") as stream:
-        assert stream.read().count("\n") == 1
-
-
-def test_chain_locked_uses_shared_file_lock(tmp_path, monkeypatch):
-    """验证 integration._chain_locked 统一使用 locks.file_lock（Issue #56）。"""
-    from repo_task import integration, locks
-
-    lock_calls = []
-
-    real_file_lock = locks.file_lock
-    def spy_file_lock(path):
-        lock_calls.append(path)
-        return real_file_lock(path)
-
-    monkeypatch.setattr(integration, "file_lock", spy_file_lock)
-    monkeypatch.setattr(integration, "_integration_lock_path", lambda repo=None: tmp_path / "integrate.lock")
-
-    @integration._chain_locked
-    def my_action(val, repo=None):
-        return val * 2
-
-    assert my_action(21, repo=ctx.RepoContext.for_root(tmp_path)) == 42
-    assert len(lock_calls) == 1
-    assert lock_calls[0] == tmp_path / "integrate.lock"

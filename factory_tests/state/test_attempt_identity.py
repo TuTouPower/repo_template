@@ -10,8 +10,10 @@ from test_dispatch_integration import (
     _worktree, _read_ledger,
 )
 from git_repo_support import state_file, worktree_state_file
-from repo_task import attempts, integration
-from repo_task import context as ctx
+from repo_services import attempts as attempts
+from repo_persistence import context as ctx
+
+from repo_services.integration import start as integration_start
 
 
 def _ledger_count(repo):
@@ -19,7 +21,7 @@ def _ledger_count(repo):
 
 
 def _start(repo, tid="t0001"):
-    integration.cmd_start(Namespace(tid=tid, base=None, repo=ctx.RepoContext.for_root(repo)))
+    integration_start.cmd_start(Namespace(tid=tid, base=None, repo=ctx.RepoContext.for_root(repo)))
 
 
 def test_reserve_executor_flag_is_removed_but_ledger_still_records_inline(git_repo):
@@ -98,7 +100,7 @@ def test_cleanup_and_integrate_resolve_current_identity_from_ledger(git_repo):
 def test_explicit_identity_must_match_resolved_identity(git_repo, command, extra):
     if command == ("integrate",):
         identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
-        integration._cleanup_worktree(
+        integration_start._cleanup_worktree(
             "t0001", identity["attempt"], identity["execution_id"],
             repo=ctx.RepoContext.for_root(git_repo),
         )
@@ -213,7 +215,7 @@ def test_omitted_identity_keeps_terminal_gate_and_missing_attempt_error(git_repo
     assert result.returncode != 0
     assert "须先 terminal" in result.stderr
     with pytest.raises(SystemExit, match="须先 terminal"):
-        integration._cleanup_worktree(
+        integration_start._cleanup_worktree(
             "t0001", *attempts.resolve_identity("t0001", repo=ctx.RepoContext.for_root(git_repo)),
             repo=ctx.RepoContext.for_root(git_repo),
         )

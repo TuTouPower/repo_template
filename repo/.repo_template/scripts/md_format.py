@@ -26,9 +26,9 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote
 
-from repo_task.context import FenceState, RepoContext
-from repo_task.documents import DocumentWriteError, atomic_write_text
-from repo_task.git_ops import controlled_git_env
+from repo_persistence.context import FenceState, RepoContext
+from repo_persistence.markdown import DocumentWriteError, atomic_write_text
+from repo_persistence.git_runner import controlled_git_env
 
 # 黑名单：不格式化的已跟踪历史证据目录与草稿目录（方案 B）。判定按路径段 casefold 比较，
 # macOS/NTFS 大小写不敏感文件系统上 Docs/ARCHIVE 等变体不得绕过。

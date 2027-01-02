@@ -18,7 +18,7 @@ description: 将消费仓发现的模板工具链或约定问题写成脱敏 iss
 3. 分类为 `bug` 或 `需求`。
 4. 在 `.scratch/repo_template_issues/` 写本地完整版，使用既定报告模板；文件以 front matter `issue: ""` 开头，发布地址回写此字段。
 5. 生成 `.issue.md` 脱敏版：去除用户名、绝对路径、仓库名、业务细节、内部 URL/IP 和所有 secret；模板相对路径可保留。
-6. 从已确认的模板源确定 GitHub `<owner>/<repo>`，不要默认用消费仓 origin。核对 `gh` 可用且已登录、目标仓库与脱敏正文并查重；目标无法确认或 GitHub 不可用则停止发布，报告两份本地文件供人工交接。核对无误后，先向用户展示目标 `<owner>/<repo>`、拟发标题与 `.issue.md` 脱敏正文并请求明确发布授权（禁止未经确认直接外发；若用户仅要求准备或核对材料则止于两份本地文件，并提示未发布报告 3 天未修改会被 `repo-cleanup` 清理，需长期保留请移到 `local/`）。仅在用户明确批准发布后，执行 `gh issue create --repo <owner>/<repo> --title <问题摘要> --body-file <脱敏版路径>`。成功须取得 issue 编号或地址，并把 `https://github.com/<owner>/<repo>/issues/<编号>` 回写到本地完整版 front matter 的 `issue` 字段；超时先查询是否已创建，查到后同样回写。发布失败时字段保持为空，并提示上述 3 天清理规则。
+6. 从已确认的模板源确定 GitHub `<owner>/<repo>`，不要默认用消费仓 origin。核对 `gh` 可用且已登录、目标仓库与脱敏正文并查重；目标无法确认或 GitHub 不可用则停止发布，报告两份本地文件供人工交接。核对无误后，先向用户展示目标 `<owner>/<repo>`、拟发标题与 `.issue.md` 脱敏正文并请求明确发布授权（禁止未经确认直接外发；若用户仅要求准备或核对材料则止于两份本地文件，并提示未发布报告 3 天未修改会被内部清理工具 `repo_cleanup.py` 清理，需长期保留请移到 `local/`）。仅在用户明确批准发布后，执行 `gh issue create --repo <owner>/<repo> --title <问题摘要> --body-file <脱敏版路径>`。成功须取得 issue 编号或地址，并把 `https://github.com/<owner>/<repo>/issues/<编号>` 回写到本地完整版 front matter 的 `issue` 字段；超时先查询是否已创建，查到后同样回写。发布失败时字段保持为空，并提示上述 3 天清理规则。
 
 ## 报告结构
 

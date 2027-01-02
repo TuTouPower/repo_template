@@ -10,9 +10,9 @@ TESTS_DIR = Path(__file__).resolve().parent
 SCRIPTS_DIR = TESTS_DIR.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from template_sync import context as ctx
-from repo_task.entity_schema import schema_document
-from template_sync.shared_files import (
+from repo_services.sync import context as ctx
+from repo_domain.entity import schema_document
+from repo_services.sync.shared_files import (
     _git_ignored,
     _prettierignore_rules,
     assert_format_exempt,

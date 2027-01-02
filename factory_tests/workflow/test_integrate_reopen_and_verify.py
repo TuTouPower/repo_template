@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 from git_repo_support import fast_copy_repo
-from repo_task.context import RepoContext
-from repo_task.documents import parse_front_matter
-from repo_task.ledger import ledger_read
+from repo_persistence.context import RepoContext
+from repo_persistence.markdown import parse_front_matter
+from repo_persistence.ledger_store import ledger_read
 from review_support import pass_report
 from task_flow_support import finish_cli, git_in, prepare_finish, run_task_cli
 
@@ -41,7 +41,7 @@ def _configure_full_gate(repo: Path, cmd_text: str) -> None:
 
 
 def _write_round_review(worktree: Path, tid: str, slug: str, *, round_no: int) -> None:
-    from repo_task.monitoring import review_scope_fingerprint
+    from repo_services.monitoring.review_scope import review_scope_fingerprint
 
     task_dir = worktree / f"docs/tasks/{tid}_{slug}"
     fm, _ = parse_front_matter(task_dir / "progress.md")

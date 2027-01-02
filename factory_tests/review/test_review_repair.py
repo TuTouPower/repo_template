@@ -12,10 +12,14 @@ from test_dispatch_integration import (
 from review_support import ensure_review_evidence, pass_report
 from task_flow_support import finish_cli, mark_done, prepare_finish
 from git_repo_support import state_file
-from repo_task import attempts, integration, monitoring
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_services import attempts as attempts
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
-from repo_task.context import RepoContext, TaskDataError
+from repo_persistence.context import RepoContext, TaskDataError
+
+from repo_services.integration import start as integration_start
+from repo_services.monitoring import integrate_ready as monitoring_integrate_ready
+from repo_services.monitoring import review_scope as monitoring_review_scope
 
 REL = "docs/tasks/t0001_alpha"
 OWNER = "owner-repair"
@@ -39,7 +43,7 @@ def _recovery(repo, tid="t0001"):
 
 def _verify(identity, repo=None):
     target = repo or _CURRENT_REPO[0]
-    return monitoring.verify_integrate_ready(
+    return monitoring_integrate_ready.verify_integrate_ready(
         "t0001", identity["attempt"], identity["execution_id"],
         repo=RepoContext.for_root(target),
     )
@@ -47,7 +51,7 @@ def _verify(identity, repo=None):
 
 def _cleanup_fail(repo, tid, identity):
     with pytest.raises(SystemExit) as exc:
-        integration._cleanup_worktree(
+        integration_start._cleanup_worktree(
             tid, identity["attempt"], identity["execution_id"],
             repo=RepoContext.for_root(repo),
         )
@@ -56,7 +60,7 @@ def _cleanup_fail(repo, tid, identity):
 
 def _scope(worktree, task_rel=REL):
     fm, _ = parse_front_matter(worktree / task_rel / "progress.md")
-    scope = monitoring.review_scope_fingerprint(fm["diff_anchor"], task_rel, repo_root=worktree)
+    scope = monitoring_review_scope.review_scope_fingerprint(fm["diff_anchor"], task_rel, repo_root=worktree)
     assert scope
     return scope
 
@@ -283,7 +287,7 @@ def test_handoff_missing_review_scope_is_contract(git_repo):
 
 def test_review_level_downgrade_in_implementation_commit_is_rejected(git_repo):
     repo_ctx = RepoContext.for_root(git_repo)
-    integration.cmd_start(Namespace(tid="t0001", base=None, repo=repo_ctx))
+    integration_start.cmd_start(Namespace(tid="t0001", base=None, repo=repo_ctx))
     identity = _reserve(git_repo, "t0001")
     attempts.claim_execution(
         "t0001", identity["attempt"], identity["execution_id"], OWNER, repo=repo_ctx,
@@ -301,7 +305,7 @@ def test_review_level_downgrade_in_implementation_commit_is_rejected(git_repo):
     ensure_review_evidence(worktree, task_dir, base)
     payload = _handoff(
         "t0001", "t0001_alpha", identity, base,
-        review_scope=monitoring.review_scope_fingerprint(base, REL, repo_root=worktree),
+        review_scope=monitoring_review_scope.review_scope_fingerprint(base, REL, repo_root=worktree),
     )
     (task_dir / "handoff.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     _git(worktree, "add", "-A")
@@ -341,7 +345,7 @@ def test_single_to_full_upgrade_still_passes(git_repo):
     _git(git_repo, "commit", "-m", "chore(t0001): start at single review")
 
     repo_ctx = RepoContext.for_root(git_repo)
-    integration.cmd_start(Namespace(tid="t0001", base=None, repo=repo_ctx))
+    integration_start.cmd_start(Namespace(tid="t0001", base=None, repo=repo_ctx))
     identity = _reserve(git_repo, "t0001")
     attempts.claim_execution(
         "t0001", identity["attempt"], identity["execution_id"], OWNER, repo=repo_ctx,
@@ -360,7 +364,7 @@ def test_single_to_full_upgrade_still_passes(git_repo):
     ensure_review_evidence(worktree, task_dir, base)
     payload = _handoff(
         "t0001", "t0001_alpha", identity, base,
-        review_scope=monitoring.review_scope_fingerprint(base, REL, repo_root=worktree),
+        review_scope=monitoring_review_scope.review_scope_fingerprint(base, REL, repo_root=worktree),
     )
     (task_dir / "handoff.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     _git(worktree, "add", "-A")

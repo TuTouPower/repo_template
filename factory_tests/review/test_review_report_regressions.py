@@ -16,14 +16,16 @@ import pytest
 from test_dispatch_integration import git_repo, _git, _task_cli, _reserve, _identity_args, _worktree
 from task_flow_support import finish_cli, prepare_finish
 from test_repo_sync import env
-from repo_task.finalization import check_finalization, validate_spike
-from repo_task.locks import CONTROL_LOCK_NAME, file_lock, git_common_lock
-import repo_task.locks as locks
-from template_sync import context as ctx
-from template_sync.apply import cmd_apply
-from template_sync.gates import _run_tests
+from repo_services.finalization import check_finalization, validate_spike
+from repo_persistence.locks import CONTROL_LOCK_NAME, file_lock, git_common_lock
+import repo_persistence.locks as locks
+from repo_services.sync import context as ctx
+from repo_services.sync.apply import cmd_apply
+from repo_services.sync.gates import _run_tests
 from export_template import _extract_product
 from git_repo_support import state_file, worktree_state_file
+
+from repo_services.integration import start as integration_start
 
 SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
 
@@ -115,7 +117,7 @@ def test_historical_missing_spec_does_not_block_current_finish(git_repo):
 
 
 def test_current_task_spec_reference_remains_a_hard_gate(git_repo):
-    from repo_task.documents import parse_front_matter, write_front_matter
+    from repo_persistence.markdown import parse_front_matter, write_front_matter
 
     directory = git_repo / "docs/tasks/t0001_alpha"
     progress = directory / "progress.md"
@@ -129,7 +131,7 @@ def test_current_task_spec_reference_remains_a_hard_gate(git_repo):
 def test_control_lock_is_reentrant_in_one_thread_without_child_hang(git_repo):
     code = ("import sys\nfrom pathlib import Path\n"
             f"sys.path.insert(0, {str(SCRIPTS)!r})\n"
-            "from repo_task.locks import git_common_lock, CONTROL_LOCK_NAME\n"
+            "from repo_persistence.locks import git_common_lock, CONTROL_LOCK_NAME\n"
             f"with git_common_lock(Path({str(git_repo)!r}), CONTROL_LOCK_NAME):\n"
             f"    with git_common_lock(Path({str(git_repo)!r}), CONTROL_LOCK_NAME):\n"
             "        pass\n")
@@ -194,10 +196,11 @@ def test_sync_validation_can_test_mutating_cli_in_an_isolated_repository(git_rep
 
 def test_ledger_rollback_cannot_overwrite_a_newer_execution_receipt(git_repo):
     import argparse
-    from repo_task import attempts, context as rctx, integration
+    from repo_services import attempts as attempts
+    from repo_persistence import context as rctx
 
     repo_ctx = rctx.RepoContext.for_root(git_repo)
-    integration.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
+    integration_start.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
     first = attempts.reserve_attempt("t0001", repo=repo_ctx)
     attempts.terminal_attempt("t0001", first["attempt"], first["execution_id"], "stopped", repo=repo_ctx)
     attempts.report_attempt(

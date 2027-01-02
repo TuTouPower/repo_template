@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from repo_services.integration import start as integration_start
+
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
@@ -22,10 +24,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -54,7 +57,7 @@ def test_finish_rejects_uncompleted_ac(git_repo):
 
 def _cleanup_raises(repo, tid, identity):
     with pytest.raises(SystemExit) as exc:
-        integration._cleanup_worktree(
+        integration_start._cleanup_worktree(
             tid, identity["attempt"], identity["execution_id"],
             repo=ctx.RepoContext.for_root(repo),
         )
@@ -73,7 +76,7 @@ def test_cleanup_worktree_requires_clean_commit_and_is_idempotent(git_repo):
     assert not_done.returncode != 0
     assert "非终态" in not_done.stderr or "拒绝" in not_done.stderr
     with pytest.raises(ctx.TaskDataError, match="须先 terminal|未 terminal|尚未"):
-        integration._require_execution_gate(
+        integration_start._require_execution_gate(
             "t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx
         )
 
@@ -96,7 +99,7 @@ def test_cleanup_worktree_requires_clean_commit_and_is_idempotent(git_repo):
     cleaned = _task_cli(git_repo, "run-close", "t0001", "--owner-id", "owner-a", "--result", "done")
     assert cleaned.returncode == 0, cleaned.stderr
     assert not worktree.exists()
-    repeated = integration._cleanup_worktree(
+    repeated = integration_start._cleanup_worktree(
         "t0001", identity["attempt"], identity["execution_id"], repo=repo_ctx
     )
     assert "幂等" in repeated
@@ -200,7 +203,7 @@ def test_cleanup_worktree_rejects_when_verified_sha_drifted(git_repo):
     assert _git(worktree, "status", "--porcelain").stdout.strip() == ""
 
     with pytest.raises(SystemExit) as exc:
-        integration._cleanup_worktree(
+        integration_start._cleanup_worktree(
             "t0001",
             identity["attempt"],
             identity["execution_id"],

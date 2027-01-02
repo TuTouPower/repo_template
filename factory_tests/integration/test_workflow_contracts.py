@@ -13,9 +13,12 @@ from test_dispatch_integration import (
 )
 from review_support import ensure_review_evidence
 from task_flow_support import mark_done
-from repo_task import attempts, context as task_ctx, integration
-from repo_task.documents import parse_front_matter, write_front_matter
-from repo_task.monitoring import review_scope_fingerprint
+from repo_services import attempts as attempts
+from repo_persistence import context as task_ctx
+from repo_persistence.markdown import parse_front_matter, write_front_matter
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+
+from repo_services.integration import start as integration_start
 
 
 @pytest.mark.parametrize('dependencies,base_args', [
@@ -130,7 +133,7 @@ def _recovery(repo):
 
 
 def test_recovery_distinguishes_start_reserve_finish_and_commit_boundaries(git_repo):
-    integration.cmd_start(Namespace(tid='t0001', base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
+    integration_start.cmd_start(Namespace(tid='t0001', base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
     assert _recovery(git_repo)['phase'] == 'started_without_attempt'
     identity = _reserve(git_repo, 't0001')
     assert _recovery(git_repo)['phase'] == 'executing'
@@ -390,7 +393,7 @@ def test_creation_gate_rejects_bare_unverified(git_repo):
 
 
 def test_recovery_rejects_wrong_handoff_identity(git_repo):
-    integration.cmd_start(Namespace(tid='t0001', base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
+    integration_start.cmd_start(Namespace(tid='t0001', base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
     identity = _reserve(git_repo, 't0001')
     worktree = _worktree(git_repo, 't0001')
     base = _git(worktree, 'rev-parse', 'HEAD').stdout.strip()

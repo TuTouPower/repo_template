@@ -21,7 +21,9 @@
 |`.repo_template/skills/`|模板内置 skill 正文（单向硬同步镜像，严禁放项目业务 skill）|仅模板演进时修改；同步覆盖并清理已退役模板 skill（预检阻断镜像内未知自定义目录，防硬同步误删）|
 |`.agents/skills/`|模板 skill 软链与消费仓自有项目 skill 目录|模板 skill 维护指向 `.repo_template/skills/` 的软链；消费仓自有业务 skill 直接建为 `.agents/skills/<name>/` 真实目录，同步器原生识别为消费仓独有并永久保留|
 |`.opencode/commands/`|公开 skill 的 opencode `/` 触发器（由 SKILL.md description 生成，调 `skill` 工具执行）|只读（改 SKILL.md 后重跑 `link-skills`）；手写命令保留|
-|`.repo_template/scripts/`|模板自带工具链：`task.py`（20 个正交顶级命令，业务在 `repo_task/`），另含 `findings.py` / `spikes.py` / `repo_sync.py` / `repo_cleanup.py`|仅模板演进时修改；复制或维护必须保留 `task.py` 与完整 `repo_task/`|
+|`.repo_template/scripts/`|模板自带工具链：`task.py`（20 个正交顶级命令，业务在 `repo_domain/`、`repo_persistence/`、`repo_services/`、`repo_cli/`），另含 `findings.py` / `spikes.py` / `repo_sync.py` / `repo_cleanup.py`|仅模板演进时修改；复制或维护必须保留 `task.py` 与完整四个分层包|
+
+内部清理工具：`.repo_template/scripts/repo_cleanup.py` 不再提供公开 skill；先运行 `scan` 查看候选与 `--plan-token`，核对保护路径后以相同类别/`--keep` 运行 `apply --plan-token`，候选或内容变化零删除拒绝。
 |`../{repo}_{tid}/`（仓库外）|标准通道 task 工作副本（git worktree）|`run-begin` 在主仓默认分支执行，保留主仓未提交改动；实施、测试、review、`finish`/`drop` 只在自身 worktree 执行；worktree 私有 Git 目录保存 `repo-task-execution.json` 执行上下文，不入库。`finish` 机器生成 `handoff.json`（不手写）并提交实现 commit；`run-close` 在主仓收尾与清理，`integrate` 负责合并；本地 `.env` 与 `.worktreeinclude` 命中的忽略路径软链回主仓|
 |`.worktreeinclude`|task worktree 本地文件接管清单（gitignore 语法）|消费仓自有；初始化时随模板复制示例，同步不覆盖|
 
@@ -70,7 +72,7 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 - Review finding 规范：报告只接受 `## Findings` 下 `### {tid}_{code|test|gen}_fNNNN - 标题` 标题与唯一一行 `- 严重度：critical|important|minor`；`progress.md` 处置表最后一轮状态为 `遗留` 的 critical/important finding 强制 FAIL（不能由 `verdict: PASS` 覆盖），`已修` 与 `撤回` 不阻断；缺处置或格式非法为 INCOMPLETE。
 - Markdown 嵌套缩进 4 空格，禁止 tab；统一用 `md_kx`（`md_format.py`）+ `.md_kx.toml` 维护 `compact` 表格。`.repo_template/hooks/pre-commit` 与 `commit-msg` 只读拦截格式漂移、非法 ID 形状与无效 merge 来源，使用 `repo_sync.py install-hooks` 安装；消费仓自定义 `pre-commit` 钩子亦应保持只读并避免改写 `md_kx` 管理的 Markdown，否则会造成 `finish` 事务落盘 tree 漂移（人工核验后可用 `recovery txn-clear --accept-tree-drift --reason ...` 审计清理）。`pre-commit` 检查暂存内容，`repo_sync.py healthcheck` 检查当前工作区。受管 `task.md` 和 `docs/handoff.md` 必须是普通文件；前者保留 `# Task spec` 和 `## 背景`，后者保留非空内容。已有 `progress.md` 时，自检会报告缺失的 `task.md`。
 - `prettier` 豁免路径与 `sync.md` 一致：`/.repo_template/`、`docs/**/handoff.json`、`.opencode/package.json`、`.opencode/package-lock.json`。
-- front matter 注释独占整行；权威写入统一通过 `repo_task.documents.atomic_write_text`（tmp + fsync + `os.replace`）。
+- front matter 注释独占整行；权威写入统一通过 `repo_persistence.markdown.atomic_write_text`（tmp + fsync + `os.replace`）。
 
 ## skill 调用
 
@@ -80,7 +82,6 @@ task 状态读取优先级：登记 worktree → 未合并 task 分支 ref → �
 
 |skill|角色|触发方式|
 |---|---|---|
-|`repo-cleanup`|用户入口|自然语言 / `/` 入口|
 |`repo-template-sync`|用户入口|自然语言 / `/` 入口|
 |`repo-template-sync-core`|内部正文流程|仅父流程读取|
 |`task-analyze`|用户入口|自然语言 / `/` 入口|

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""repo_cleanup.py — repo-cleanup skill 机械化执行器。
+"""repo_cleanup.py — 内部清理工具（无公开 skill）；先 scan 获取 --plan-token，确认后 apply --plan-token。
 
 删除仓库内明确无用的文件系统垃圾（缓存、OS/编辑器垃圾、点名的运行产物）。
 扫描、类别匹配、保护名单过滤、dry-run 预览与 apply 删除全部由本脚本执行；
@@ -44,9 +44,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from repo_task.context import PROGRESS_FILE, RepoContext, TASK_BRANCH_RE, TERMINAL_STATUSES, TaskDataError
-from repo_task.documents import parse_front_matter_text
-from repo_task.git_ops import (
+from repo_persistence.context import PROGRESS_FILE, RepoContext, TASK_BRANCH_RE, TERMINAL_STATUSES, TaskDataError
+from repo_persistence.markdown import parse_front_matter_text
+from repo_persistence.git_runner import (
     controlled_git_env,
     current_branch,
     default_branch,
@@ -54,16 +54,9 @@ from repo_task.git_ops import (
     primary_worktree_path,
     worktree_paths,
 )
-from repo_task.git_ops import _git as run_repo_git
-from repo_task.locks import CONTROL_LOCK_NAME, LockBusyError, git_common_lock
-from repo_task.store import (
-    _unmerged_task_branches,
-    discover_effective_bundle,
-    git_text_at_ref,
-    scan_tasks,
-    scan_tasks_at_ref,
-    scan_tasks_in_worktree,
-)
+from repo_persistence.git_runner import _git as run_repo_git
+from repo_persistence.locks import CONTROL_LOCK_NAME, LockBusyError, git_common_lock
+from repo_persistence.task_store import _unmerged_task_branches, discover_effective_bundle, git_text_at_ref, scan_tasks, scan_tasks_at_ref, scan_tasks_in_worktree
 
 DEFAULT_CATEGORIES = ("pycache", "pytest", "logs", "os", "editor", "scratch")
 NAMED_CATEGORIES = ("node", "artifacts", "data")
@@ -390,7 +383,7 @@ def _e2e_scratch_metadata(repo: Path) -> dict[str, dict]:
         except Exception:
             effective_tasks = {}
         try:
-            from repo_task.ledger import ledger_read
+            from repo_persistence.ledger_store import ledger_read
             ledger_events = ledger_read(repo=repo_ctx)
         except Exception:
             ledger_events = []
@@ -399,12 +392,12 @@ def _e2e_scratch_metadata(repo: Path) -> dict[str, dict]:
             effective_tasks[t["tid"]] = t
         if has_head:
             try:
-                from repo_task.ledger import ledger_read
+                from repo_persistence.ledger_store import ledger_read
                 ledger_events = ledger_read(repo=repo_ctx)
             except Exception:
                 ledger_events = []
 
-    from repo_task.attempts import current_attempt_record
+    from repo_services.attempts import current_attempt_record
 
     for entry, tid in candidates:
         rel = _rel(repo, entry)
@@ -888,7 +881,7 @@ def _execute(args, repo: Path, categories: list[str]) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="repo-cleanup 机械化执行器")
+    parser = argparse.ArgumentParser(description="内部清理机械化工具（先 scan 获取 --plan-token，再 apply）")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for cmd in ("scan", "apply"):
         p = sub.add_parser(cmd, help="scan=只列不删；apply=删除列表内路径")

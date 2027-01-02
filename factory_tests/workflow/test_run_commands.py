@@ -11,9 +11,13 @@ from test_dispatch_integration import (
 from review_support import valid_spec
 from task_flow_support import finish_cli, prepare_finish
 from git_repo_support import state_file
-from repo_task import attempts, control, integration, monitoring
-from repo_task import context as ctx
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_persistence import context as ctx
+from repo_persistence.markdown import parse_front_matter, write_front_matter
+
+from repo_services.integration import start as integration_start
+from repo_services.monitoring import integrate_ready as monitoring_integrate_ready
 
 OWNER = "owner-run"
 
@@ -324,7 +328,7 @@ def test_run_close_rejects_foreign_or_missing_owner_without_writes(git_repo):
 
 def test_run_close_rejects_unclaimed_attempt(git_repo):
     repo_ctx = ctx.RepoContext.for_root(git_repo)
-    integration.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
+    integration_start.cmd_start(argparse.Namespace(tid="t0001", base=None, repo=repo_ctx))
     attempts.reserve_attempt("t0001", repo=repo_ctx)
     before = _read_ledger(git_repo)
 
@@ -482,7 +486,7 @@ def test_run_begin_supports_task_added_and_scheduled_on_main_after_unmerged_chai
     assert closed3.returncode == 0, closed3.stderr
 
     assert identity_4["tid"] == "t0004" and identity_3["tid"] == "t0003"
-    verdict, _, _ = monitoring.verify_integrate_ready(
+    verdict, _, _ = monitoring_integrate_ready.verify_integrate_ready(
         "t0003", identity_3["attempt"], identity_3["execution_id"],
         repo=ctx.RepoContext.for_root(git_repo),
     )

@@ -11,13 +11,15 @@ import sys
 from factory_paths import FACTORY_ROOT
 import pytest
 
+from repo_services import task_service as lifecycle_task_service
+
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from _id_scan import IdScanError, allocate, allocate_dir, scan_max_id
 import findings as findings_mod
 from git_repo_support import entity_schema_text, get_controlled_git_env
-from repo_task.context import RepoContext
+from repo_persistence.context import RepoContext
 import spikes as spikes_mod
 
 FINDING_DIRS = ("docs/findings",)
@@ -478,9 +480,8 @@ def test_scan_max_id_prefix_lookup_is_equivalent(tmp_path: Path) -> None:
 
 
 def test_task_add_uses_unified_id_lock() -> None:
-    from repo_task import lifecycle
 
-    src = inspect.getsource(lifecycle.cmd_add)
+    src = inspect.getsource(lifecycle_task_service.cmd_add)
     assert "id_lock" in src, "task.py add must use id_lock (scrubs GIT_* redirects)"
     assert "git_common_lock" not in src
 

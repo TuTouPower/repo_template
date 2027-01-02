@@ -17,10 +17,10 @@ from repo_persistence.review_document import (
     read,
 )
 
-from repo_task import context as ctx
-from repo_task.context import PROGRESS_FILE, RepoContext, TaskDataError
-from repo_task.documents import extract_ac_statuses
-from repo_task.monitoring import review_scope_fingerprint as monitoring_scope_fingerprint
+from repo_persistence import context as ctx
+from repo_persistence.context import PROGRESS_FILE, RepoContext, TaskDataError
+from repo_persistence.markdown import extract_ac_statuses
+from repo_services.monitoring.review_scope import review_scope_fingerprint as monitoring_scope_fingerprint
 
 
 def current_scope_fingerprint(

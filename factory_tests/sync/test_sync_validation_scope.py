@@ -5,11 +5,11 @@ from argparse import Namespace
 import pytest
 
 from test_repo_sync import env, _git, _commit_consumer_baseline
-from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
-from template_sync import context as ctx
-from template_sync.apply import cmd_apply
-from template_sync.state import read_state
-from template_sync.transaction import cmd_transaction
+from repo_persistence.transaction_store import SYNC_TRANSACTION_DIR, state_transaction
+from repo_services.sync import context as ctx
+from repo_services.sync.apply import cmd_apply
+from repo_services.sync.state import read_state
+from repo_services.sync.transaction import cmd_transaction
 
 
 def _install_contract_test(env, *, failing=False):

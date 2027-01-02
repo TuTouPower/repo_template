@@ -11,9 +11,10 @@ from review_support import configure_project_verification
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task import context as ctx
-from repo_task.documents import write_front_matter
-from repo_task.scheduling import _dependency_cycle, compute_schedule
+from repo_persistence import context as ctx
+from repo_persistence.markdown import write_front_matter
+from repo_domain.graph import dependency_cycle
+from repo_services.scheduling import compute_schedule
 
 
 def _git(repo, *args):
@@ -71,7 +72,7 @@ def schedule_repo(tmp_path):
 
 def test_dependency_cycle_returns_stable_path():
     dependencies = {"t0001": ["t0003"], "t0002": [], "t0003": ["t0005"], "t0005": ["t0001"]}
-    assert _dependency_cycle(dependencies) == ["t0001", "t0003", "t0005", "t0001"]
+    assert dependency_cycle(dependencies) == ["t0001", "t0003", "t0005", "t0001"]
 
 
 def test_dependency_deep_chain_no_recursion_error():
@@ -79,11 +80,11 @@ def test_dependency_deep_chain_no_recursion_error():
     # 构造超过 Python 默认递归限制 1000 的深依赖链
     deps = {f"t{i:04d}": [f"t{i+1:04d}"] for i in range(1, 1200)}
     deps["t1200"] = []
-    assert _dependency_cycle(deps) is None
+    assert dependency_cycle(deps) is None
 
     # 深依赖链包含环时，可稳定返回环路径
     deps["t1200"] = ["t1100"]
-    cycle = _dependency_cycle(deps)
+    cycle = dependency_cycle(deps)
     assert cycle is not None
     assert cycle[0] == "t1100" and cycle[-1] == "t1100"
 

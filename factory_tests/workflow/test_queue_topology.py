@@ -4,7 +4,7 @@ from factory_paths import FACTORY_ROOT
 import json
 
 from test_dispatch_integration import git_repo, _git, _task_cli
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 def _relate(repo, tid, **values):

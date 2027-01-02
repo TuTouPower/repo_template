@@ -11,12 +11,14 @@ import pytest
 from test_dispatch_integration import (
     _cleanup, _git, _identity_args, _prepare_done, _read_ledger, _task_cli, _worktree, git_repo,
 )
-from repo_task.context import RepoContext
+from repo_persistence.context import RepoContext
 from test_finish_atomic import OWNER, _begin
 from review_support import valid_spec
 from task_flow_support import finish_cli, prepare_finish
-from repo_task.documents import parse_front_matter, write_front_matter
-from repo_task.monitoring import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+
+from repo_services.integration import start as integration_start
 
 ACTIVE = "docs/tasks/t0001_alpha"
 ARCHIVE = "docs/archive/tasks/t0001_alpha"
@@ -333,7 +335,6 @@ def _legacy_archived_history(repo):
 
 
 def test_dependency_implementation_found_for_handoff_added_under_active_dir(git_repo):
-    from repo_task import integration
 
     identity, branch, implementation = _prepare_done(git_repo, "t0001", "alpha")
     _integrated(git_repo, "t0001", identity)
@@ -341,24 +342,22 @@ def test_dependency_implementation_found_for_handoff_added_under_active_dir(git_
     added = _git(git_repo, "show", "--name-status", "--format=", implementation).stdout
     assert f"A\t{ACTIVE}/handoff.json" in added
 
-    assert integration._dependency_implementations(
+    assert integration_start._dependency_implementations(
         "t0001", repo=RepoContext.for_root(git_repo)
     ) == [implementation]
 
 
 def test_dependency_implementation_found_for_legacy_history_added_under_archive(git_repo):
-    from repo_task import integration
 
     _, implementation = _legacy_archived_history(git_repo)
 
-    assert integration._dependency_implementations(
+    assert integration_start._dependency_implementations(
         "t0001", repo=RepoContext.for_root(git_repo)
     ) == [implementation]
 
 
 def test_dependency_implementation_rejects_base_sha_not_matching_first_parent(git_repo):
-    from repo_task import integration
-    from repo_task.context import TaskDataError
+    from repo_persistence.context import TaskDataError
 
     identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
     _integrated(git_repo, "t0001", identity)
@@ -370,7 +369,7 @@ def test_dependency_implementation_rejects_base_sha_not_matching_first_parent(gi
     _git(git_repo, "commit", "-q", "-m", "tamper handoff base_sha")
 
     with pytest.raises(TaskDataError, match=r"handoff\.base_sha"):
-        integration._dependency_implementations("t0001", repo=RepoContext.for_root(git_repo))
+        integration_start._dependency_implementations("t0001", repo=RepoContext.for_root(git_repo))
 
 
 @pytest.mark.parametrize(("mutator", "expected"), [
@@ -385,8 +384,7 @@ def test_dependency_implementation_rejects_base_sha_not_matching_first_parent(gi
     (lambda p: p.pop("spec_source_sha"), "缺必填字段 spec_source_sha"),
 ])
 def test_dependency_implementation_rejects_invalid_handoff_fields(git_repo, mutator, expected):
-    from repo_task import integration
-    from repo_task.context import TaskDataError
+    from repo_persistence.context import TaskDataError
 
     identity, _, _ = _prepare_done(git_repo, "t0001", "alpha")
     _integrated(git_repo, "t0001", identity)
@@ -398,7 +396,7 @@ def test_dependency_implementation_rejects_invalid_handoff_fields(git_repo, muta
     _git(git_repo, "commit", "-q", "-m", "tamper handoff fields")
 
     with pytest.raises(TaskDataError, match=expected):
-        integration._dependency_implementations("t0001", repo=RepoContext.for_root(git_repo))
+        integration_start._dependency_implementations("t0001", repo=RepoContext.for_root(git_repo))
 
 
 # --------------------------------------------------------------------------
@@ -526,7 +524,7 @@ def test_auto_conflict_resolution_preserves_conflict_when_main_edits_definition_
 
 def test_auto_conflict_resolution_accepts_authorized_review_upgrade_and_limits(git_repo):
     """A06：分支经授权执行 review-upgrade 与 limits 调大时，三方比较认可合法演进。"""
-    from repo_task.integration import _is_pure_todo_to_done_member_conflict
+    from repo_services.integration.merge import _is_pure_todo_to_done_member_conflict
 
     first, first_branch, _ = _prepare_done(git_repo, "t0001", "alpha")
     _cleanup(git_repo, "t0001", first)

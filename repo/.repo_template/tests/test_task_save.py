@@ -7,8 +7,8 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import pytest
-from repo_task.context import TaskDataError
-from repo_task.documents import (
+from repo_persistence.context import TaskDataError
+from repo_persistence.markdown import (
     _quote,
     _unquote,
     dump_front_matter,
@@ -147,8 +147,8 @@ def test_parse_strips_inline_comment_unquoted(tmp_path):
 # --- atomic_write_text ---
 
 def test_atomic_write_clean_api():
-    """验证 atomic_write_text 为 repo_task.documents 的公开 API，且 CLI task.py 不外漏 helper。"""
-    from repo_task.documents import atomic_write_text
+    """验证 atomic_write_text 为 repo_persistence.markdown 的公开 API，且 CLI task.py 不外漏 helper。"""
+    from repo_persistence.markdown import atomic_write_text
     import task
 
     assert callable(atomic_write_text)
@@ -157,7 +157,7 @@ def test_atomic_write_clean_api():
 
 
 def test_atomic_write_roundtrip(tmp_path):
-    from repo_task.documents import atomic_write_text
+    from repo_persistence.markdown import atomic_write_text
 
     target = tmp_path / "subdir" / "note.txt"
     atomic_write_text(target, "first content\n")
@@ -173,7 +173,7 @@ def test_atomic_write_roundtrip(tmp_path):
 
 def test_atomic_write_replace_failure_preserves_target_and_cleans_tmp(tmp_path, monkeypatch):
     import os
-    from repo_task.documents import atomic_write_text
+    from repo_persistence.markdown import atomic_write_text
 
     target = tmp_path / "status.txt"
     target.write_text("stable state\n", encoding="utf-8")
@@ -181,7 +181,7 @@ def test_atomic_write_replace_failure_preserves_target_and_cleans_tmp(tmp_path, 
     def _failing_replace(src, dst):
         raise OSError("injected replace failure")
 
-    monkeypatch.setattr("repo_task.documents.os", SimpleNamespace(**{**vars(os), "replace": _failing_replace}))
+    monkeypatch.setattr("repo_persistence.markdown.os", SimpleNamespace(**{**vars(os), "replace": _failing_replace}))
     with pytest.raises(OSError, match="injected replace failure"):
         atomic_write_text(target, "half baked state\n")
 
@@ -191,14 +191,14 @@ def test_atomic_write_replace_failure_preserves_target_and_cleans_tmp(tmp_path, 
 
 def test_atomic_write_fsync_failure_cleans_tmp(tmp_path, monkeypatch):
     import os
-    from repo_task.documents import atomic_write_text
+    from repo_persistence.markdown import atomic_write_text
 
     target = tmp_path / "fsync_fail.txt"
 
     def _failing_fsync(fd):
         raise OSError("injected fsync failure")
 
-    monkeypatch.setattr("repo_task.documents.os", SimpleNamespace(**{**vars(os), "fsync": _failing_fsync}))
+    monkeypatch.setattr("repo_persistence.markdown.os", SimpleNamespace(**{**vars(os), "fsync": _failing_fsync}))
     with pytest.raises(OSError, match="injected fsync failure"):
         atomic_write_text(target, "never written\n")
 
@@ -209,7 +209,7 @@ def test_atomic_write_fsync_failure_cleans_tmp(tmp_path, monkeypatch):
 def test_atomic_write_concurrent_no_collision(tmp_path):
     """P2: 并发写入使用同目录唯一临时文件，防止相互覆盖与 FileNotFoundError。"""
     from concurrent.futures import ThreadPoolExecutor
-    from repo_task.documents import atomic_write_text
+    from repo_persistence.markdown import atomic_write_text
 
     target = tmp_path / "concurrent.txt"
     n_writers = 20
@@ -228,7 +228,7 @@ def test_atomic_write_concurrent_no_collision(tmp_path):
 def test_write_front_matter_many_fsync_failure_cleans_all_tmp(tmp_path, monkeypatch):
     """P3: 批量写入写入前登记清理对象，任一步失败清理所有已创建的临时文件。"""
     import os
-    from repo_task.documents import write_front_matter_many
+    from repo_persistence.markdown import write_front_matter_many
 
     p1 = tmp_path / "t1.md"
     p2 = tmp_path / "t2.md"
@@ -244,7 +244,7 @@ def test_write_front_matter_many_fsync_failure_cleans_all_tmp(tmp_path, monkeypa
         if call_count >= 2:
             raise OSError("injected fsync failure on second file")
 
-    monkeypatch.setattr("repo_task.documents.os", SimpleNamespace(**{**vars(os), "fsync": _fsync_fail_on_second}))
+    monkeypatch.setattr("repo_persistence.markdown.os", SimpleNamespace(**{**vars(os), "fsync": _fsync_fail_on_second}))
     with pytest.raises(OSError, match="injected fsync failure on second file"):
         write_front_matter_many(files)
 
@@ -257,7 +257,7 @@ def test_atomic_write_preserves_existing_permissions(tmp_path):
     """P2: 原子写保持已有文件权限，新文件不降为 0600。"""
     import os
     import stat
-    from repo_task.documents import atomic_write_text, write_front_matter_many
+    from repo_persistence.markdown import atomic_write_text, write_front_matter_many
 
     # 1. 已有 0644 文件保持 0644
     target = tmp_path / "keep_644.txt"
@@ -291,7 +291,7 @@ def test_atomic_write_preserves_existing_permissions(tmp_path):
 
 def test_atomic_write_rejects_symlink(tmp_path):
     """验证原子写和批量写显式拒绝软链目标（Issue #69 方案 A）。"""
-    from repo_task.documents import atomic_write_text, write_front_matter_many
+    from repo_persistence.markdown import atomic_write_text, write_front_matter_many
 
     target = tmp_path / "target.txt"
     target.write_text("orig target\n", encoding="utf-8")
@@ -321,7 +321,7 @@ def test_atomic_write_rejects_symlink(tmp_path):
 
 def test_atomic_write_rejects_parent_symlink(tmp_path):
     """Issue #109：父目录为软链时原子写/批量写拒绝逸出，仓外目标不被创建。"""
-    from repo_task.documents import atomic_write_text, write_front_matter_many
+    from repo_persistence.markdown import atomic_write_text, write_front_matter_many
 
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -341,7 +341,7 @@ def test_atomic_write_rejects_parent_symlink(tmp_path):
 def test_atomic_write_does_not_mutate_or_query_umask(tmp_path, monkeypatch):
     """验证写新文件时利用内核 O_CREAT 机制，绝不调用或修改全局 umask（Issue #68）。"""
     import os
-    from repo_task.documents import atomic_write_text, write_front_matter_many
+    from repo_persistence.markdown import atomic_write_text, write_front_matter_many
 
     umask_called = []
 
@@ -349,7 +349,7 @@ def test_atomic_write_does_not_mutate_or_query_umask(tmp_path, monkeypatch):
         umask_called.append(mask)
         return 0o022
 
-    monkeypatch.setattr("repo_task.documents.os", SimpleNamespace(**{**vars(os), "umask": mock_umask}))
+    monkeypatch.setattr("repo_persistence.markdown.os", SimpleNamespace(**{**vars(os), "umask": mock_umask}))
 
     # 1. atomic_write_text 写新文件
     f1 = tmp_path / "f1.txt"

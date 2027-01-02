@@ -10,9 +10,12 @@ from test_dispatch_integration import (
     git_repo, _git, _task_cli, _prepare_done, _cleanup, _identity_args,
     _read_ledger, _verify,
 )
-from repo_task import integration
-from repo_task.context import RepoContext, TaskDataError
-from repo_task.documents import parse_front_matter_text, write_front_matter
+from repo_persistence.context import RepoContext, TaskDataError
+from repo_persistence.markdown import parse_front_matter_text, write_front_matter
+
+from repo_services.integration import merge as integration_merge
+from repo_services.integration import start as integration_start
+from repo_services.integration import verify as integration_verify
 
 ACTIVE = "docs/tasks/t0001_alpha"
 
@@ -59,7 +62,7 @@ def test_claimed_merge_lineage_rejects_first_parent_holding_branch_tip(git_repo)
     ).stdout.strip()
     _git(git_repo, "update-ref", "refs/heads/main", forged)
     with pytest.raises(TaskDataError, match="first parent 已含 task 分支实现"):
-        integration._validate_merge_lineage(
+        integration_verify._validate_merge_lineage(
             forged, tip, repo=RepoContext.for_root(git_repo)
         )
 
@@ -186,7 +189,7 @@ def test_chain_first_member_with_main_intervening_commit_integrates(git_repo):
     assert {e["tid"] for e in integrated} == {"t0001", "t0002"}
     assert _git(git_repo, "branch", "--list", branch).stdout.strip() == ""
     # 分支清理后依赖解析仍能从主干历史定位首成员实现（parent 为 B 而非记录 base）。
-    assert integration._dependency_implementations(
+    assert integration_start._dependency_implementations(
         "t0001", repo=RepoContext.for_root(git_repo)
     ) == [rebased]
     payload = json.loads((git_repo / ACTIVE / "handoff.json").read_text("utf-8"))
@@ -297,7 +300,7 @@ def test_merge_base_unparseable_progress_is_not_auto_resolved(git_repo):
     _git(git_repo, "checkout", "main")
 
     assert _git(git_repo, "merge-base", "HEAD", branch).stdout.strip() == base_sha
-    assert not integration._is_pure_todo_to_done_member_conflict(
+    assert not integration_merge._is_pure_todo_to_done_member_conflict(
         branch, ["t0001_alpha"], progress_path, repo=RepoContext.for_root(git_repo),
     )
 
@@ -322,6 +325,6 @@ def test_merge_base_missing_progress_keeps_main_created_file_behavior(git_repo):
     _git(git_repo, "checkout", "main")
 
     assert _git(git_repo, "merge-base", "HEAD", branch).stdout.strip() == base_sha
-    assert integration._is_pure_todo_to_done_member_conflict(
+    assert integration_merge._is_pure_todo_to_done_member_conflict(
         branch, ["t0001_alpha"], progress_path, repo=RepoContext.for_root(git_repo),
     )

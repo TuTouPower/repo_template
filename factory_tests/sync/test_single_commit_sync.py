@@ -7,14 +7,14 @@ from pathlib import Path
 import pytest
 
 from git_repo_support import install_fake_md_kx, state_file
-from repo_task.context import common_state_dir
-from repo_task.entity_schema import ENTITY_SPECS
-from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
-from template_sync import context as ctx
-from template_sync.apply import cmd_apply
-from template_sync.migrations import MIGRATIONS, Migration
-from template_sync.preflight import build_sync_plan
-from template_sync.transaction import cmd_transaction
+from repo_persistence.context import common_state_dir
+from repo_domain.entity import ENTITY_SPECS
+from repo_persistence.transaction_store import SYNC_TRANSACTION_DIR, state_transaction
+from repo_services.sync import context as ctx
+from repo_services.sync.apply import cmd_apply
+from repo_services.sync.migrations import MIGRATIONS, Migration
+from repo_services.sync.preflight import build_sync_plan
+from repo_services.sync.transaction import cmd_transaction
 from test_repo_sync import _commit_consumer_baseline, _git, env
 from test_sync_preflight import _assets
 
@@ -89,7 +89,7 @@ def test_failure_anywhere_rolls_back_all_types(env, tmp_path, monkeypatch, phase
     args = _prepare(env, tmp_path, monkeypatch)
     _v3_legacy(env)
     from dataclasses import replace
-    from template_sync import apply as module
+    from repo_services.sync import apply as module
 
     def wrap(item):
         original_execute = item.execute
@@ -156,7 +156,7 @@ def test_accept_requires_single_commit_and_unchanged_common_state(env, tmp_path,
     args = _prepare(env, tmp_path, monkeypatch)
     _v3_legacy(env)
     assert cmd_apply(args) == 0
-    from template_sync import transaction as module
+    from repo_services.sync import transaction as module
 
     monkeypatch.setattr(module, "_run_tests", lambda root: True)
     action = argparse.Namespace(sync=env["sync"], action="accept")
@@ -186,7 +186,7 @@ def test_catchable_interrupt_restores_everything(env, tmp_path, monkeypatch, err
     def interrupt(*a, **kw):
         raise error_type("interrupted")
 
-    monkeypatch.setattr("template_sync.apply._format_markdown", interrupt)
+    monkeypatch.setattr("repo_services.sync.apply._format_markdown", interrupt)
     with pytest.raises(error_type):
         cmd_apply(args)
     assert _assets(env["consumer"]) == before
@@ -211,7 +211,7 @@ def test_accept_rejects_commit_outside_transaction_scope(env, tmp_path, monkeypa
     (env["consumer"] / "notes.txt").write_text("outside\n", encoding="utf-8")
     _git(env["consumer"], "add", "-A")
     _git(env["consumer"], "commit", "-m", "sync plus unrelated")
-    monkeypatch.setattr("template_sync.transaction._run_tests", lambda root: True)
+    monkeypatch.setattr("repo_services.sync.transaction._run_tests", lambda root: True)
     with pytest.raises(ctx.SyncError, match="事务范围外"):
         cmd_transaction(argparse.Namespace(sync=env["sync"], action="accept"))
     assert state_transaction(env["consumer"], SYNC_TRANSACTION_DIR).read()["status"] == "applied"

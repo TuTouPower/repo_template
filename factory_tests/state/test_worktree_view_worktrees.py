@@ -15,8 +15,8 @@ import pytest
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from repo_task import context as ctx
-from repo_task import worktrees
+from repo_persistence import context as ctx
+from repo_services import worktrees as worktrees
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:

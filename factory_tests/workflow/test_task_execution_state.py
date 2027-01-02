@@ -14,6 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from repo_persistence import task_store as store_task_store
+from repo_services import task_query_service as lifecycle_task_query_service
+from repo_services.integration import start as integration_start
+
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
@@ -22,10 +26,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -87,7 +92,7 @@ def test_chain_start_base_names_uncommitted_finish_as_cause(git_repo):
     repo_ctx = ctx.RepoContext.for_root(git_repo)
 
     with pytest.raises((SystemExit, ctx.TaskDataError)) as second:
-        integration.cmd_start(argparse.Namespace(tid="t0002", base="t0001_alpha", repo=repo_ctx))
+        integration_start.cmd_start(argparse.Namespace(tid="t0002", base="t0001_alpha", repo=repo_ctx))
     msg = str(second.value)
     assert "status='todo'" in msg
     assert "完成状态尚未提交" in msg
@@ -95,13 +100,13 @@ def test_chain_start_base_names_uncommitted_finish_as_cause(git_repo):
     # 对照：前置真正未完成（worktree 强制移除丢弃未提交 finish）时保持原报错，不带提示
     _git(git_repo, "worktree", "remove", "--force", str(worktree))
     with pytest.raises((SystemExit, ctx.TaskDataError)) as plain:
-        integration.cmd_start(argparse.Namespace(tid="t0002", base="t0001_alpha", repo=repo_ctx))
+        integration_start.cmd_start(argparse.Namespace(tid="t0002", base="t0001_alpha", repo=repo_ctx))
     plain_msg = str(plain.value)
     assert "须先完成或 drop" in plain_msg
     assert "完成状态尚未提交" not in plain_msg
 
 def test_effective_sources_all_todo_main(git_repo):
-    sources = store.discover_effective_sources(repo=ctx.RepoContext.for_root(git_repo))
+    sources = store_task_store.discover_effective_sources(repo=ctx.RepoContext.for_root(git_repo))
     assert set(sources) == {"t0001", "t0002", "t0003"}
     for tid in ("t0001", "t0002", "t0003"):
         assert sources[tid]["status"] == "todo"
@@ -110,7 +115,7 @@ def test_effective_sources_all_todo_main(git_repo):
 
 def test_effective_sources_active_worktree(git_repo):
     _start(git_repo, "t0001")
-    sources = store.discover_effective_sources(repo=ctx.RepoContext.for_root(git_repo))
+    sources = store_task_store.discover_effective_sources(repo=ctx.RepoContext.for_root(git_repo))
     assert sources["t0001"]["status"] == "active"
     assert sources["t0001"]["source"] == "worktree"
     assert sources["t0001"]["read_at"] == str(_worktree_path(git_repo, "t0001"))
@@ -120,19 +125,19 @@ def test_effective_sources_active_worktree(git_repo):
 def test_effective_sources_completed_branch_after_cleanup(git_repo):
     _start(git_repo, "t0001")
     _, branch, _ = _finish_commit_cleanup(git_repo, "t0001", "alpha")
-    sources = store.discover_effective_sources(repo=ctx.RepoContext.for_root(git_repo))
+    sources = store_task_store.discover_effective_sources(repo=ctx.RepoContext.for_root(git_repo))
     assert sources["t0001"]["status"] == "done"
     assert sources["t0001"]["source"] == "branch"
     assert sources["t0001"]["read_at"] == branch
 
 def test_effective_status_cli_output(git_repo, capsys):
     import argparse
-    lifecycle.cmd_list(argparse.Namespace(status=None, ref=None, json=False, repo=ctx.RepoContext.for_root(git_repo)))
+    lifecycle_task_query_service.cmd_list(argparse.Namespace(status=None, ref=None, json=False, repo=ctx.RepoContext.for_root(git_repo)))
     out = capsys.readouterr().out
     assert "t0001" in out and "todo" in out and "main" in out
 
     _start(git_repo, "t0001")
-    lifecycle.cmd_list(argparse.Namespace(status=None, ref=None, json=False, repo=ctx.RepoContext.for_root(git_repo)))
+    lifecycle_task_query_service.cmd_list(argparse.Namespace(status=None, ref=None, json=False, repo=ctx.RepoContext.for_root(git_repo)))
     out = capsys.readouterr().out
     assert "t0001" in out and "active" in out and "worktree" in out
 
@@ -148,7 +153,7 @@ def test_effective_discovery_exposes_corrupt_branch_and_blocks_scheduling(git_re
     _git(git_repo, "checkout", "main")
 
     # 1. 观察入口：展示 corrupt 与来源 branch，不回落为 main todo
-    sources = store.discover_effective_sources(repo=ctx.RepoContext.for_root(git_repo))
+    sources = store_task_store.discover_effective_sources(repo=ctx.RepoContext.for_root(git_repo))
     assert sources["t0001"]["status"] == "corrupt"
     assert sources["t0001"]["source"] == "branch"
     assert sources["t0001"]["read_at"] == "t0001_alpha"
@@ -160,14 +165,14 @@ def test_effective_discovery_exposes_corrupt_branch_and_blocks_scheduling(git_re
 
     # 2. 调度与写操作入口：阻断，不按旧 todo 放行
     with pytest.raises(ctx.TaskDataError, match="数据损坏"):
-        store.discover_effective_tasks(repo=ctx.RepoContext.for_root(git_repo))
+        store_task_store.discover_effective_tasks(repo=ctx.RepoContext.for_root(git_repo))
     assert _task_cli(git_repo, "view").returncode != 0
     assert _task_cli(git_repo, "plan").returncode != 0
     assert _task_cli(git_repo, "run-begin", "t0002", "--owner-id", "owner-a").returncode != 0
 
 def test_find_merge_commit_handles_deep_merge_history(git_repo):
     """验证超过 50 个无关 merge 后较早的 task merge 依然能通过祖先路径正确识别（Issue #62）。"""
-    from repo_task.integration import _find_merge_commit
+    from repo_services.integration.verify import _find_merge_commit
 
     # 1. 创建 task 分支并提交一个 commit
     _git(git_repo, "checkout", "-b", "t0001_branch")
@@ -194,7 +199,7 @@ def test_find_merge_commit_handles_deep_merge_history(git_repo):
         _git(git_repo, "merge", "--no-ff", branch, "-m", f"merge {i}")
 
     # 4. _find_merge_commit 应当跨越这 55 个无关 merge 找到原 merge commit
-    from repo_task.context import RepoContext
+    from repo_persistence.context import RepoContext
     found = _find_merge_commit(
         second_parent, "task: integrate t0001", repo=RepoContext.for_root(git_repo)
     )

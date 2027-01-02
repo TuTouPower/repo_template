@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from repo_services import task_state_service as lifecycle_task_state_service
+
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
@@ -22,10 +24,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -40,7 +43,7 @@ def test_rewind_discards_uncommitted_activation_and_removes_empty_branch(git_rep
     _start(git_repo)
     worktree = _worktree_path(git_repo)
 
-    lifecycle.cmd_rewind(
+    lifecycle_task_state_service.cmd_rewind(
         argparse.Namespace(
             tid="t0001", to="todo", reason="撤回", yes=True,
             repo=ctx.RepoContext.for_root(git_repo),
@@ -122,9 +125,9 @@ def test_rewind_audit_failure_persists_trace_and_reports_real_state(git_repo, mo
     def fail_audit(*args, **kwargs):
         raise ctx.TaskDataError("audit unavailable")
 
-    monkeypatch.setattr(lifecycle, "append_audit", fail_audit)
+    monkeypatch.setattr(lifecycle_task_state_service, "append_audit", fail_audit)
     with pytest.raises(SystemExit, match="审计写入失败"):
-        lifecycle.cmd_rewind(
+        lifecycle_task_state_service.cmd_rewind(
             argparse.Namespace(
                 tid="t0001", to=None, reason="audit failure", yes=True,
                 repo=ctx.RepoContext.for_root(git_repo),
@@ -138,7 +141,6 @@ def test_rewind_audit_failure_persists_trace_and_reports_real_state(git_repo, mo
 
 def test_rewind_write_failure_appends_failed_audit_marker(git_repo, monkeypatch):
     """验证 rewind 状态写入失败时记录 rewind_failed 审计标记，权威状态与审计不分叉（Issue #36）。"""
-    from repo_task import lifecycle
     import argparse
 
     _start(git_repo, "t0001")
@@ -147,11 +149,11 @@ def test_rewind_write_failure_appends_failed_audit_marker(git_repo, monkeypatch)
     def fail_write(*args, **kwargs):
         raise OSError("injected disk failure")
 
-    monkeypatch.setattr(lifecycle, "write_front_matter", fail_write)
+    monkeypatch.setattr(lifecycle_task_state_service, "write_front_matter", fail_write)
 
     # 尝试 rewind，预期失败退出
     with pytest.raises(SystemExit, match="rewind 状态写入失败"):
-        lifecycle.cmd_rewind(argparse.Namespace(
+        lifecycle_task_state_service.cmd_rewind(argparse.Namespace(
             tid="t0001", to=None, reason="test failure", yes=True,
             repo=ctx.RepoContext.for_root(git_repo),
         ))
@@ -352,7 +354,7 @@ def test_rewind_reconciles_legacy_unclosed_ledger_after_todo_rewind(git_repo, cl
 
 def test_rewind_rejects_completed_and_integrated_attempts_and_clears_statusline(git_repo):
     """防护边界：completed/done 或 integrated 的 attempt 拒绝 rewind；合法 rewind 立刻使 statusline 失效。"""
-    from repo_task import statusline
+    from repo_services import statusline as statusline
 
     owner = "owner-guard"
     begun = _task_cli(

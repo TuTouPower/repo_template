@@ -18,13 +18,15 @@ from factory_paths import FACTORY_ROOT
 
 import pytest
 
+from repo_services.monitoring import review_scope as monitoring_review_scope
+
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from test_dispatch_integration import git_repo, _git, _task_cli, _worktree
-from repo_task import context as ctx
-from repo_task import monitoring, worktrees
-from repo_task.documents import parse_front_matter
+from repo_persistence import context as ctx
+from repo_services import worktrees as worktrees
+from repo_persistence.markdown import parse_front_matter
 from task_flow_support import finish_cli, prepare_finish, run_task_cli
 
 OWNER = "session_c91"
@@ -81,7 +83,7 @@ def test_repo_context_rejects_worktree_local_fallback_when_git_common_dir_fails(
             return subprocess.CompletedProcess(args[0], 1, "", "fatal: not a git repository")
         return subprocess.CompletedProcess(args[0], 0, "", "")
 
-    monkeypatch.setattr("repo_task.context.subprocess.run", fail_git)
+    monkeypatch.setattr("repo_persistence.context.subprocess.run", fail_git)
     with pytest.raises(ctx.TaskDataError, match="git 公共目录"):
         ctx.RepoContext.for_root(wt)
 
@@ -113,7 +115,7 @@ def test_explicit_env_symlink_fingerprint_stability(git_repo, tmp_path):
     diff_anchor = fm["diff_anchor"]
 
     # 3. 记录基准指纹
-    fp_base = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
+    fp_base = monitoring_review_scope.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_base != ""
 
     # 4. 删除主仓目标目录，使 worktree 中的软链变成悬空断链（dangling symlink）
@@ -122,25 +124,25 @@ def test_explicit_env_symlink_fingerprint_stability(git_repo, tmp_path):
     assert wt_nm.is_symlink()
     assert not wt_nm.exists()  # 断链
 
-    fp_broken = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
+    fp_broken = monitoring_review_scope.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_broken == fp_base, "软链断链不应改变 review 指纹"
 
     # 5. 重新建立主仓目录
     main_nm.mkdir()
     (main_nm / "pkg.json").write_text('{"name": "foo"}\n', encoding="utf-8")
-    fp_recovered = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
+    fp_recovered = monitoring_review_scope.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_recovered == fp_base
 
     # 6. 删除软链本身（模拟清理），指纹仍一致
     wt_nm.unlink()
-    fp_unlinked = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
+    fp_unlinked = monitoring_review_scope.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_unlinked == fp_base
 
     # 7. 再次链接，指纹仍一致
     repo_ctx = ctx.RepoContext.for_root(git_repo)
     worktrees.link_local_files(wt, repo=repo_ctx)
     assert wt_nm.is_symlink()
-    fp_relinked = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
+    fp_relinked = monitoring_review_scope.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_relinked == fp_base
 
 
@@ -163,7 +165,7 @@ def test_unignored_env_symlink_diagnostic_and_remediation_flow(git_repo, tmp_pat
 
     # 3. 诊断验证：直接调用 _review_worktree 抛出 TaskDataError，明确指出尾斜杠规则缺陷
     with pytest.raises(ctx.TaskDataError) as exc_info:
-        monitoring._review_worktree(wt, "t0001_alpha")
+        monitoring_review_scope._review_worktree(wt, "t0001_alpha")
     err_msg = str(exc_info.value)
     assert "未被忽略的环境软链：node_modules" in err_msg
     assert "node_modules/" in err_msg
@@ -174,7 +176,7 @@ def test_unignored_env_symlink_diagnostic_and_remediation_flow(git_repo, tmp_pat
     fm, _ = parse_front_matter(wt / "docs/tasks/t0001_alpha/progress.md")
     diff_anchor = fm["diff_anchor"]
     with pytest.raises(ctx.TaskDataError, match="未被忽略的环境软链"):
-        monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
+        monitoring_review_scope.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
 
     # 5. finish 前置检查拦截，并给出精准诊断，不误导为 git add
     message_file = prepare_finish(wt, "t0001", "alpha", stage=False, evidence=False)
@@ -190,7 +192,7 @@ def test_unignored_env_symlink_diagnostic_and_remediation_flow(git_repo, tmp_pat
     _git(wt, "add", ".gitignore")
 
     # 此时 _review_worktree 成功通过，指纹可正常计算
-    tree = monitoring._review_worktree(wt, "t0001_alpha")
+    tree = monitoring_review_scope._review_worktree(wt, "t0001_alpha")
     assert "node_modules" not in tree
 
     # 重新生成 review 证据并完成 finish
@@ -220,7 +222,7 @@ def test_unignored_env_symlink_remediation_via_worktreeinclude(git_repo):
 
     # 此时未被忽略，_review_worktree 报错
     with pytest.raises(ctx.TaskDataError, match="未被忽略的环境软链：node_modules"):
-        monitoring._review_worktree(wt, "t0001_alpha")
+        monitoring_review_scope._review_worktree(wt, "t0001_alpha")
 
     # 修复：主仓配置 .worktreeinclude 并调用 link_local_files 托管环境链接
     (git_repo / ".worktreeinclude").write_text("node_modules/\n", encoding="utf-8")
@@ -233,7 +235,7 @@ def test_unignored_env_symlink_remediation_via_worktreeinclude(git_repo):
     assert "/node_modules" in exclude_file.read_text(encoding="utf-8")
 
     # 此时 review 与 finish 畅通无阻
-    tree = monitoring._review_worktree(wt, "t0001_alpha")
+    tree = monitoring_review_scope._review_worktree(wt, "t0001_alpha")
     assert "node_modules" not in tree
 
     message_file = prepare_finish(wt, "t0001", "alpha", stage=True)
@@ -258,21 +260,21 @@ def test_legitimate_code_symlinks_are_delivered(git_repo):
     diff_anchor = fm["diff_anchor"]
 
     # 1. 未暂存时，合法软链正常计入指纹
-    tree = monitoring._review_worktree(wt, "t0001_alpha")
+    tree = monitoring_review_scope._review_worktree(wt, "t0001_alpha")
     assert "src/alias.py" in tree
     assert tree["src/alias.py"][0] == "120000"
-    fp_untracked = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
+    fp_untracked = monitoring_review_scope.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_untracked != ""
 
     # 2. 暂存后，指纹保持一致
     _git(wt, "add", "src/target.py", "src/alias.py")
-    fp_staged = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
+    fp_staged = monitoring_review_scope.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_staged == fp_untracked, "暂存前后交付指纹必须稳定一致"
 
     # 3. 改变软链目标后，指纹改变（变更真实可查，未被静默忽略）
     (src_dir / "alias.py").unlink()
     (src_dir / "alias.py").symlink_to("other.py")
-    fp_changed = monitoring.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
+    fp_changed = monitoring_review_scope.review_scope_fingerprint(diff_anchor, "docs/tasks/t0001_alpha", repo_root=wt)
     assert fp_changed != fp_staged
 
     # 还原并完成 finish 交付

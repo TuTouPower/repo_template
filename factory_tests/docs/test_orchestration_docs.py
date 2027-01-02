@@ -116,7 +116,7 @@ def test_task_auto_run_and_invocation_tiering_contract():
     assert locked_public == {"task-auto-run", "task-draft-run", "task-todo-run"}
     assert auto_public == {
         "task-analyze", "task-draft-create", "task-todo-create", "task-integrate",
-        "repo-cleanup", "repo-template-sync", "template-issue-report",
+        "repo-template-sync", "template-issue-report",
     }
     assert internal == {"task-work", "repo-template-sync-core"}
 

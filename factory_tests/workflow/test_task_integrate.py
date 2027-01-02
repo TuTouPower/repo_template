@@ -14,6 +14,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from repo_services.integration import merge as integration_merge
+from repo_services.integration import start as integration_start
+
 
 SCRIPTS_DIR = FACTORY_ROOT / "repo/.repo_template/scripts"
 TASK_TEMPLATE_DIR = SCRIPTS_DIR.parent / "docs" / "task_template"
@@ -22,10 +25,11 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from review_support import ensure_review_evidence, configure_project_verification, valid_spec
 from task_flow_support import mark_done, finish_cli, prepare_finish
 
-from repo_task import context as ctx
-from repo_task import attempts, control, integration, lifecycle, store
-from repo_task.monitoring import review_scope_fingerprint
-from repo_task.documents import parse_front_matter, write_front_matter
+from repo_persistence import context as ctx
+from repo_services import attempts as attempts
+from repo_services import control as control
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_persistence.markdown import parse_front_matter, write_front_matter
 
 
 from test_task_start_flow import (
@@ -46,10 +50,10 @@ def test_prepare_merge_checks_merge_tree_capability_before_git_merge(monkeypatch
         calls.append(args)
         raise AssertionError('git merge must not run after capability failure')
 
-    monkeypatch.setattr(integration, '_expected_auto_merge', unsupported)
-    monkeypatch.setattr(integration, '_git', record_git)
+    monkeypatch.setattr(integration_merge, '_expected_auto_merge', unsupported)
+    monkeypatch.setattr(integration_merge, '_git', record_git)
     with pytest.raises(SystemExit, match='merge 尚未开始.*Git >= 2.38'):
-        integration._prepare_native_merge(
+        integration_merge._prepare_native_merge(
             't0001_alpha', 'merge(t0001): t0001_alpha', ['t0001_alpha'],
             repo=ctx.RepoContext.for_root(Path.cwd()),
         )
@@ -327,7 +331,7 @@ def test_integrate_no_args_lists_only_ready_singles_and_chain_tails(git_repo):
         "t0002", id2["attempt"], id2["execution_id"], "done",
         sha=_git(git_repo, "rev-parse", "HEAD").stdout.strip(), repo=repo_ctx,
     )
-    integration._cleanup_worktree("t0002", id2["attempt"], id2["execution_id"], repo=repo_ctx)
+    integration_start._cleanup_worktree("t0002", id2["attempt"], id2["execution_id"], repo=repo_ctx)
     listed_chain = _task_cli(git_repo, "integrate")
     assert listed_chain.returncode == 0, listed_chain.stderr
     assert "- t0002_beta（链：t0001_alpha -> t0002_beta）" in listed_chain.stdout

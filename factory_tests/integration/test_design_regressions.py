@@ -18,20 +18,21 @@ from test_dispatch_integration import (
 )
 from test_repo_sync import env, _commit_consumer_baseline
 from task_flow_support import finish_cli, prepare_finish
-from repo_task import context as task_ctx
-from repo_task import integration
-from repo_task.documents import parse_front_matter, write_front_matter
-from repo_task.file_transaction import FileTransaction
-from repo_task.monitoring import review_scope_fingerprint
-from template_sync import context as ctx
-from template_sync.apply import cmd_apply
-from template_sync.skills_links import opencode_commands_status
-from template_sync.source import resolve_src
-from template_sync.state import active_prompts, cmd_init, cmd_prompt, read_state
+from repo_persistence import context as task_ctx
+from repo_persistence.markdown import parse_front_matter, write_front_matter
+from repo_persistence.transaction_store import FileTransaction
+from repo_services.monitoring.review_scope import review_scope_fingerprint
+from repo_services.sync import context as ctx
+from repo_services.sync.apply import cmd_apply
+from repo_services.sync.skills_links import opencode_commands_status
+from repo_services.sync.source import resolve_src
+from repo_services.sync.state import active_prompts, cmd_init, cmd_prompt, read_state
 from export_template import export_template
 from skill_registry import render_registry
 from review_support import configure_project_verification
 from git_repo_support import state_file
+
+from repo_services.integration import start as integration_start
 
 SCRIPTS = FACTORY_ROOT / "repo/.repo_template/scripts"
 
@@ -48,7 +49,7 @@ def _fm(repo, tid):
 
 
 def test_execution_claim_serializes_two_contexts_and_requires_stopped_takeover(git_repo):
-    integration.cmd_start(Namespace(tid="t0001", base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
+    integration_start.cmd_start(Namespace(tid="t0001", base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
     _reserve(git_repo, "t0001")
 
     def claim(owner):
@@ -80,7 +81,7 @@ def test_active_review_upgrade_invalidates_old_scope_and_forbids_downgrade(git_r
     _edit(git_repo, "t0001", review_level="single")
     _git(git_repo, "add", "-A")
     _git(git_repo, "commit", "-m", "single review")
-    integration.cmd_start(Namespace(tid="t0001", base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
+    integration_start.cmd_start(Namespace(tid="t0001", base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
     w = _worktree(git_repo, "t0001")
     fm = _fm(w, "t0001")
     old = review_scope_fingerprint(fm["diff_anchor"], "docs/tasks/t0001_alpha", repo_root=w)
@@ -121,7 +122,7 @@ def test_import_rejects_stale_review_without_creating_false_completed_record(git
 
 
 def test_active_missing_ledger_is_not_mistaken_for_start_without_reservation(git_repo):
-    integration.cmd_start(Namespace(tid="t0001", base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
+    integration_start.cmd_start(Namespace(tid="t0001", base=None, repo=task_ctx.RepoContext.for_root(git_repo)))
     _reserve(git_repo, "t0001")
     (state_file(git_repo, "ledger.jsonl")).unlink()
     state = _task_cli(git_repo, "recovery", "inspect", "t0001")
@@ -259,7 +260,7 @@ def test_sync_state_write_failure_restores_entire_upgrade(env, monkeypatch):
     previous = env["state_file"].read_bytes()
     def fail_write(_data, **_kwargs):
         raise OSError("simulated state write failure")
-    monkeypatch.setattr("template_sync.apply.write_state", fail_write)
+    monkeypatch.setattr("repo_services.sync.apply.write_state", fail_write)
     assert cmd_apply(Namespace(sync=env["sync"], skip_tests=True, decisions={})) == 1
     assert env["state_file"].read_bytes() == previous
     assert not (env["consumer"] / ".repo_template/sync_manifest.json").exists()
@@ -267,7 +268,7 @@ def test_sync_state_write_failure_restores_entire_upgrade(env, monkeypatch):
 
 
 def test_restore_failure_is_reported_and_leaves_recoverable_backup(tmp_path, monkeypatch):
-    import repo_task.file_transaction as module
+    import repo_persistence.transaction_store as module
     root = tmp_path / "consumer"
     root.mkdir()
     (root / "asset").write_text("original")
@@ -332,7 +333,7 @@ def test_registry_has_complete_roles_and_real_composition_edges():
 
 
 def test_finish_validates_declared_spec_ref(git_repo):
-    from repo_task.documents import parse_front_matter, write_front_matter
+    from repo_persistence.markdown import parse_front_matter, write_front_matter
 
     begun = _task_cli(git_repo, "run-begin", "t0001", "--owner-id", "owner-a")
     assert begun.returncode == 0, begun.stderr

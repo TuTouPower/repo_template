@@ -1,10 +1,6 @@
 {
   "version": 1,
   "skills": {
-    "repo-cleanup": {
-      "role": "public",
-      "model_invocable": true
-    },
     "repo-template-sync": {
       "role": "public",
       "model_invocable": true

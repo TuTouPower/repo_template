@@ -40,10 +40,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from repo_task.locks import TASK_ID_LOCK_NAME, git_common_lock
-from repo_task.context import TaskDataError
-from repo_task.entity_schema import SCHEMA_PATH, current_schema, is_current_schema
-from repo_task.git_ops import controlled_git_env, is_git_redirect_var
+from repo_persistence.locks import TASK_ID_LOCK_NAME, git_common_lock
+from repo_persistence.context import TaskDataError
+from repo_domain.entity import SCHEMA_PATH, is_current_schema
+from repo_persistence.schema import current_schema
+from repo_persistence.git_runner import controlled_git_env, is_git_redirect_var
 
 LOCK_NAME = TASK_ID_LOCK_NAME
 
@@ -128,7 +129,7 @@ def _run_git(repo_root: Path, args: list[str], *, preserve_index: bool = False) 
 def id_lock(repo_root: Path):
     """在 git 公共目录上取排他锁，覆盖「扫描取号 → 建文件」全过程。
 
-    委托 repo_task.locks.git_common_lock：锁文件初始化与同线程重入由公共 helper 处理，兼容 Windows
+    委托 repo_persistence.locks.git_common_lock：锁文件初始化与同线程重入由公共 helper 处理，兼容 Windows
     msvcrt（空文件锁 1 字节超 EOF 抛 OSError，RT-011）。git 失败包装为 IdScanError。
     锁内 git 公共目录解析同样剥离宿主 GIT_* 透传（locks helper 直接读 os.environ，
     此处临时清理重定向变量，退出时恢复）。
@@ -202,11 +203,6 @@ def _worktree_records(repo_root: Path) -> list[tuple[Path, str | None]]:
     return records
 
 
-def worktree_roots(repo_root: Path) -> list[Path]:
-    """返回所有登记 worktree 的根目录（含主仓）。"""
-    return [path for path, _head in _worktree_records(repo_root)]
-
-
 def canonical_entry_id(prefix: str, number: int) -> str:
     """编号 → 规范四位条目 ID（0001~9999）；所有文件名生成与查找共用这一映射。"""
     if isinstance(number, bool) or not isinstance(number, int) or number < 1 or number > MAX_ENTITY_NUMBER:
@@ -224,16 +220,6 @@ def parse_entry_dir_name(prefix: str, name: str) -> tuple[int, str] | None:
     """解析规范的 `{prefix}NNNN_{slug}` 目录名，返回 (number, slug)；非规范返回 None。"""
     match = re.fullmatch(rf"{prefix}({_CANONICAL_NUMBER})_([a-z0-9_]+)", name)
     return (int(match.group(1)), match.group(2)) if match else None
-
-
-def entry_file_pattern(prefix: str) -> str:
-    """供各脚本编译文件名正则：group(1) 为编号串、group(2) 为 slug。"""
-    return rf"^{prefix}({_CANONICAL_NUMBER})_([a-z0-9_]+)\.md$"
-
-
-def entry_dir_pattern(prefix: str) -> str:
-    """供各脚本编译目录名正则：group(1) 为编号串、group(2) 为 slug。"""
-    return rf"^{prefix}({_CANONICAL_NUMBER})_([a-z0-9_]+)$"
 
 
 def _entry_number(
@@ -641,17 +627,6 @@ def validate_snapshot_ids(
             if identity not in bucket:
                 bucket.append(identity)
         _check_duplicates(ref, found, prefix)
-
-
-def slug_from_title(title: str) -> str:
-    """从标题派生新建条目的 slug；仅用于条目创建，不构成运行期兼容路径。
-
-    去掉标题末尾的括号说明（如「（2026-07-01 发现）」）再取 slug。
-    """
-    title = re.sub(r"[（(][^）)]*[）)]\s*$", "", title.strip())
-    slug = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")
-    slug = re.sub(r"_+", "_", slug)
-    return slug or "entry"
 
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(_[a-z0-9]+)*$")

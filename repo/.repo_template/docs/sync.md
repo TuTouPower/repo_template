@@ -58,7 +58,7 @@ v4 将 `docs/blueprint/testing.md` 收敛为双章节契约：
 旧版 `## doctor_cmd`、`## test_cmd`、`## blackbox_verify` 章节已退役。消费仓升级前须将 `testing.md` 迁移至 v4 双章节契约并用下面命令校验后再执行 `apply`（`--skip-tests` 不跳过策略校验）：
 
 ```bash
-python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from repo_task.validation import load_policy; load_policy(Path.cwd())' "$product/.repo_template/scripts"
+python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from repo_persistence.policy import load_policy; load_policy(Path.cwd())' "$product/.repo_template/scripts"
 ```
 
 ## 同步版本基线与回滚

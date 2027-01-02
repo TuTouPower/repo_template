@@ -18,11 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "support"))
 
 from git_repo_support import install_fake_md_kx, state_file
 from review_support import configure_project_verification
-from template_sync import assets
-from template_sync import context as ctx
-from template_sync.apply import cmd_apply
-from template_sync.healthcheck import run_healthcheck
-from template_sync.hooks import cmd_install_hooks
+from repo_services.sync import assets
+from repo_services.sync import context as ctx
+from repo_services.sync.apply import cmd_apply
+from repo_services.sync.healthcheck import run_healthcheck
+from repo_services.sync.hooks import cmd_install_hooks
 
 
 HOOKS_SRC = FACTORY_ROOT / "repo/.repo_template/hooks"

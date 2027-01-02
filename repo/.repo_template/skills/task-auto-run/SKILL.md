@@ -21,7 +21,7 @@ disable-model-invocation: true
 
 ## 候选范围与前置治理资产放行
 
-启动前主仓必须位于默认分支。主仓工作区按 `repo_task.monitoring.classify_governance_dirty_paths` 二分判定：
+启动前主仓必须位于默认分支。主仓工作区按 `repo_services.monitoring.governance.classify_governance_dirty_paths` 二分判定：
 
 - **严格阻断区**：只要存在任何非治理路径的未提交改动或未跟踪文件（如 `src/`、`tests/`、`scripts/`、`config/`、`assets/`、`schemas/`、`.repo_template/` 或 `active`/`done` 任务目录），立即停止并报告，保护现场。
 - **前置治理资产白名单（免阻断放行）**：若工作区未提交/未跟踪文件 **100% 仅落在**以下合法规划、评审或调研资产内，不阻断启动，直接纳入 Step 0 盘点并在闸门 1 批准后前置校验归档入 `HEAD`：

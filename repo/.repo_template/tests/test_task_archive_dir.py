@@ -5,18 +5,23 @@ import shutil
 import sys
 from pathlib import Path
 
+from repo_services import execution_service as lifecycle_execution_service
+from repo_services import task_query_service as lifecycle_task_query_service
+from repo_services import task_service as lifecycle_task_service
+from repo_services import task_state_service as lifecycle_task_state_service
+
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import pytest
 from git_env_support import git_run as _git
 from git_env_support import init_repo
-from repo_task import context as ctx
-from repo_task.context import RepoContext
-from repo_task import lifecycle, worktrees
-from repo_task.context import TaskDataError
-from repo_task.documents import parse_front_matter, write_front_matter
-from repo_task.store import scan_tasks
+from repo_persistence import context as ctx
+from repo_persistence.context import RepoContext
+from repo_services import worktrees as worktrees
+from repo_persistence.context import TaskDataError
+from repo_persistence.markdown import parse_front_matter, write_front_matter
+from repo_persistence.task_store import scan_tasks
 from review_support import configure_project_verification
 
 pytestmark = pytest.mark.contract
@@ -271,11 +276,11 @@ def test_close_task_in_place_drop(fake_repo, repo_ctx, monkeypatch):
         },
         "body\n",
     )
-    monkeypatch.setattr(lifecycle, "require_own_task_worktree", lambda fm, **kwargs: None)
-    monkeypatch.setattr(lifecycle, "in_own_task_worktree", lambda fm, **kwargs: False)
-    monkeypatch.setattr(lifecycle, "remove_worktree", lambda wt, **kw: (True, ""))
+    monkeypatch.setattr(lifecycle_execution_service, "require_own_task_worktree", lambda fm, **kwargs: None)
+    monkeypatch.setattr(lifecycle_execution_service, "in_own_task_worktree", lambda fm, **kwargs: False)
+    monkeypatch.setattr(lifecycle_execution_service, "remove_worktree", lambda wt, **kw: (True, ""))
 
-    lifecycle._close_task(
+    lifecycle_execution_service._close_task(
         argparse.Namespace(tid="t0001", resolution="obsolete"),
         "dropped",
         "dropped: reason",
@@ -300,7 +305,7 @@ def test_list_is_readonly_and_never_writes_index(tmp_path, capsys):
     repo, rctx = _init_lifecycle_git_repo(tmp_path)
     _make_task(rctx.tasks_dir, "t0001", "alpha", "todo")
     before = _docs_snapshot(repo)
-    lifecycle.cmd_list(argparse.Namespace(status=None, ref=None, json=False, repo=rctx))
+    lifecycle_task_query_service.cmd_list(argparse.Namespace(status=None, ref=None, json=False, repo=rctx))
     capsys.readouterr()
     assert _docs_snapshot(repo) == before
     assert not (repo / "docs" / "tasks_index.json").exists()
@@ -314,7 +319,7 @@ def test_list_json_exports_to_stdout_without_writing(tmp_path, capsys):
     repo, rctx = _init_lifecycle_git_repo(tmp_path)
     _make_task(rctx.tasks_dir, "t0001", "alpha", "todo")
     before = _docs_snapshot(repo)
-    lifecycle.cmd_list(argparse.Namespace(status=None, ref=None, json=True, repo=rctx))
+    lifecycle_task_query_service.cmd_list(argparse.Namespace(status=None, ref=None, json=True, repo=rctx))
     payload = json.loads(capsys.readouterr().out)
     assert [task["tid"] for task in payload["tasks"]] == ["t0001"]
     assert _docs_snapshot(repo) == before
@@ -337,11 +342,11 @@ def test_close_task_in_place_done(fake_repo, repo_ctx, monkeypatch):
         },
         "body\n",
     )
-    monkeypatch.setattr(lifecycle, "require_own_task_worktree", lambda fm, **kwargs: None)
-    monkeypatch.setattr(lifecycle, "in_own_task_worktree", lambda fm, **kwargs: True)
-    monkeypatch.setattr(lifecycle, "_check_done_ready", lambda tid, d, repo=None: None)
+    monkeypatch.setattr(lifecycle_execution_service, "require_own_task_worktree", lambda fm, **kwargs: None)
+    monkeypatch.setattr(lifecycle_execution_service, "in_own_task_worktree", lambda fm, **kwargs: True)
+    monkeypatch.setattr(lifecycle_execution_service, "_check_done_ready", lambda tid, d, repo=None: None)
 
-    lifecycle._close_task(argparse.Namespace(tid="t0001"), "done", None, repo=repo_ctx)
+    lifecycle_execution_service._close_task(argparse.Namespace(tid="t0001"), "done", None, repo=repo_ctx)
 
     fm, _ = parse_front_matter(d / "progress.md", repo=repo_ctx)
     assert fm["status"] == "done"
@@ -377,7 +382,7 @@ def test_draft_park_revive_promote_drop_and_rewind_lifecycle(tmp_path, capsys):
     repo, rctx = _init_lifecycle_git_repo(tmp_path)
 
     # 1. add --draft --kind bug -> draft
-    lifecycle.cmd_add(argparse.Namespace(
+    lifecycle_task_service.cmd_add(argparse.Namespace(
         title="修复空指针", slug="fix_npe", draft=True, kind="bug",
         note="initial bug note", review_level=None, repo=rctx,
     ))
@@ -389,19 +394,19 @@ def test_draft_park_revive_promote_drop_and_rewind_lifecycle(tmp_path, capsys):
     assert "## 问题 / 需求契约" not in (t1_dir / "task.md").read_text(encoding="utf-8")
 
     # 2. park & revive
-    lifecycle.cmd_park(argparse.Namespace(tid="t0001", reason="wait upstream", repo=rctx))
+    lifecycle_task_service.cmd_park(argparse.Namespace(tid="t0001", reason="wait upstream", repo=rctx))
     fm1, body1 = parse_front_matter(t1_dir / "progress.md", repo=rctx)
     assert fm1["status"] == "parked"
     assert fm1["note"] == "wait upstream"
     assert "parked: wait upstream" in body1
 
-    lifecycle.cmd_revive(argparse.Namespace(tid="t0001", note="ready again", repo=rctx))
+    lifecycle_task_service.cmd_revive(argparse.Namespace(tid="t0001", note="ready again", repo=rctx))
     fm1, _ = parse_front_matter(t1_dir / "progress.md", repo=rctx)
     assert fm1["status"] == "draft"
     assert fm1["note"] == "ready again"
 
     # 3. promote --scaffold keeps draft; filling contract then promote -> todo
-    lifecycle.cmd_promote(argparse.Namespace(tid="t0001", scaffold=True, review_level=None, repo=rctx))
+    lifecycle_task_service.cmd_promote(argparse.Namespace(tid="t0001", scaffold=True, review_level=None, repo=rctx))
     fm1, _ = parse_front_matter(t1_dir / "progress.md", repo=rctx)
     assert fm1["status"] == "draft"
     spec_text = (t1_dir / "task.md").read_text(encoding="utf-8")
@@ -423,26 +428,26 @@ def test_draft_park_revive_promote_drop_and_rewind_lifecycle(tmp_path, capsys):
         fm1,
         b1.rstrip() + "\n\n- specs_index: not_applicable: isolated lifecycle contract test\n",
     )
-    lifecycle.cmd_promote(argparse.Namespace(tid="t0001", scaffold=False, review_level="full", repo=rctx))
+    lifecycle_task_service.cmd_promote(argparse.Namespace(tid="t0001", scaffold=False, review_level="full", repo=rctx))
     fm1, _ = parse_front_matter(t1_dir / "progress.md", repo=rctx)
     assert fm1["status"] == "todo"
     assert fm1["review_level"] == "full"
 
     # 4. drop --resolution & rewind -> draft / todo
-    lifecycle.cmd_drop(argparse.Namespace(
+    lifecycle_task_state_service.cmd_drop(argparse.Namespace(
         tid="t0001", resolution="duplicate", reason="dup with existing fix", repo=rctx,
     ))
     fm1, _ = parse_front_matter(t1_dir / "progress.md", repo=rctx)
     assert fm1["status"] == "dropped"
     assert fm1["resolution"] == "duplicate"
 
-    lifecycle.cmd_rewind(argparse.Namespace(tid="t0001", to="draft", yes=True, reason="reopen as draft", repo=rctx))
+    lifecycle_task_state_service.cmd_rewind(argparse.Namespace(tid="t0001", to="draft", yes=True, reason="reopen as draft", repo=rctx))
     fm1, _ = parse_front_matter(t1_dir / "progress.md", repo=rctx)
     assert fm1["status"] == "draft"
     assert fm1["resolution"] == ""
 
-    lifecycle.cmd_drop(argparse.Namespace(tid="t0001", resolution="obsolete", reason="obsolete again", repo=rctx))
-    lifecycle.cmd_rewind(argparse.Namespace(tid="t0001", to="todo", yes=True, reason="reopen as todo", repo=rctx))
+    lifecycle_task_state_service.cmd_drop(argparse.Namespace(tid="t0001", resolution="obsolete", reason="obsolete again", repo=rctx))
+    lifecycle_task_state_service.cmd_rewind(argparse.Namespace(tid="t0001", to="todo", yes=True, reason="reopen as todo", repo=rctx))
     fm1, _ = parse_front_matter(t1_dir / "progress.md", repo=rctx)
     assert fm1["status"] == "todo"
     assert fm1["resolution"] == ""
@@ -452,7 +457,7 @@ def test_finish_direct_commits_draft_on_default_branch(tmp_path):
     import argparse
 
     repo, rctx = _init_lifecycle_git_repo(tmp_path)
-    lifecycle.cmd_add(argparse.Namespace(
+    lifecycle_task_service.cmd_add(argparse.Namespace(
         title="直修常量", slug="direct_const", draft=True, kind="bug",
         note="", review_level=None, repo=rctx,
     ))
@@ -485,7 +490,7 @@ def test_finish_direct_commits_draft_on_default_branch(tmp_path):
 
     msg = tmp_path / "commit_msg.txt"
     msg.write_text("fix(app): bump VALUE to 2 (t0001)\n", encoding="utf-8")
-    lifecycle.cmd_finish(argparse.Namespace(
+    lifecycle_execution_service.cmd_finish(argparse.Namespace(
         tid="t0001", direct=True, owner_id=None, message_file=str(msg), repo=rctx,
     ))
 
@@ -537,7 +542,7 @@ def test_add_publishes_task_atomically_without_partial_window(tmp_path, monkeypa
         return real_replace(src, dst, *args, **kwargs)
 
     monkeypatch.setattr(_id_scan.os, "replace", spy_replace)
-    lifecycle.cmd_add(argparse.Namespace(
+    lifecycle_task_service.cmd_add(argparse.Namespace(
         title="原子创建", slug="atomic_demo", draft=True, kind="bug",
         note="", review_level=None, repo=rctx,
     ))
