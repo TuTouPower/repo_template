@@ -19,7 +19,7 @@ from . import context as ctx
 from .assets import retired_template_warnings, sync_dir, sync_file
 from .common import _git, _now_iso, consumer_locked, finished_legacy_transactions
 from .gates import _run_tests
-from .preflight import sync_preflight
+from .preflight import build_sync_plan
 from .migrations import MIGRATIONS
 from .v4_cleanup_migration import validate_current_entities
 from .shared_files import (
@@ -72,19 +72,10 @@ def _preflight(src: Path, sync: ctx.SyncContext):
     from md_format import find_md_kx
     if not find_md_kx():
         raise ctx.SyncError("找不到 md_kx；安装 md-kx 或修正 PATH 后重试")
-    result = sync_preflight(src, sync)
-    if result.error:
-        raise ctx.SyncError(result.error)
-    migrations = [migration for migration in MIGRATIONS if migration.kind in dict(result.migrations)]
-    return migrations, result.entity_plan
-
-
-def _transaction_roots(paths):
-    roots = []
-    for path in sorted(set(paths), key=lambda value: (value.count("/"), value)):
-        if not any(path == root or path.startswith(root + "/") for root in roots):
-            roots.append(path)
-    return roots
+    plan = build_sync_plan(src, sync)
+    if plan.error:
+        raise ctx.SyncError(plan.error)
+    return plan
 
 
 def _changed_markdown(sync, paths):
@@ -103,9 +94,9 @@ def _format_markdown(sync, paths):
 def _validate_result(src, sync, paths, changed):
     from md_format import format_paths
     from repo_task.context import RepoContext
-    result = sync_preflight(src, sync)
-    if result.error or result.migrations:
-        raise ctx.SyncError(f"同步后迁移或数据校验未通过：{result.error or result.migrations}")
+    plan = build_sync_plan(src, sync)
+    if plan.error or plan.migrations:
+        raise ctx.SyncError(f"同步后迁移或数据校验未通过：{plan.error or plan.migrations}")
     validate_current_entities(sync)
     load_policy(sync.consumer)
     drift = format_paths(_changed_markdown(sync, paths), repo=RepoContext.for_root(sync.consumer), check=True)
@@ -231,26 +222,15 @@ def _apply_body(args: argparse.Namespace) -> int:
     if (sync.consumer / "AGENTS.md").is_symlink():
         raise ctx.SyncError("apply 不支持软链 AGENTS.md，先替换为真实文件后重跑")
     changed: set[Path] = set()
-    # _preflight 内 sync_preflight 构建一次统一实体计划并返回；备份路径与执行复用它，
-    # 计划构建/数据阻断经预检以 BLOCKED 呈现，不静默吞掉。
     try:
-        migrations, entity_plan = _preflight(src, sync)
+        plan = _preflight(src, sync)
     except ctx.SyncError as error:
         print(f"错误: {error}", file=sys.stderr)
         return 1
+    migrations = [migration for migration in MIGRATIONS if migration.kind in plan.migration_kinds]
     transaction = state_transaction(sync.consumer, SYNC_TRANSACTION_DIR)
-    paths = [".repo_template", ".agents/skills",
-             ".opencode/commands", ".md_kx.toml", ".gitignore", ".prettierignore",
-             "AGENTS.md",
-             *ctx.MCP_CANDIDATES]
-    extra_rels = list(entity_plan.transaction_extra_rels) if entity_plan is not None else []
-    paths = _transaction_roots(
-        paths + [root for migration in migrations for root in migration.ROOTS] + extra_rels
-    )
-    state_paths = sorted({
-        sync.state_path.name,
-        *(root for migration in migrations for root in migration.state_roots(sync)),
-    })
+    paths = list(plan.roots)
+    state_paths = list(plan.state_roots)
     try:
         transaction.begin(paths, state_paths=state_paths)
     except (ValueError, OSError) as error:
@@ -262,9 +242,9 @@ def _apply_body(args: argparse.Namespace) -> int:
         data["base_head"] = _git(sync.consumer, "rev-parse", "HEAD").stdout.strip()
         transaction.save(data)
         def write_snapshot(snapshot):
-            migration_sync = replace(sync, checkout_override=src, entity_plan=entity_plan)
+            migration_sync = replace(sync, checkout_override=src)
             for migration in migrations:
-                for report in migration.execute(migration_sync, snapshot):
+                for report in migration.execute(migration_sync):
                     print(f"{migration.kind}: {report}")
             migrated_state = read_state(sync) or state
             _apply_sync_write(snapshot, getattr(args, "decisions", None) or {}, changed,
@@ -272,12 +252,11 @@ def _apply_body(args: argparse.Namespace) -> int:
             changed.update(_collect_delivery_paths(sync))
             return migrated_state
 
-        post_sync = replace(sync, entity_plan=None)  # 写盘后重新验证收敛，不复用旧计划
         if dirty:
             _assert_distributable_tree(src)
             state = write_snapshot(src)
             _format_markdown(sync, paths)
-            _validate_result(src, post_sync, paths, changed)
+            _validate_result(src, sync, paths, changed)
         else:
             with tempfile.TemporaryDirectory(prefix="source_", dir=transaction.backup) as directory:
                 snapshot = Path(directory)
@@ -285,7 +264,7 @@ def _apply_body(args: argparse.Namespace) -> int:
                 _as_product(snapshot)
                 state = write_snapshot(snapshot)
                 _format_markdown(sync, paths)
-                _validate_result(snapshot, post_sync, paths, changed)
+                _validate_result(snapshot, sync, paths, changed)
         if not args.skip_tests:
             if not _run_tests(sync.consumer):
                 raise ctx.SyncError("契约测试失败（uv run --project .repo_template/tooling --locked --group dev pytest .repo_template/tests/ -q -m contract）")

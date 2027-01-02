@@ -1,60 +1,73 @@
-"""声明式迁移目录（v4 精简版）：只保留现役迁移与常态维护迁移。"""
+"""声明式同步迁移目录：每项显式声明根路径、预览、阻断与执行动作。"""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from functools import partial
 
-from . import context as ctx
+from .context import SyncContext, SyncError, TaskDataError
 from .hooks import migrate_retired_hooks, retired_hooks_status
 from .reviews_migration import migrate_reviews, reviews_migration_status
+from .state import legacy_state_roots, legacy_state_status, migrate_legacy_state
 from .v4_cleanup_migration import migrate_v4, v4_migration_status, v4_state_roots
 
 
 @dataclass(frozen=True)
 class Migration:
     kind: str
-    ROOTS: tuple[str, ...]
-    STATE_ROOTS: tuple[str, ...] = ()
-
-    def state_roots(self, sync: ctx.SyncContext) -> tuple[str, ...]:
-        if self.kind == "v4-cleanup":
-            return tuple(sorted({*self.STATE_ROOTS, *v4_state_roots(sync)}))
-        return self.STATE_ROOTS
-
-    def findings(self, sync: ctx.SyncContext, src: Path) -> list[str]:
-        return _FINDINGS[self.kind](sync=sync)
-
-    def blockers(self, sync: ctx.SyncContext, src: Path) -> list[str]:
-        try:
-            self._run(sync, src, write=False)
-        except (ctx.SyncError, ctx.TaskDataError, ValueError, OSError) as error:
-            return [str(error)]
-        return []
-
-    def _run(self, sync: ctx.SyncContext, src: Path, *, write: bool):
-        if self.kind == "retired-hooks":
-            return migrate_retired_hooks(sync=sync) if write else retired_hooks_status(sync)
-        return _EXECUTORS[self.kind](sync, write=write)
-
-    def execute(self, sync: ctx.SyncContext, src: Path) -> list[str]:
-        return self._run(sync, src, write=True)
+    roots: tuple[str, ...]
+    findings: Callable[[SyncContext], list[str]]
+    blockers: Callable[[SyncContext], list[str]]
+    execute: Callable[[SyncContext], list[str]]
+    state_roots: Callable[[SyncContext], tuple[str, ...]]
 
 
-_FINDINGS = {
-    "v4-cleanup": v4_migration_status,
-    "reviews": reviews_migration_status,
-    "retired-hooks": retired_hooks_status,
-}
-_EXECUTORS = {
-    "v4-cleanup": migrate_v4,
-    "reviews": migrate_reviews,
-}
+def _no_state_roots(sync: SyncContext) -> tuple[str, ...]:
+    return ()
+
+
+def _no_blockers(sync: SyncContext) -> list[str]:
+    return []
+
+
+def reviews_blockers(sync: SyncContext) -> list[str]:
+    try:
+        migrate_reviews(sync, write=False)
+    except (SyncError, TaskDataError, ValueError, OSError) as error:
+        return [str(error)]
+    return []
+
 
 MIGRATIONS = (
     Migration(
-        "v4-cleanup",
-        (".repo_template/entity_schema.json", ".claude", "docs/specs", "docs/tasks"),
-        ("goal_queue.json", "ledger.jsonl"),
+        kind="legacy-state",
+        roots=(".agents/skills",),
+        findings=legacy_state_status,
+        blockers=_no_blockers,
+        execute=partial(migrate_legacy_state, write=True),
+        state_roots=legacy_state_roots,
     ),
-    Migration("reviews", ("docs/reviews", "docs/archive/reviews")),
-    Migration("retired-hooks", (".claude/hooks", ".claude/settings.json")),
+    Migration(
+        kind="v4-cleanup",
+        roots=(".repo_template/entity_schema.json", ".claude", "docs/specs", "docs/tasks"),
+        findings=v4_migration_status,
+        blockers=_no_blockers,
+        execute=partial(migrate_v4, write=True),
+        state_roots=v4_state_roots,
+    ),
+    Migration(
+        kind="reviews",
+        roots=("docs/reviews", "docs/archive/reviews"),
+        findings=reviews_migration_status,
+        blockers=reviews_blockers,
+        execute=partial(migrate_reviews, write=True),
+        state_roots=_no_state_roots,
+    ),
+    Migration(
+        kind="retired-hooks",
+        roots=(".claude/hooks", ".claude/settings.json"),
+        findings=retired_hooks_status,
+        blockers=_no_blockers,
+        execute=migrate_retired_hooks,
+        state_roots=_no_state_roots,
+    ),
 )

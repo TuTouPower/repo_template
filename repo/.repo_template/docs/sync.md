@@ -18,7 +18,7 @@ python3 "$product/.repo_template/scripts/repo_sync.py" --consumer "$consumer" --
 
 一次同步只开一个 `FileTransaction`，覆盖全部待迁移路径、模板同步路径与 common 状态文件。固定顺序为：
 
-`v4-cleanup → reviews → retired-hooks`
+`legacy-state → v4-cleanup → reviews → retired-hooks`
 
 随后同步模板树（含自动清理已下线的 `task-preflight` 等宿主软链、`.claude/skills/` 与 `.opencode/commands/` 退役命令）、格式化本次变更 Markdown、校验迁移收敛、spec 与实体契约、项目验证策略和模板契约测试。任一步失败整体回滚，不保留已完成迁移。同步先持控制面锁、再持公共 ID 锁。
 
@@ -38,6 +38,10 @@ python3 "$product/.repo_template/scripts/repo_sync.py" --consumer "$consumer" --
 2. **清理退役控制面与备份产物**：移除已下线的 `@state/goal_queue.json` 与 `@state/ledger.jsonl.bak.*`；若 `ledger.jsonl` 中存在因历史误写残余的缺少 `event` 字段的脏行，自动清洗保留合法事件。
 3. **清理退役 `.claude/skills/` 软链**：移除指向 `.repo_template/skills/` 的托管软链（目录变空时同步清理），保留用户非托管文件。
 4. **`spec` 反向关联升级**：读取存量 `docs/specs/*.md` 中的 `tasks` 列表，将对应关联回填至各 task `progress.md` front matter 的 `spec` 字段，并为其余 task 补齐 `spec: ""`；随后将 `docs/specs/*.md` 收敛为 `slug` / `status` 双键 front matter。
+
+## 旧布局 state 迁移
+
+`legacy-state` 迁移把旧布局 `.agents/skills/repo-template-sync/sync_state.json` 并入 `@state/sync_state.json`（保留已有字段并去重合并 `user_prompts`），随后删除旧文件。迁移在 `apply` 的同一 `FileTransaction` 内执行，旧文件与状态目录均纳入事务备份；任一后续步骤失败整体回滚并恢复旧文件。仅存在旧布局 state 时，先用 `--source <path|url>` 运行 `status` / `plan` 查看迁移待办，再执行 `apply --source <path|url>`；`init` 不隐式迁移旧布局 state。
 
 ## 其它内置迁移
 

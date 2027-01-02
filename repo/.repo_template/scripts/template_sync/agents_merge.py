@@ -56,6 +56,13 @@ def agents_section_diagnosis(src: Path, sync: ctx.SyncContext) -> list[str]:
     return issues
 
 
+def agents_preflight_blockers(src: Path, sync: ctx.SyncContext) -> list[str]:
+    consumer = sync.consumer / "AGENTS.md"
+    if consumer.is_symlink():
+        return ["apply 不支持软链 AGENTS.md，先替换为真实文件后重跑"]
+    return [f"AGENTS.md: {issue}" for issue in agents_section_diagnosis(src, sync)]
+
+
 def agents_section_status(src: Path, sync: ctx.SyncContext) -> dict[str, Any] | None:
     sp, dp = src / "AGENTS.md", sync.consumer / "AGENTS.md"
     if not sp.exists() or not dp.exists():

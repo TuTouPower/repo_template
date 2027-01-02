@@ -13,7 +13,7 @@ from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
 from template_sync import context as ctx
 from template_sync.apply import cmd_apply
 from template_sync.migrations import MIGRATIONS, Migration
-from template_sync.preflight import sync_preflight
+from template_sync.preflight import build_sync_plan
 from template_sync.transaction import cmd_transaction
 from test_repo_sync import _commit_consumer_baseline, _git, env
 from test_sync_preflight import _assets
@@ -56,6 +56,9 @@ def _v3_legacy(env):
     guard.parent.mkdir(parents=True, exist_ok=True)
     guard.symlink_to("../../.repo_template/hooks/merge_guard.py")
     state_file(root, "goal_queue.json").write_text('{"version": 2, "queue": ["t0001"]}\n', encoding="utf-8")
+    legacy = root / ".agents/skills/repo-template-sync/sync_state.json"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text('{"user_prompts": [{"at": "2026-01-01T00:00:00+08:00", "text": "旧规则", "tags": []}]}\n', encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-m", "v3 layout")
 
@@ -85,17 +88,21 @@ def test_apply_and_rejection_restore_entire_baseline(env, tmp_path, monkeypatch)
 def test_failure_anywhere_rolls_back_all_types(env, tmp_path, monkeypatch, phase):
     args = _prepare(env, tmp_path, monkeypatch)
     _v3_legacy(env)
+    from dataclasses import replace
     from template_sync import apply as module
 
-    original = Migration.execute
+    def wrap(item):
+        original_execute = item.execute
 
-    def execute(self, sync, src):
-        reports = original(self, sync, src)
-        if self.kind == phase:
-            raise OSError("injected failure")
-        return reports
+        def execute(sync):
+            reports = original_execute(sync)
+            if item.kind == phase:
+                raise OSError("injected failure")
+            return reports
 
-    monkeypatch.setattr(Migration, "execute", execute)
+        return replace(item, execute=execute)
+
+    monkeypatch.setattr(module, "MIGRATIONS", tuple(wrap(item) for item in MIGRATIONS))
     if phase in {"sync", "format", "validate"}:
         name = {"sync": "_apply_sync_write", "format": "_format_markdown", "validate": "_validate_result"}[phase]
         original_phase = getattr(module, name)
@@ -191,7 +198,7 @@ def test_non_task_worktree_blocks_preflight_and_apply(env, tmp_path, monkeypatch
     args = _prepare(env, tmp_path, monkeypatch)
     linked = tmp_path / "linked"
     _git(env["consumer"], "worktree", "add", "-b", "feature", str(linked))
-    result = sync_preflight(env["src"], env["sync"])
+    result = build_sync_plan(env["src"], env["sync"])
     assert result.error and "worktree" in result.error
     assert cmd_apply(args) == 1
     assert "worktree" in capsys.readouterr().err

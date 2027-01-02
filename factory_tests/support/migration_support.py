@@ -5,6 +5,7 @@
 
 from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
 from template_sync.migrations import MIGRATIONS
+from template_sync.preflight import _transaction_roots
 from template_sync.source import resolve_src
 from template_sync.state import read_state
 from factory_paths import FACTORY_ROOT
@@ -28,7 +29,7 @@ def migration(kind):
 
 
 def findings(kind, sync, src=None):
-    return migration(kind).findings(sync, src or FACTORY_ROOT / 'repo')
+    return migration(kind).findings(sync)
 
 
 def exercise_migrations(args):
@@ -36,17 +37,20 @@ def exercise_migrations(args):
     state = read_state(sync)
     src = resolve_src(state, sync=sync) if state and state.get('template_source') else FACTORY_ROOT / 'repo'
     selected = MIGRATIONS if args.kind == 'all' else (migration(args.kind),)
-    active = [item for item in selected if item.findings(sync, src)]
+    active = [item for item in selected if item.findings(sync)]
     if not args.write:
         for item in active:
-            print(item.kind + ': ' + '\n'.join(item._run(sync, src, write=False)))
+            print(item.kind + ': ' + '\n'.join(item.findings(sync)))
+            blockers = item.blockers(sync)
+            if blockers:
+                from template_sync.context import SyncError
+                raise SyncError(blockers[0])
         print('未写盘')
         return []
     if not active:
         return []
-    from template_sync.apply import _transaction_roots
     transaction = state_transaction(sync.consumer, SYNC_TRANSACTION_DIR)
-    transaction.begin(_transaction_roots([path for item in active for path in item.ROOTS]),
+    transaction.begin(_transaction_roots([path for item in active for path in item.roots]),
                       state_paths=sorted({path for item in active for path in item.state_roots(sync)}))
     from repo_task.context import common_state_dir
     state_root = common_state_dir(sync.consumer)
@@ -54,11 +58,11 @@ def exercise_migrations(args):
     try:
         reports = []
         for item in active:
-            before = _outside_snapshot(sync.consumer, item.ROOTS)
+            before = _outside_snapshot(sync.consumer, item.roots)
             item_state_roots = item.state_roots(sync)
             common_before = _outside_snapshot(state_root, (*item_state_roots, SYNC_TRANSACTION_DIR))
-            reports.extend(item.execute(sync, src))
-            assert _outside_snapshot(sync.consumer, item.ROOTS) == before, item.kind
+            reports.extend(item.execute(sync))
+            assert _outside_snapshot(sync.consumer, item.roots) == before, item.kind
             assert _outside_snapshot(state_root, (*item_state_roots, SYNC_TRANSACTION_DIR)) == common_before, item.kind
         assert _outside_snapshot(sync.consumer, transaction.read()['paths']) == outside
         transaction.applied()

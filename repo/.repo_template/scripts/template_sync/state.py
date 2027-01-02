@@ -13,17 +13,28 @@ def legacy_state_path(sync: ctx.SyncContext):
     return sync.legacy_state_path()
 
 
+def legacy_state_roots(sync: ctx.SyncContext) -> tuple[str, ...]:
+    return (sync.state_path.name,)
+
+
+def legacy_state_status(sync: ctx.SyncContext) -> list[str]:
+    try:
+        return migrate_legacy_state(sync, write=False)
+    except ctx.SyncError as error:
+        return [str(error)]
+
+
 def require_no_legacy_state(sync: ctx.SyncContext) -> None:
     """link-skills 入口门禁：旧布局 state 存在即阻断。
 
-    旧布局 state 不参与运行期回退；apply 会在统一事务内完成内置迁移，
+    旧布局 state 由 apply 内置 `legacy-state` 迁移在统一事务内迁移；
     link-skills 不在同步事务内，不能安全删除宿主位真实目录。
     """
     legacy = sync.legacy_state_path()
     if legacy.exists():
         raise ctx.SyncError(
             f"检测到旧布局 state：{sync.rel(legacy)}；先用 --source 运行 status/plan，"
-            "再 apply 内置迁移（--consumer / --source / --checkout）"
+            "再 apply 内置迁移（--consumer / --source / --checkout；见 sync.md「旧布局 state 迁移」）"
         )
 
 
@@ -34,7 +45,7 @@ def missing_state_message(sync: ctx.SyncContext) -> str:
         return (
             f"检测到旧布局 state：{sync.rel(legacy)}；先用 --source <path|url> 运行 "
             "status/plan 查看待办，再用 apply --source <path|url> 完成内置迁移"
-            "（init 不隐式合并）"
+            "（见 sync.md「旧布局 state 迁移」；init 不隐式合并）"
         )
     return "未初始化：无 sync_state.json。先运行 init --source <path|url>"
 

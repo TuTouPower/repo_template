@@ -213,7 +213,7 @@ def test_preflight_blocks_unmerged_task_branch_without_worktree(tmp_path: Path, 
     from git_repo_support import install_fake_md_kx
     from review_support import configure_project_verification
     from template_sync.apply import cmd_apply
-    from template_sync.preflight import sync_preflight
+    from template_sync.preflight import build_sync_plan
 
     root = _v3_consumer(tmp_path)
     configure_project_verification(root)
@@ -233,7 +233,7 @@ def test_preflight_blocks_unmerged_task_branch_without_worktree(tmp_path: Path, 
     _git(root, "checkout", "main")
 
     sync = ctx.SyncContext.for_consumer(root)
-    result = sync_preflight(FACTORY_ROOT / "repo", sync)
+    result = build_sync_plan(FACTORY_ROOT / "repo", sync)
     assert result.error is not None
     assert "t0009_awaiting_merge" in result.error
 
@@ -244,7 +244,7 @@ def test_preflight_blocks_unmerged_task_branch_without_worktree(tmp_path: Path, 
 
     # 合入后不再阻断该分支
     _git(root, "merge", "--no-ff", "t0009_awaiting_merge", "-m", "merge t0009")
-    result_after = sync_preflight(FACTORY_ROOT / "repo", sync)
+    result_after = build_sync_plan(FACTORY_ROOT / "repo", sync)
     assert not result_after.error or "t0009_awaiting_merge" not in result_after.error
 
 
@@ -274,7 +274,7 @@ def test_v4_cleanup_security_and_migration_edge_cases(tmp_path: Path) -> None:
     """#9/#10/#11/#13/#14/#15/#18/#19/#20/#21/#22/#23/#25/#26/#32 全面回归。"""
     import _id_scan
     from repo_task.file_transaction import SYNC_TRANSACTION_DIR, state_transaction
-    from template_sync.preflight import sync_preflight
+    from template_sync.preflight import build_sync_plan
     from template_sync.reviews_migration import migrate_reviews, reviews_migration_status
     from template_sync.v4_cleanup_migration import (
         _malformed_ledger_lines,
@@ -413,9 +413,9 @@ def test_v4_cleanup_security_and_migration_edge_cases(tmp_path: Path) -> None:
     write_front_matter(prog, fm_done, body_done)
     validate_current_entities(sync)
 
-    # #17：sync_preflight 在 v4 仓只读阶段即拦损坏 finding
+    # #17：sync plan 在 v4 仓只读阶段即拦损坏 finding
     bad_finding.write_text("# missing front matter\n", encoding="utf-8")
-    pf = sync_preflight(FACTORY_ROOT / "repo", sync)
+    pf = build_sync_plan(FACTORY_ROOT / "repo", sync)
     assert pf.error is not None and "finding" in pf.error
     bad_finding.unlink()
 

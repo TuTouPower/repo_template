@@ -1,4 +1,4 @@
-"""status/plan/apply 共用只读迁移与数据预检。"""
+"""status/plan/apply 共用只读同步计划与全部数据阻断判定。"""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,6 +6,7 @@ from pathlib import Path
 from repo_task.specs import validate_specs
 
 from . import context as ctx
+from .agents_merge import agents_preflight_blockers
 from .migrations import MIGRATIONS
 from .skills_links import unmanaged_template_skills
 from .v4_cleanup_migration import (
@@ -17,15 +18,38 @@ from .v4_cleanup_migration import (
 
 
 @dataclass(frozen=True)
-class SyncPreflight:
+class SyncPlan:
     migrations: tuple[tuple[str, tuple[str, ...]], ...]
-    error: str | None = None
-    entity_plan: object | None = None
+    blockers: tuple[str, ...]
+    roots: tuple[str, ...]
+    state_roots: tuple[str, ...]
+
+    @property
+    def error(self) -> str | None:
+        if not self.blockers:
+            return None
+        return (
+            "数据阻断项（尚未写盘）：\n- "
+            + "\n- ".join(self.blockers)
+            + "\n修复方案：核对并修复以上数据，单独批准并提交修复后，再运行 plan / apply。"
+        )
+
+    @property
+    def migration_kinds(self) -> tuple[str, ...]:
+        return tuple(kind for kind, _ in self.migrations)
 
 
-def sync_preflight(src: Path, sync: ctx.SyncContext) -> SyncPreflight:
-    migrations = []
-    blockers = []
+def _transaction_roots(paths: list[str]) -> tuple[str, ...]:
+    roots: list[str] = []
+    for path in sorted(set(paths), key=lambda value: (value.count("/"), value)):
+        if not any(path == root or path.startswith(root + "/") for root in roots):
+            roots.append(path)
+    return tuple(roots)
+
+
+def build_sync_plan(src: Path, sync: ctx.SyncContext) -> SyncPlan:
+    migrations: list[tuple[str, tuple[str, ...]]] = []
+    blockers: list[str] = []
     try:
         worktrees = registered_worktrees(sync)
     except ctx.SyncError as error:
@@ -58,15 +82,23 @@ def sync_preflight(src: Path, sync: ctx.SyncContext) -> SyncPreflight:
                 " .repo_template/skills/registry.json 自定义条目后再同步"
             )
 
+    blockers.extend(agents_preflight_blockers(src, sync))
+
+    selected = []
     for migration in MIGRATIONS:
         try:
-            findings = migration.findings(sync, src)
+            findings = migration.findings(sync)
         except (ctx.SyncError, ctx.TaskDataError, OSError, ValueError) as error:
             blockers.append(f"{migration.kind}: {error}")
             continue
+        try:
+            migration_blockers = migration.blockers(sync)
+        except (ctx.SyncError, ctx.TaskDataError, OSError, ValueError) as error:
+            migration_blockers = [str(error)]
         if findings:
             migrations.append((migration.kind, tuple(findings)))
-            blockers.extend(f"{migration.kind}: {item}" for item in migration.blockers(sync, src))
+            selected.append(migration)
+        blockers.extend(f"{migration.kind}: {item}" for item in migration_blockers if item)
 
     migration_kinds = {kind for kind, _ in migrations}
     spec_errors = validate_specs(sync.consumer)
@@ -89,12 +121,16 @@ def sync_preflight(src: Path, sync: ctx.SyncContext) -> SyncPreflight:
         except (ctx.SyncError, ctx.TaskDataError, OSError, ValueError) as error:
             blockers.append(f"entities: {error}")
 
-    if blockers:
-        return SyncPreflight(
-            tuple(migrations),
-            "数据阻断项（尚未写盘）：\n- "
-            + "\n- ".join(blockers)
-            + "\n修复方案：核对并修复以上数据，单独批准并提交修复后，再运行 plan / apply。",
-            None,
-        )
-    return SyncPreflight(tuple(migrations), entity_plan=None)
+    roots = _transaction_roots(
+        [*ctx.SYNC_BASE_ROOTS, *(root for migration in selected for root in migration.roots)]
+    )
+    state_roots = tuple(sorted({
+        sync.state_path.name,
+        *(root for migration in selected for root in migration.state_roots(sync)),
+    }))
+    return SyncPlan(
+        migrations=tuple(migrations),
+        blockers=tuple(blockers),
+        roots=roots,
+        state_roots=state_roots,
+    )

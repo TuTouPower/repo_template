@@ -39,6 +39,11 @@ AGENTS_TEMPLATE_BEGIN = "<!-- repo-template:begin -->"
 AGENTS_TEMPLATE_END = "<!-- repo-template:end -->"
 MCP_CANDIDATES = (".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json")
 
+SYNC_BASE_ROOTS = (
+    ".repo_template", ".agents/skills", ".opencode/commands", ".md_kx.toml",
+    ".gitignore", ".prettierignore", "AGENTS.md", *MCP_CANDIDATES,
+)
+
 # 模板自有机器资产边界：不受消费仓 prettier 门禁约束（Issue #3）。
 # /.repo_template/ 根锚定整目录归模板所有，新增产物自动落入豁免，无需逐文件登记；
 # 目录外生成点无法整目录豁免（会连带豁免消费仓自有文件），逐条显式列出。
@@ -97,7 +102,6 @@ class SyncContext:
     conventions_path: Path
     source_override: str | None = None
     checkout_override: Path | None = None
-    entity_plan: object | None = None
 
     @classmethod
     def for_consumer(

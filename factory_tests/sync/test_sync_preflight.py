@@ -1,6 +1,7 @@
 """同步预检：v4 迁移指引与当前布局 spec 契约阻断口径一致。"""
 
 import argparse
+from argparse import Namespace
 import json
 import stat
 from pathlib import Path
@@ -190,3 +191,91 @@ def test_retired_template_skill_in_mirror_is_reported_as_retire_and_cleaned_by_a
         assert "task-preflight" in output and ("retire" in output or "retired_template" in output)
     assert cmd_apply(argparse.Namespace(sync=env["sync"], skip_tests=True, decisions={})) == 0
     assert not retired.exists()
+
+
+def test_agents_missing_markers_block_status_plan_and_apply_zero_writes(env, capsys):
+    consumer = env["consumer"]
+    (consumer / "AGENTS.md").write_text("旧格式没有两区标记\n", encoding="utf-8")
+    _, error = _blocked_outputs(env, capsys)
+    assert "repo-template 两区标记" in error
+    assert (consumer / "AGENTS.md").read_text(encoding="utf-8") == "旧格式没有两区标记\n"
+
+
+@pytest.mark.parametrize("text", [
+    "P\n<!-- repo-template:begin -->\nT\n<!-- repo-template:begin -->\n<!-- repo-template:end -->\n",
+    "P\n<!-- repo-template:begin -->\nT\n<!-- repo-template:end -->\nX\n",
+    "P\n<!-- repo-template:end -->\nT\n<!-- repo-template:begin -->\n",
+])
+def test_agents_invalid_markers_block_preview_and_apply(env, capsys, text):
+    consumer = env["consumer"]
+    (consumer / "AGENTS.md").write_text(text, encoding="utf-8")
+    _, error = _blocked_outputs(env, capsys)
+    assert "AGENTS.md" in error and "repo-template" in error
+
+
+def test_agents_symlink_blocks_preview_with_same_reason(env, tmp_path, capsys):
+    consumer = env["consumer"]
+    target = tmp_path / "shared_agents.md"
+    target.write_text("shared\n", encoding="utf-8")
+    (consumer / "AGENTS.md").symlink_to(target)
+    _commit_consumer_baseline(consumer)
+    for command in (cmd_status, cmd_plan):
+        assert command(argparse.Namespace(sync=env["sync"], fetch=False)) == 0
+        out = capsys.readouterr().out
+        assert "BLOCKED" in out
+        assert "apply 不支持软链 AGENTS.md" in out
+
+
+def test_legacy_state_migration_previews_and_applies_in_transaction(env, capsys):
+    consumer, src = env["consumer"], env["src"]
+    legacy = env["sync"].legacy_state_path()
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({
+        "template_source": {"kind": "path", "value": str(src)},
+        "last_synced_commit": "abc123",
+        "user_prompts": [{"at": "2026-01-01T00:00:00+08:00", "text": "旧规则", "tags": []}],
+    }, ensure_ascii=False), encoding="utf-8")
+    env["state_file"].unlink()
+    _commit_consumer_baseline(consumer)
+    sync = env["sync"].__class__.for_consumer(consumer, source_override=str(src))
+    for command in (cmd_status, cmd_plan):
+        assert command(argparse.Namespace(sync=sync, fetch=False)) == 0
+        out = capsys.readouterr().out
+        assert "legacy-state" in out and "apply 内置迁移" in out
+        assert "BLOCKED" not in out
+    assert cmd_apply(argparse.Namespace(sync=sync, skip_tests=True, decisions={})) == 0
+    assert not legacy.exists()
+    state = json.loads(env["state_file"].read_text(encoding="utf-8"))
+    assert state["user_prompts"][0]["text"] == "旧规则"
+    assert state["last_synced_commit"] is not None
+
+
+def test_legacy_state_migration_failure_restores_legacy_and_state(env, monkeypatch, capsys):
+    consumer, src = env["consumer"], env["src"]
+    legacy = env["sync"].legacy_state_path()
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({
+        "template_source": {"kind": "path", "value": str(src)},
+        "last_synced_commit": "abc123",
+        "user_prompts": [{"at": "2026-01-01T00:00:00+08:00", "text": "旧规则", "tags": []}],
+    }), encoding="utf-8")
+    env["state_file"].unlink()
+    _commit_consumer_baseline(consumer)
+    sync = env["sync"].__class__.for_consumer(consumer, source_override=str(src))
+    monkeypatch.setattr("template_sync.apply._run_tests", lambda _root: False)
+    assert cmd_apply(Namespace(sync=sync, skip_tests=False, decisions={})) == 1
+    assert legacy.exists()
+    assert "旧规则" in json.loads(legacy.read_text(encoding="utf-8"))["user_prompts"][0]["text"]
+    assert not env["state_file"].exists()
+
+
+def test_legacy_state_error_guidance_points_to_existing_sync_doc_section(env):
+    from template_sync.state import missing_state_message
+    doc = (Path(__file__).resolve().parents[2] / "repo/.repo_template/docs/sync.md").read_text(encoding="utf-8")
+    assert "## 旧布局 state 迁移" in doc
+    legacy = env["sync"].legacy_state_path()
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("{}", encoding="utf-8")
+    message = missing_state_message(env["sync"])
+    assert "旧布局 state 迁移" in message
+    assert "syncdocs" not in message
