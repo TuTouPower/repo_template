@@ -1,6 +1,6 @@
 # 仓库模板架构重置计划
 
-状态：`Verified`
+状态：`In Progress`
 
 计划日期：`2027-01-02T10:32:05+08:00`
 
@@ -8,7 +8,7 @@
 
 适用范围：工厂仓根、`repo/` 产物、`factory_tests/`、`factory_docs/`
 
-本文是未来状态计划，不代表已经实现。计划状态只能由用户明确确认后变更；任何阶段执行前必须先满足对应审批点与验证门禁。
+本文记录架构重置计划的执行范围、实际落地情况与验证证据。计划状态只能由用户明确确认后变更；当前为 `In Progress`（阶段 1–7 与独立审阅修复已执行，待用户确认后改为 `Verified`）。
 
 ## 1. 重置结论
 
@@ -336,8 +336,8 @@ git diff --check
 额外检查：
 
 - 模块独立导入与依赖方向检查。
-- 行数护栏检查（架构稳定后接入）。
-- Markdown 相对链接扫描。
+- 行数护栏检查（`code_line_limit`，覆盖源码、测试与无后缀 hook）。
+- Markdown 相对链接扫描（`link_check`）。
 - 模板导出 smoke test。
 - `repo_sync status` / `plan` / `apply` 失败路径与数据回滚验证。
 - `task.py review-status` 状态矩阵回归。
@@ -356,15 +356,16 @@ git diff --check
 
 ## 12. 执行记录（2027-01-02）
 
-已执行并验证：
+已执行并独立验证：
 
 1. **阶段 0**：归档旧计划、放弃 13 个提交并保留备份标签；基线全量测试实测 `1485 passed`。
-2. **阶段 1**：冻结模块映射，新增 `test_architecture.py`：禁止 star import、`exec` 加载与循环依赖，限制分层导入方向。
-3. **阶段 2**：建立 `repo_domain.review` 纯领域模型、`repo_persistence.review_document` 唯一规范解析器与 `repo_services.review_service`；`review-status` 统一评估；severity gate 按处置表最终状态判定（`已修`/`撤回` 不阻断，未解决 `遗留` critical/important 强制 FAIL）；新增 `test_review_severity.py` 状态矩阵；旧 `repo_task/review.py` 与 `review_status.py` 删除。
-4. **阶段 3**：同步 `build_sync_plan` 统一 `status/plan/apply`；AGENTS 两区标记、重复/尾部/软链纳入阻断；`legacy-state` 迁移纳入事务并验证成功迁移与失败回滚；同步文档与错误提示对齐。
-5. **阶段 4**：代码迁入 `repo_domain`、`repo_persistence`、`repo_services`、`repo_cli` 分层包；`store`、`integration`、`monitoring`、`lifecycle` 按职责拆分（受管代码文件均 `<= 1000` 行）；`template_sync` 迁入 `repo_services/sync`；旧 `repo_task/` 与 `template_sync/` 删除；所有分层模块独立导入且无循环依赖。
-6. **阶段 5**：删除确认无调用点的死代码符号（`_id_scan` 四个旧 helper、`tracked_anywhere`、`HANDOFF_TYPES`、`_ledger_tid_sort_key`、`worktree_dirty_summary`、`chain_text`、`retired_spec_paths`、`STATUSLINE_FILE`）。
-7. **阶段 6**：移除 `repo-cleanup` 公开 skill / 注册表 / 软链 / OpenCode 命令入口，脚本转为内部清理工具并补充 `usage.md` 独立调用说明；现行文档旧包名更新为新分层包名；`test_orchestration_docs.py` 改为结构化契约（registry/frontmatter、命令参数与章节锚点）；反向引用扫描后删除 3 篇无当前引用的历史反思、`review_20261210.md`、`review_20260805_133245/_meta/`、`factory_tests/package.json` 与 2 个旧 sync fixture，仍被引用证据与 Git 历史保留。
-8. **阶段 7**：新增 `code_line_limit.py` 并接入 `test_architecture.py` 与工厂测试 `test_code_line_limit.py`；最终全量测试 `1507 passed`（`451.44s`）；`md_format --all --check`、`task.py --help`、`repo_sync.py --help`、`skill_registry.py --help`、行数检查通过。
+2. **阶段 1**：冻结模块映射，新增 `test_architecture.py`：禁止 star import、`exec`/`eval`/`builtins.exec`/`importlib.import_module` 动态加载与循环依赖，限制分层导入方向；后续补齐相对导入解析、`from . import`、旧包全层检查与根脚本反向导入检查，并抽出可复用 `architecture_guard`。
+3. **阶段 2**：建立 `repo_domain.review` 纯领域模型、`repo_persistence.review_document` 唯一规范解析器与 `repo_services.review_service`；`review-status` 统一评估；severity gate 按处置表最终状态判定（`已修`/`撤回` 不阻断，未解决 `遗留` critical/important 强制 FAIL）；解析器严格 fail-closed：仅接受 `## Findings` 下规范标题与唯一严重度行，拒绝表格/错轴/错层级/重复 ID；`finish`/`integrate` 透出 `review_format`、`review_format_detail`、`blocking_findings` 诊断；旧 `repo_task/review.py` 与 `review_status.py` 删除。
+4. **阶段 3**：同步 `build_sync_plan` 统一 `status/plan/apply`；AGENTS 两区标记、重复/尾部/软链纳入阻断；`legacy-state` 损坏/软链/非对象进入预检阻断，迁移保留原 `template_source`；同步文档与错误提示对齐。
+5. **阶段 4**：代码迁入 `repo_domain`、`repo_persistence`、`repo_services`、`repo_cli` 分层包；`store`、`integration`、`monitoring`、`lifecycle` 按职责拆分（受管代码文件均 `<= 1000` 行）；`template_sync` 迁入 `repo_services/sync`；`cleanup_service` 拆分完成，根脚本统一为薄 CLI；领域异常单一来源；Task 纯状态机接入服务层；`git_common_dir`、`_git` 与 `visible_markdown_lines` 去重；旧 `repo_task/` 与 `template_sync/` 删除；所有分层模块独立导入且无循环依赖。
+6. **阶段 5**：删除确认无调用点的死代码符号（`_id_scan` 四个旧 helper、`tracked_anywhere`、`HANDOFF_TYPES`、`_ledger_tid_sort_key`、`worktree_dirty_summary`、`chain_text`、`retired_spec_paths`、`STATUSLINE_FILE`），并清理拆分产物无用导入、EOF 空行与命名笔误。
+7. **阶段 6**：移除 `repo-cleanup` 公开 skill / 注册表 / 软链 / OpenCode 命令入口，脚本转为内部清理工具并在 `usage.md` 写明独立调用与 plan-token 确认；现行文档旧包名更新为新分层包名；`test_orchestration_docs.py` 保持结构化契约并恢复 AC 撤回与「证据 commit」禁现检查；按反向引用扫描删除无当前引用的历史证据与旧 fixture，仍被引用证据与 Git 历史保留。
+8. **阶段 7**：`code_line_limit.py` 迁入服务并修复工厂布局无后缀 hook 与未跟踪文件检查，`test_architecture.py` 复用该实现；新增 `architecture_guard`、`link_check` 并全部接入 `repo/.repo_template/hooks/pre-commit`；`usage.md` 明确最小复制依赖为 `task.py`、`_runtime.py` 与四个分层包；`md_format --all --check`、CLI `--help`、断链、行数与全量门禁通过，本次全量测试实测 `1531 passed`（`203.96s`）。
+9. **独立审阅修复**：完成审阅 13 项缺陷修复与回归测试（数据安全阻断、Review fail-closed、异常身份、诊断透出、门禁盲区、计划债务、依赖倒置、重复实现、文档与卫生），破坏性 review 格式收紧与公开 skill 移除已记入 `decision_log.md`。
 
-阶段 1–7 全部执行完成；计划状态由用户确认后标记为 `Verified`。
+阶段 1–7 与独立审阅修复已执行；计划状态保持 `In Progress`，由用户确认后再标记为 `Verified`。
